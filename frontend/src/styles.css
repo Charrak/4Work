@@ -553,3 +553,12 @@ tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--surface2) 55%
   .cal-col { background: #fff !important; background-image: linear-gradient(to bottom, #ccc 1px, transparent 1px) !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .cal-ev { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+.tb-more { position: relative; }
+.tb-more > summary { list-style: none; cursor: pointer; }
+.tb-more > summary::-webkit-details-marker { display: none; }
+.tb-more .dd-menu { right: 0; left: auto; }
+.cal-dayhead-in { position: sticky; left: 64px; right: 8px; display: inline-block; }
+@media (max-width: 800px) {
+  .cal-dayhead { text-align: left; padding-left: .6rem; }
+  .cal-toolbar .btn { min-height: 38px; padding: .3rem .7rem; }
+}

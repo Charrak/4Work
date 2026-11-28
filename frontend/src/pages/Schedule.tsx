@@ -212,9 +212,16 @@ export default function Schedule() {
           </div>
           <button className="btn small" onClick={() => window.print()} title="Drucken" aria-label="Drucken">🖨</button>
           {manage && <Btn onClick={publish} kind={drafts ? "primary" : undefined}>Veröffentlichen{drafts ? ` (${drafts})` : ""}</Btn>}
-          {manage && view === "week" && <Btn onClick={copyToNext}>Woche kopieren</Btn>}
-          {manage && <Link className="btn" to="/autoplaner">Autoplaner</Link>}
-          {can("availability.manage") && <Link className="btn" to="/verfuegbarkeit">Verfügbarkeiten</Link>}
+          {(manage || can("availability.manage")) && (
+            <details className="tb-more">
+              <summary className="btn">Weitere ▾</summary>
+              <div className="dd-menu">
+                {manage && view === "week" && <button type="button" onClick={(e) => { (e.currentTarget.closest("details") as HTMLDetailsElement).open = false; copyToNext(); }}>Woche in nächste Woche kopieren</button>}
+                {manage && <Link to="/autoplaner">Autoplaner (automatisch planen)</Link>}
+                {can("availability.manage") && <Link to="/verfuegbarkeit">Verfügbarkeiten der Mitarbeiter</Link>}
+              </div>
+            </details>
+          )}
         </div>
         <p className="print-only"><b>Dienstplan</b> · {label}</p>
         <ErrorBox error={shifts.error} onRetry={shifts.reload} />
@@ -223,12 +230,12 @@ export default function Schedule() {
 
         {columns.length > 0 && (
           <div className="cal-scroll">
-            <div className="cal-grid" style={{ gridTemplateColumns: `56px repeat(${days.length * columns.length}, minmax(${view === "day" ? 160 : 118}px, 1fr))` }}>
+            <div className="cal-grid" style={{ gridTemplateColumns: `56px repeat(${days.length * columns.length}, minmax(${view === "day" ? 150 : 104}px, 1fr))` }}>
               {/* Kopf: Tage */}
               <div className="cal-corner" style={{ gridRow: "1 / span 2" }} />
               {days.map((d, di) => (
                 <div key={ymd(d)} className={`cal-dayhead ${ymd(d) === today ? "today" : ""}`} style={{ gridColumn: `${2 + di * columns.length} / span ${columns.length}` }}>
-                  <span>{DAY_NAMES[(d.getDay() + 6) % 7]}</span><b>{String(d.getDate()).padStart(2, "0")}</b>
+                  <div className="cal-dayhead-in"><span>{DAY_NAMES[(d.getDay() + 6) % 7]}</span><b>{String(d.getDate()).padStart(2, "0")}</b></div>
                 </div>
               ))}
               {/* Kopf: Mitarbeiter */}
