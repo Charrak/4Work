@@ -162,12 +162,19 @@ export default function Schedule() {
     } catch (e) { toast((e as Error).message, "error"); }
   };
 
+  /** Neue Schicht: angezeigter Tag bzw. heute, wenn heute in der angezeigten Woche liegt, sonst Montag. */
+  const newShift = () => {
+    const t = new Date();
+    const inView = days.some((d) => ymd(d) === ymd(t));
+    setEdit({ day: view === "day" ? start : inView ? t : start });
+  };
+
   /** Klick in eine leere Stelle: neue Schicht für diese Person ab der angeklickten Uhrzeit (2 h). */
   const clickSlot = (e: RMouseEvent<HTMLDivElement>, d: Date, p: Person) => {
     if (!manage || e.target !== e.currentTarget) return;
     const y = e.clientY - e.currentTarget.getBoundingClientRect().top;
     const m = Math.max(minM, Math.min(maxM - SNAP, minM + Math.round(y / PPM / SNAP) * SNAP));
-    setEdit({ day: d, preset: { userId: p.id, from: hm2(m), to: hm2(Math.min(24 * 60 - 1, m + 120)) } });
+    setEdit({ day: d, preset: { userId: p.id, from: hm2(m), to: hm2(Math.min(23 * 60 + 45, m + 240)) } });
   };
 
   const today = ymd(new Date());
@@ -175,7 +182,7 @@ export default function Schedule() {
     <div className={`cal-page ${sideOpen ? "" : "side-closed"}`}>
       <aside className="cal-side no-print">
         <MiniMonth selected={start} view={view} onPick={(d) => setAnchor(view === "week" ? startOfWeek(d) : d)} />
-        {manage && <button className="btn primary cal-plan" onClick={() => setEdit({ day: start, blank: true })}>＋ Schichten planen</button>}
+        {manage && <button className="btn primary cal-plan" onClick={newShift}>＋ Schicht anlegen</button>}
         <div className="cal-filter">
           <div className="spread"><b>Mitarbeiter anzeigen</b></div>
           <label className="person-check all">
@@ -205,6 +212,7 @@ export default function Schedule() {
           <button className="btn small" onClick={() => setAnchor(view === "week" ? startOfWeek(new Date()) : new Date())}>Heute</button>
           <button className="btn small" onClick={() => go(1)} aria-label="Weiter">›</button>
           <span className="cal-label">{label}</span>
+          {manage && !sideOpen && <button className="btn primary small" onClick={newShift}>＋ Schicht</button>}
           <span className="grow" />
           <div className="seg" role="group" aria-label="Ansicht">
             <button type="button" className={view === "week" ? "on" : ""} onClick={() => { setView("week"); setAnchor(startOfWeek(start)); }}>Woche</button>
@@ -290,6 +298,26 @@ export default function Schedule() {
   );
 }
 
+/** Uhrzeit als zwei Auswahllisten (Stunde : Minute) – immer 24 Stunden, auch bei englischen Browsern. */
+function TimeSelect({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) {
+  const [h, m] = (value || "08:00").split(":");
+  const mins = ["00", "15", "30", "45"];
+  if (!mins.includes(m)) mins.push(m);
+  mins.sort();
+  return (
+    <div className="time-select" role="group" aria-label={label}>
+      <select aria-label={`${label} Stunde`} value={h} onChange={(e) => onChange(`${e.target.value}:${m}`)}>
+        {Array.from({ length: 24 }, (_, i) => String(i).padStart(2, "0")).map((x) => <option key={x} value={x}>{x}</option>)}
+      </select>
+      <b>:</b>
+      <select aria-label={`${label} Minute`} value={m} onChange={(e) => onChange(`${h}:${e.target.value}`)}>
+        {mins.map((x) => <option key={x} value={x}>{x}</option>)}
+      </select>
+      <span className="muted">Uhr</span>
+    </div>
+  );
+}
+
 type Pending = { label: string; body: Record<string, unknown>; warnings: string[] };
 
 function ShiftModal({ shift, day, blank, preset, depts, users, manage, defaultDept, onClose, onChanged }: {
@@ -320,7 +348,19 @@ function ShiftModal({ shift, day, blank, preset, depts, users, manage, defaultDe
   const [swapTo, setSwapTo] = useState<number | "">("");
   const claims = useLoad(() => (shift && manage && shift.user_id === null ? get<Claim[]>(`/shifts/${shift.id}/claims`) : Promise.resolve([] as Claim[])), [shift?.id]);
 
-  const candidates = users.filter((u) => u.is_active && u.department_ids.includes(deptId));
+  const activeUsers = [...users.filter((u) => u.is_active)].sort((a, b) => a.name.localeCompare(b.name, "de"));
+  /** Person wählen: Abteilung passt sich an, wenn die Person nicht in der gewählten Abteilung ist. */
+  const pickUser = (v: string) => {
+    const id = v ? Number(v) : "";
+    setUserId(id);
+    const u = id === "" ? undefined : users.find((x) => x.id === id);
+    if (u && u.department_ids.length && !u.department_ids.includes(deptId)) setDeptId(u.department_ids[0]);
+  };
+  const applyTpl = (t: ShiftTemplate) => {
+    setFrom(t.start_time.slice(0, 5)); setTo(t.end_time.slice(0, 5));
+    setBreakMin(t.break_minutes); setNote(t.note);
+    if (t.department_id) setDeptId(t.department_id);
+  };
   const toggleDay = (i: number) => setWeekdays((w) => (w.includes(i) ? w.filter((x) => x !== i) : [...w, i].sort()));
 
   const run = async (fn: () => Promise<unknown>, okMsg: string) => {
@@ -416,35 +456,21 @@ function ShiftModal({ shift, day, blank, preset, depts, users, manage, defaultDe
   const ownSwappable = shift && shift.user_id === me!.id && shift.published && new Date(shift.start) > new Date() && can("swap.request");
 
   return (
-    <Modal title={shift ? "Schicht bearbeiten" : "Schichten anlegen"} onClose={onClose}>
-      <div className="stack">
-        {!shift && (tpls.data ?? []).length > 0 && (
-          <Field label="Vorlage verwenden" hint="Füllt Zeiten, Pause und Notiz aus">
-            <select value="" onChange={(e) => {
-              const t = (tpls.data ?? []).find((x) => x.id === Number(e.target.value));
-              if (!t) return;
-              setFrom(t.start_time.slice(0, 5)); setTo(t.end_time.slice(0, 5));
-              setBreakMin(t.break_minutes); setNote(t.note);
-              if (t.department_id) { setDeptId(t.department_id); setUserId(""); }
-            }}>
-              <option value="">— Vorlage wählen —</option>
-              {(tpls.data ?? []).map((t) => <option key={t.id} value={t.id}>{t.name} ({t.start_time}–{t.end_time})</option>)}
-            </select>
-          </Field>
-        )}
+    <Modal title={shift ? "Schicht bearbeiten" : "Neue Schicht"} onClose={onClose}>
+      <div className="stack shift-form">
         <div className="row">
           <div className="grow">
-            <Field label="Abteilung">
-              <select value={deptId} onChange={(e) => { setDeptId(Number(e.target.value)); setUserId(""); }}>
-                {depts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            <Field label="Wer?">
+              <select className="big" value={userId} onChange={(e) => pickUser(e.target.value)}>
+                <option value="">— Offene Schicht (noch niemand) —</option>
+                {activeUsers.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
               </select>
             </Field>
           </div>
           <div className="grow">
-            <Field label="Person">
-              <select value={userId} onChange={(e) => setUserId(e.target.value ? Number(e.target.value) : "")}>
-                <option value="">— Offene Schicht —</option>
-                {candidates.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+            <Field label="Abteilung">
+              <select value={deptId} onChange={(e) => setDeptId(Number(e.target.value))}>
+                {depts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
               </select>
             </Field>
           </div>
@@ -454,7 +480,7 @@ function ShiftModal({ shift, day, blank, preset, depts, users, manage, defaultDe
           <Field label="Datum"><input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
         ) : (
           <div className="field">
-            <span>Wochentage <small className="muted">(Woche ab {fmtDay(weekStart)})</small></span>
+            <span>An welchen Tagen? <small className="muted">(Woche ab {fmtDay(weekStart)})</small></span>
             <div className="weekday-pick" role="group" aria-label="Wochentage">
               {WEEKDAYS.map((w, i) => (
                 <button type="button" key={w} className={weekdays.includes(i) ? "on" : ""} aria-pressed={weekdays.includes(i)} onClick={() => toggleDay(i)}>
@@ -470,24 +496,39 @@ function ShiftModal({ shift, day, blank, preset, depts, users, manage, defaultDe
           </div>
         )}
 
-        <div className="row">
-          <div className="grow"><Field label="Von"><input type="time" step={300} value={from} onChange={(e) => setFrom(e.target.value)} /></Field></div>
-          <div className="grow"><Field label="Bis"><input type="time" step={300} value={to} onChange={(e) => setTo(e.target.value)} /></Field></div>
-          <div className="grow"><Field label="Pause (Min.)"><input type="number" min={0} max={240} step={5} value={breakMin} onChange={(e) => setBreakMin(Math.max(0, Number(e.target.value) || 0))} /></Field></div>
+        {!shift && (tpls.data ?? []).length > 0 && (
+          <div className="field">
+            <span>Schnellwahl</span>
+            <div className="chips">
+              {(tpls.data ?? []).map((t) => (
+                <button type="button" key={t.id} className={`chip ${from === t.start_time.slice(0, 5) && to === t.end_time.slice(0, 5) ? "on" : ""}`} onClick={() => applyTpl(t)}>
+                  {t.name} · {t.start_time.slice(0, 5)}–{t.end_time.slice(0, 5)}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="row time-row">
+          <Field label="Von"><TimeSelect label="Von" value={from} onChange={setFrom} /></Field>
+          <Field label="Bis"><TimeSelect label="Bis" value={to} onChange={setTo} /></Field>
+          <Field label="Pause"><select value={breakMin} onChange={(e) => setBreakMin(Number(e.target.value))}>
+            {[...new Set([0, 15, 30, 45, 60, 90, breakMin])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n === 0 ? "automatisch" : `${n} Min.`}</option>)}
+          </select></Field>
         </div>
-        <p className="muted small" style={{ marginTop: ".35rem" }}>
-          Dauer {durationLabel(from, to)}{to && from && to <= from ? " · endet am Folgetag" : ""} · Pause 0 = gesetzliche Mindestpause bei der Auswertung
+        <p className="muted small" style={{ marginTop: "-.3rem" }}>
+          Dauer <b>{durationLabel(from, to)}</b>{to && from && to <= from ? " · endet am nächsten Tag" : ""} · Pause „automatisch“ = gesetzliche Mindestpause
         </p>
 
+        <Field label="Notiz (optional)"><input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="z. B. Theke, Rehasport, Vertretung" /></Field>
+
         {!shift && (
-          <Field label="Wiederholen" hint={weekdays.length ? `Es werden ${weekdays.length * weeks} Schicht(en) als Entwurf angelegt.` : undefined}>
+          <Field label="Wiederholen">
             <select value={weeks} onChange={(e) => setWeeks(Number(e.target.value))}>
-              {[1, 2, 3, 4, 6, 8, 12].map((n) => <option key={n} value={n}>{n === 1 ? "nur diese Woche" : `${n} Wochen`}</option>)}
+              {[1, 2, 3, 4, 6, 8, 12].map((n) => <option key={n} value={n}>{n === 1 ? "nein, nur diese Woche" : `${n} Wochen lang`}</option>)}
             </select>
           </Field>
         )}
-
-        <Field label="Notiz"><input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="z. B. Frühschicht, Theke, Rehasport" /></Field>
         {userId === "" && (
           <label className="inline-check"><input type="checkbox" checked={needsApproval} onChange={(e) => setNeedsApproval(e.target.checked)} />
             <span>Übernahme erst nach meiner Freigabe</span></label>
@@ -524,11 +565,11 @@ function ShiftModal({ shift, day, blank, preset, depts, users, manage, defaultDe
         {ownSwappable && (
           <Btn onClick={() => run(() => post("/swaps", { shift_id: shift!.id }), "Tauschanfrage gesendet")}>Eigene Schicht zum Tausch anbieten</Btn>
         )}
-        <div className="spread">
-          {shift ? <Btn kind="danger" onClick={() => window.confirm("Schicht wirklich löschen?") ? run(() => del(`/shifts/${shift.id}`), "Gelöscht") : undefined}>Löschen</Btn> : <span />}
+        <div className="modal-actions">
+          {shift ? <Btn kind="danger" onClick={() => window.confirm("Schicht wirklich löschen?") ? run(() => del(`/shifts/${shift.id}`), "Gelöscht") : undefined}>Löschen</Btn> : <Btn onClick={onClose}>Abbrechen</Btn>}
           {shift
-            ? <Btn kind="primary" onClick={saveEdit}>{warnings.length > 0 ? "Trotzdem speichern" : "Speichern"}</Btn>
-            : <Btn kind="primary" onClick={saveNew}>{pending.length > 0 ? "Trotzdem anlegen" : `Anlegen${weekdays.length ? ` (${weekdays.length * weeks})` : ""}`}</Btn>}
+            ? <Btn kind="primary" onClick={saveEdit}>{warnings.length > 0 ? "Trotzdem speichern" : "✓ Speichern"}</Btn>
+            : <Btn kind="primary" onClick={saveNew}>{pending.length > 0 ? "Trotzdem anlegen" : weekdays.length * weeks > 1 ? `✓ ${weekdays.length * weeks} Schichten anlegen` : "✓ Schicht anlegen"}</Btn>}
         </div>
       </div>
     </Modal>
