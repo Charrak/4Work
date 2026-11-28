@@ -52,7 +52,7 @@ export interface SystemInfo {
 }
 
 export const ROLE_LABEL: Record<Role, string> = {
-  admin: "Administrator", mitarbeiter: "Mitarbeiter (Planer)", benutzer: "Benutzer (Schichtmitarbeiter)",
+  admin: "Administrator", mitarbeiter: "Planer / Büro", benutzer: "Schichtmitarbeiter",
 };
 export const STATUS_LABEL: Record<string, string> = {
   pending: "Offen", approved: "Genehmigt", rejected: "Abgelehnt", cancelled: "Storniert",

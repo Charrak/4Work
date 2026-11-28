@@ -1,3 +1,4 @@
+import json
 import secrets
 from datetime import date
 from typing import Optional
@@ -8,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import get_current_user, require
-from ..models import (Availability, WageHistory, Department, Document, LeaveRequest, Message, PushSubscription, RolePermission,
+from ..models import (Availability, Contract, PersonnelRecord, WageHistory, Department, Document, LeaveRequest, Message, PushSubscription, RolePermission,
                       Shift, ShiftClaim, Task, TaskTemplate, TimeEntry, User)
 from ..permissions import ALL_PERMISSIONS, DEFAULT_ROLE_PERMISSIONS
 from ..schemas import (WageOut, DepartmentIn, DepartmentOut, RolePermissionsIn, SetPassword, UserCreate,
@@ -245,9 +246,15 @@ def delete_user(user_id: int, request: Request, delete_documents: bool = False,
     if target.role == "admin" and _other_admins(db, user.tenant_id, target.id) == 0:
         raise HTTPException(400, "Der letzte Administrator kann nicht gelöscht werden")
     docs = db.scalars(select(Document).where(Document.user_id == target.id, Document.deleted_at.is_(None))).all()
-    if docs and not delete_documents:
-        raise HTTPException(409, f"Die Person hat {len(docs)} Dokument(e) (z. B. Vertrag). Bitte zuerst herunterladen "
+    contracts = db.scalars(select(Contract).where(Contract.user_id == target.id)).all()
+    if (docs or contracts) and not delete_documents:
+        raise HTTPException(409, f"Die Person hat {len(docs) + len(contracts)} Dokument(e)/Verträge. Bitte zuerst herunterladen "
                                  "und dann mit Löschung der Dokumente bestätigen (Aufbewahrungsfristen beachten).")
+    for c in contracts:
+        db.delete(c)
+    rec = db.get(PersonnelRecord, target.id)
+    if rec:
+        db.delete(rec)
     now = utcnow()
     if docs:
         from .documents import delete_file
@@ -311,6 +318,12 @@ def export_user(user_id: int, request: Request, user: User = Depends(get_current
         "nachrichten": [{"zeit": iso(m.created_at), "text": m.text} for m in db.scalars(
             select(Message).where(Message.user_id == target.id))],
     }
+    rec = db.get(PersonnelRecord, target.id)
+    if rec and rec.data:
+        out["personalfragebogen"] = json.loads(rec.data)
+    out["vertraege"] = [{"art": c.kind, "status": c.status, "beginn": iso(c.start_date), "ende": iso(c.end_date),
+                         "unterschrieben": iso(c.signed_at), "text": c.text}
+                        for c in db.scalars(select(Contract).where(Contract.user_id == target.id))]
     audit(db, user, "user.export", f"user={target.id}", request)
     db.commit()
     return out

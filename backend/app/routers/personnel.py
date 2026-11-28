@@ -4,6 +4,7 @@ Enthält Stammdaten, Vertragsdaten, Lohnverlauf, Urlaub/Krankheitstage, Dokument
 und den Änderungsverlauf. Jeder Abruf wird protokolliert. Krankheitsgründe/Diagnosen werden nicht gespeichert;
 es werden nur Anzahl Krankheitstage und die hochgeladenen Atteste gezeigt.
 """
+import json
 from datetime import date, datetime
 from typing import Optional
 
@@ -14,7 +15,9 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import require
-from ..models import AuditLog, Document, LeaveRequest, User, WageHistory
+from ..models import AuditLog, Contract, Document, LeaveRequest, PersonnelRecord, Setting, Tenant, User, WageHistory
+from ..services import personalbogen, vertraege
+from ..services.payroll import hourly_equivalent
 from ..services.audit import audit
 from ..services.common import changed, check_version, get_user_or_404, permissions_for
 from ..utils import utcnow, workdays
@@ -115,3 +118,304 @@ def update_file(user_id: int, body: PersonnelIn, request: Request, user: User = 
     db.commit()
     changed(user.tenant_id, "users")
     return {"ok": True, "version": t.version}
+
+
+# ---------------------------------------------------------------- Personalfragebogen
+
+
+@router.get("/schema/fragebogen")
+def fragebogen_schema(user: User = Depends(require("users.manage"))):
+    return {"sections": personalbogen.SECTIONS}
+
+
+def _record(db: Session, t: User) -> dict:
+    r = db.get(PersonnelRecord, t.id)
+    try:
+        return json.loads(r.data) if r and r.data else {}
+    except ValueError:
+        return {}
+
+
+@router.get("/{user_id}/fragebogen")
+def get_fragebogen(user_id: int, request: Request, user: User = Depends(require("users.manage")),
+                   db: Session = Depends(get_db)):
+    t = get_user_or_404(db, user.tenant_id, user_id)
+    _admin_only(user, t.role)
+    data = _record(db, t)
+    if not data:   # Vorbelegung aus vorhandenen Stammdaten
+        parts = (t.name or "").rsplit(" ", 1)
+        data = {k: v for k, v in {
+            "vorname": parts[0] if len(parts) == 2 else t.name, "nachname": parts[1] if len(parts) == 2 else None,
+            "telefon": t.phone, "taetigkeit": t.job_title, "wochenstunden": t.weekly_hours,
+            "eintrittsdatum": t.hire_date.isoformat() if t.hire_date else None,
+            "befristet": "ja" if t.contract_end else None,
+            "befristet_bis": t.contract_end.isoformat() if t.contract_end else None,
+            "art": "Minijob (geringfügig)" if t.is_minijob else None}.items() if v}
+    r = db.get(PersonnelRecord, t.id)
+    audit(db, user, "personnel.fragebogen_view", f"user={t.id}", request)
+    db.commit()
+    return {"data": data, "saved": bool(r), "updated_at": r.updated_at.isoformat() + "Z" if r else None,
+            **personalbogen.completeness(data)}
+
+
+class FragebogenIn(BaseModel):
+    data: dict
+
+
+@router.put("/{user_id}/fragebogen")
+def put_fragebogen(user_id: int, body: FragebogenIn, request: Request, user: User = Depends(require("users.manage")),
+                   db: Session = Depends(get_db)):
+    t = get_user_or_404(db, user.tenant_id, user_id)
+    _admin_only(user, t.role)
+    try:
+        data = personalbogen.validate(body.data)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    old = _record(db, t)
+    r = db.get(PersonnelRecord, t.id)
+    if not r:
+        r = PersonnelRecord(user_id=t.id, tenant_id=user.tenant_id)
+        db.add(r)
+    r.data, r.updated_by = json.dumps(data, ensure_ascii=False), user.id
+    # Telefon / Tätigkeit / Eintritt in die Mitarbeiter-Stammdaten übernehmen
+    if data.get("telefon"):
+        t.phone = data["telefon"][:40]
+    if data.get("taetigkeit"):
+        t.job_title = data["taetigkeit"][:100]
+    if data.get("eintrittsdatum"):
+        t.hire_date = date.fromisoformat(data["eintrittsdatum"])
+    keys = sorted(k for k in set(old) | set(data) if old.get(k) != data.get(k))
+    # Nur Feldnamen protokollieren, nie die Werte (Steuer-ID, IBAN …)
+    audit(db, user, "personnel.fragebogen_update", f"user={t.id} felder={','.join(keys) or '-'}", request)
+    db.commit()
+    changed(user.tenant_id, "users")
+    return {"ok": True, **personalbogen.completeness(data)}
+
+
+# ---------------------------------------------------------------- Verträge
+CONTRACT_KINDS = tuple(vertraege.KINDS)
+
+
+class ContractIn(BaseModel):
+    kind: str
+    start_date: date
+    end_date: Optional[date] = None
+    terms: dict = {}
+
+
+def _setting(db: Session, tenant_id: int, key: str) -> str:
+    s = db.get(Setting, (tenant_id, key))
+    return s.value if s else ""
+
+
+def _employer(db: Session, tenant_id: int) -> dict:
+    tenant = db.get(Tenant, tenant_id)
+    return {"name": _setting(db, tenant_id, "company_name") or (tenant.name if tenant else ""),
+            "address": _setting(db, tenant_id, "company_address"),
+            "representative": _setting(db, tenant_id, "company_representative")}
+
+
+def _employee(db: Session, t: User) -> dict:
+    d = _record(db, t)
+    name = " ".join(x for x in (d.get("vorname"), d.get("nachname")) if x) or t.name
+    addr = ", ".join(x for x in (d.get("strasse"), " ".join(y for y in (d.get("plz"), d.get("ort")) if y)) if x)
+    birth = vertraege.de_date(d["geburtsdatum"]) if d.get("geburtsdatum") else ""
+    return {"name": name, "address": addr, "birth": birth}
+
+
+TERM_KEYS = {"job_title": str, "duties": str, "workplace": str, "weekly_hours": float, "work_days": str,
+             "pay_type": str, "hourly_rate": float, "monthly_salary": float, "vacation_days": int,
+             "probation_months": int, "fixed_term_reason": str, "extra": str, "surcharges": bool}
+
+
+def _terms(raw: dict) -> dict:
+    out = {}
+    for k, typ in TERM_KEYS.items():
+        v = raw.get(k)
+        if v is None or v == "":
+            continue
+        try:
+            v = typ(str(v).replace(",", ".")) if typ in (float, int) else (bool(v) if typ is bool else str(v).strip()[:3000])
+        except ValueError:
+            raise HTTPException(422, f"Ungültiger Wert für {k}")
+        out[k] = v
+    if out.get("pay_type") not in (None, "hourly", "monthly"):
+        raise HTTPException(422, "Vergütungsart muss Stundenlohn oder Monatslohn sein")
+    if out.get("work_days") and not all(c in "1234567" for c in out["work_days"]):
+        raise HTTPException(422, "Arbeitstage ungültig")
+    if out.get("probation_months", 0) > 6 or out.get("probation_months", 0) < 0:
+        raise HTTPException(422, "Die Probezeit darf höchstens 6 Monate betragen")
+    if out.get("weekly_hours") is not None and not 0 < out["weekly_hours"] <= 48:
+        raise HTTPException(422, "Wochenstunden zwischen 0 und 48")
+    return out
+
+
+def _check_contract(body: ContractIn) -> dict:
+    if body.kind not in CONTRACT_KINDS:
+        raise HTTPException(422, "Unbekannte Vertragsart")
+    if body.kind == "befristet" and not body.end_date:
+        raise HTTPException(422, "Für einen befristeten Vertrag bitte das Enddatum angeben")
+    if body.end_date and body.end_date < body.start_date:
+        raise HTTPException(422, "Das Enddatum liegt vor dem Beginn")
+    if body.kind == "befristet" and not (body.terms or {}).get("fixed_term_reason") \
+            and (body.end_date - body.start_date).days > 2 * 366:
+        raise HTTPException(422, "Ohne Sachgrund ist eine Befristung höchstens 2 Jahre möglich (§ 14 Abs. 2 TzBfG)")
+    return _terms(body.terms or {})
+
+
+def _contract_out(c: Contract, with_text: bool = False) -> dict:
+    out = {"id": c.id, "kind": c.kind, "kind_label": vertraege.KINDS.get(c.kind, c.kind), "status": c.status,
+           "start_date": c.start_date.isoformat(), "end_date": c.end_date.isoformat() if c.end_date else None,
+           "signed_at": c.signed_at.isoformat() if c.signed_at else None,
+           "terms": json.loads(c.terms or "{}"), "created_at": c.created_at.isoformat() + "Z"}
+    if with_text:
+        out["text"] = c.text
+    return out
+
+
+def _get_contract(db: Session, user: User, user_id: int, cid: int) -> Contract:
+    c = db.get(Contract, cid)
+    if not c or c.tenant_id != user.tenant_id or c.user_id != user_id:
+        raise HTTPException(404, "Vertrag nicht gefunden")
+    return c
+
+
+@router.get("/{user_id}/vertraege")
+def list_contracts(user_id: int, user: User = Depends(require("users.manage")), db: Session = Depends(get_db)):
+    t = get_user_or_404(db, user.tenant_id, user_id)
+    _admin_only(user, t.role)
+    rows = db.scalars(select(Contract).where(Contract.user_id == t.id, Contract.tenant_id == user.tenant_id)
+                      .order_by(Contract.start_date.desc(), Contract.id.desc())).all()
+    tpl = {"job_title": t.job_title, "weekly_hours": t.weekly_hours, "work_days": t.work_days,
+           "vacation_days": t.vacation_days, "pay_type": "monthly" if t.monthly_salary else "hourly",
+           "hourly_rate": None if t.monthly_salary else t.hourly_rate, "monthly_salary": t.monthly_salary,
+           "probation_months": 6}
+    return {"contracts": [_contract_out(c) for c in rows], "defaults": {k: v for k, v in tpl.items() if v is not None},
+            "employer": _employer(db, user.tenant_id)}
+
+
+@router.get("/{user_id}/vertraege/{cid}")
+def get_contract(user_id: int, cid: int, request: Request, user: User = Depends(require("users.manage")),
+                 db: Session = Depends(get_db)):
+    t = get_user_or_404(db, user.tenant_id, user_id)
+    _admin_only(user, t.role)
+    c = _get_contract(db, user, t.id, cid)
+    audit(db, user, "contract.view", f"user={t.id} vertrag={c.id}", request)
+    db.commit()
+    return _contract_out(c, with_text=True)
+
+
+@router.post("/{user_id}/vertraege", status_code=201)
+def create_contract(user_id: int, body: ContractIn, request: Request, user: User = Depends(require("users.manage")),
+                    db: Session = Depends(get_db)):
+    t = get_user_or_404(db, user.tenant_id, user_id)
+    _admin_only(user, t.role)
+    terms = _check_contract(body)
+    c = Contract(tenant_id=user.tenant_id, user_id=t.id, kind=body.kind, status="entwurf",
+                 start_date=body.start_date, end_date=body.end_date if body.kind != "aenderung" else None,
+                 terms=json.dumps(terms, ensure_ascii=False), created_by=user.id,
+                 text=vertraege.render(body.kind, terms, _employer(db, user.tenant_id), _employee(db, t),
+                                       body.start_date, body.end_date))
+    db.add(c)
+    db.flush()
+    audit(db, user, "contract.create", f"user={t.id} vertrag={c.id} art={c.kind}", request)
+    db.commit()
+    return _contract_out(c, with_text=True)
+
+
+class ContractUpdate(ContractIn):
+    text: Optional[str] = Field(default=None, max_length=60000)
+
+
+@router.put("/{user_id}/vertraege/{cid}")
+def update_contract(user_id: int, cid: int, body: ContractUpdate, request: Request,
+                    user: User = Depends(require("users.manage")), db: Session = Depends(get_db)):
+    """Nur Entwürfe sind änderbar. Ohne 'text' wird der Text aus den Daten neu erzeugt, mit 'text' frei bearbeitet."""
+    t = get_user_or_404(db, user.tenant_id, user_id)
+    _admin_only(user, t.role)
+    c = _get_contract(db, user, t.id, cid)
+    if c.status != "entwurf":
+        raise HTTPException(409, "Unterschriebene Verträge können nicht mehr geändert werden – bitte eine Änderungsvereinbarung anlegen")
+    terms = _check_contract(body)
+    c.kind, c.start_date = body.kind, body.start_date
+    c.end_date = body.end_date if body.kind != "aenderung" else None
+    c.terms = json.dumps(terms, ensure_ascii=False)
+    c.text = body.text if body.text else vertraege.render(body.kind, terms, _employer(db, user.tenant_id),
+                                                          _employee(db, t), body.start_date, body.end_date)
+    audit(db, user, "contract.update", f"user={t.id} vertrag={c.id}", request)
+    db.commit()
+    return _contract_out(c, with_text=True)
+
+
+@router.delete("/{user_id}/vertraege/{cid}", status_code=204)
+def delete_contract(user_id: int, cid: int, request: Request, user: User = Depends(require("users.manage")),
+                    db: Session = Depends(get_db)):
+    t = get_user_or_404(db, user.tenant_id, user_id)
+    _admin_only(user, t.role)
+    c = _get_contract(db, user, t.id, cid)
+    if c.status != "entwurf":
+        raise HTTPException(409, "Nur Entwürfe können gelöscht werden (unterschriebene Verträge sind aufzubewahren)")
+    db.delete(c)
+    audit(db, user, "contract.delete", f"user={t.id} vertrag={cid}", request)
+    db.commit()
+
+
+class SignIn(BaseModel):
+    signed_at: date
+    apply: bool = True
+
+
+@router.post("/{user_id}/vertraege/{cid}/unterschrieben")
+def sign_contract(user_id: int, cid: int, body: SignIn, request: Request, user: User = Depends(require("users.manage")),
+                  db: Session = Depends(get_db)):
+    """Vertrag als unterschrieben markieren; auf Wunsch Wochenstunden, Urlaub, Lohn usw. in die Stammdaten übernehmen."""
+    t = get_user_or_404(db, user.tenant_id, user_id)
+    _admin_only(user, t.role)
+    c = _get_contract(db, user, t.id, cid)
+    if c.status != "entwurf":
+        raise HTTPException(409, "Der Vertrag ist bereits unterschrieben")
+    warning = None
+    if c.kind == "befristet" and body.signed_at > c.start_date:
+        warning = ("Achtung: Die Befristung wurde erst nach Arbeitsbeginn unterschrieben. Nach § 14 Abs. 4 TzBfG "
+                   "gilt der Vertrag dann als unbefristet – bitte rechtlich prüfen lassen.")
+    c.status, c.signed_at = "unterschrieben", body.signed_at
+    applied = []
+    if body.apply:
+        terms = json.loads(c.terms or "{}")
+        if terms.get("job_title"):
+            t.job_title = terms["job_title"][:100]; applied.append("funktion")
+        if terms.get("weekly_hours"):
+            t.weekly_hours = terms["weekly_hours"]; applied.append("wochenstunden")
+        if terms.get("work_days"):
+            t.work_days = terms["work_days"]; applied.append("arbeitstage")
+        if terms.get("vacation_days"):
+            t.vacation_days = terms["vacation_days"]; applied.append("urlaub")
+        if c.kind != "aenderung":
+            t.hire_date = t.hire_date or c.start_date
+            t.contract_end = c.end_date
+            t.is_minijob = c.kind == "minijob"
+            applied.append("eintritt/vertragsende")
+        salary = terms.get("monthly_salary") if terms.get("pay_type") == "monthly" else None
+        rate = terms.get("hourly_rate") if terms.get("pay_type") != "monthly" else None
+        if salary and t.weekly_hours:
+            rate = hourly_equivalent(salary, t.weekly_hours)
+        if rate and (rate != t.hourly_rate or salary != t.monthly_salary):
+            t.hourly_rate, t.monthly_salary = rate, salary
+            existing = db.scalars(select(WageHistory).where(WageHistory.user_id == t.id,
+                                                            WageHistory.valid_from == c.start_date)).first()
+            if existing:
+                existing.hourly_rate, existing.monthly_salary = rate, salary
+            else:
+                db.add(WageHistory(tenant_id=user.tenant_id, user_id=t.id, hourly_rate=rate, monthly_salary=salary,
+                                   valid_from=c.start_date, created_by=user.id))
+            applied.append("lohn")
+    # Vorherige unterschriebene Hauptverträge gelten als beendet, wenn ein neuer Hauptvertrag beginnt
+    if c.kind != "aenderung":
+        for old in db.scalars(select(Contract).where(Contract.user_id == t.id, Contract.id != c.id,
+                                                     Contract.status == "unterschrieben",
+                                                     Contract.kind != "aenderung")).all():
+            old.status = "beendet"
+    audit(db, user, "contract.sign", f"user={t.id} vertrag={c.id} übernommen={','.join(applied) or '-'}", request)
+    db.commit()
+    changed(user.tenant_id, "users")
+    return {**_contract_out(c), "applied": applied, "warning": warning}

@@ -105,7 +105,7 @@ export default function Personnel() {
           <b>Stundensatz-Verlauf</b>
           {d.wages.map((w) => <div className="list-item" key={w.id}><span>ab {fmtDate(w.valid_from)}</span><b>{w.monthly_salary ? `${nf(w.monthly_salary)} € / Monat` : `${nf(w.hourly_rate)} € / Std.`}</b></div>)}
         </>}
-        <p className="muted small">Änderungen an Vertrag und Lohn: Verwaltung → Benutzer → Bearbeiten.</p>
+        <p className="muted small">Änderungen an Vertrag und Lohn: Verwaltung → Mitarbeiter → Bearbeiten.</p>
       </Card>
 
       <Card title={`Urlaub und Fehltage ${d.year}`}>

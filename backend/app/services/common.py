@@ -35,7 +35,7 @@ def check_version(obj, client_version: int) -> None:
 def get_user_or_404(db, tenant_id: int, user_id: int, include_deleted: bool = False) -> User:
     u = db.get(User, user_id)
     if not u or u.tenant_id != tenant_id or (u.deleted_at and not include_deleted):
-        raise HTTPException(404, "Benutzer nicht gefunden")
+        raise HTTPException(404, "Mitarbeiter nicht gefunden")
     return u
 
 

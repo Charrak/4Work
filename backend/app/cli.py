@@ -182,7 +182,7 @@ def cmd_reset_password(a) -> int:
     with SessionLocal() as db:
         u = db.scalar(select(User).where(User.email == a.email.lower(), User.deleted_at.is_(None)))
         if not u:
-            print("Benutzer nicht gefunden.")
+            print("Mitarbeiter nicht gefunden.")
             return 1
         u.password_hash = hash_password(password)
         u.token_version += 1

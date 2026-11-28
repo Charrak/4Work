@@ -13,7 +13,7 @@ type Tab = "users" | "roles" | "depts" | "templates" | "settings" | "system" | "
 export default function Admin() {
   const { can } = useAuth();
   const tabs: { id: Tab; label: string; show: boolean }[] = [
-    { id: "users", label: "Benutzer", show: can("users.manage") },
+    { id: "users", label: "Mitarbeiter", show: can("users.manage") },
     { id: "roles", label: "Rollen & Rechte", show: can("roles.manage") },
     { id: "depts", label: "Abteilungen", show: can("shifts.manage") },
     { id: "templates", label: "Schichtvorlagen", show: can("shifts.manage") },
@@ -44,7 +44,7 @@ export default function Admin() {
   );
 }
 
-// ---------- Benutzer ----------
+// ---------- Mitarbeiter ----------
 function Users() {
   const toast = useToast();
   const users = useLoad(() => get<User[]>("/users"), []);
@@ -56,7 +56,7 @@ function Users() {
   };
   const deptNames = (u: User) => (u.department_ids.map((id) => depts.data?.find((d) => d.id === id)?.name).filter(Boolean) as string[]).join(", ");
   return (
-    <Card title="Benutzer" actions={<Btn kind="primary" onClick={() => setEdit("new")}>+ Neuer Benutzer</Btn>}>
+    <Card title="Mitarbeiter" actions={<Btn kind="primary" onClick={() => setEdit("new")}>+ Neuer Mitarbeiter</Btn>}>
       <ErrorBox error={users.error} onRetry={users.reload} />
       {users.loading && !users.data && <Spinner />}
       <div className="table-wrap">
@@ -146,11 +146,11 @@ function UserModal({ user, depts, defaultDays, onClose, onSaved }: { user: User 
       toast("Gespeichert"); onSaved();
     } catch (e) {
       const err = e as ApiError;
-      setError(err.isConflict && (err.detail as any)?.current_version ? "Der Benutzer wurde inzwischen geändert. Bitte schließen und neu öffnen." : err.message);
+      setError(err.isConflict && (err.detail as any)?.current_version ? "Der Mitarbeiter wurde inzwischen geändert. Bitte schließen und neu öffnen." : err.message);
     }
   };
   return (
-    <Modal title={user ? "Benutzer bearbeiten" : "Neuer Benutzer"} onClose={onClose}>
+    <Modal title={user ? "Mitarbeiter bearbeiten" : "Neuer Mitarbeiter"} onClose={onClose}>
       <div className="stack">
         <Field label="Name"><input value={name} onChange={(e) => setName(e.target.value)} /></Field>
         <Field label="E-Mail"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
@@ -253,7 +253,7 @@ function Roles() {
       </div>
       <div className="row" style={{ marginTop: ".75rem" }}>
         <Btn kind="primary" onClick={() => save("mitarbeiter")}>Rechte „Mitarbeiter“ speichern</Btn>
-        <Btn kind="primary" onClick={() => save("benutzer")}>Rechte „Benutzer“ speichern</Btn>
+        <Btn kind="primary" onClick={() => save("benutzer")}>Rechte „Schichtmitarbeiter“ speichern</Btn>
       </div>
     </Card>
   );
@@ -371,7 +371,7 @@ function SettingsTab() {
       <ErrorBox error={s.error} onRetry={s.reload} />
       <div className="stack">
         <Field label="Firmenname"><input value={company ?? s.data?.company_name ?? ""} onChange={(e) => setCompany(e.target.value)} /></Field>
-        <Field label="Standard-Urlaubstage pro Jahr" hint="Vorgabe für neue Benutzer"><input inputMode="numeric" value={vac ?? s.data?.default_vacation_days ?? "30"} onChange={(e) => setVac(e.target.value)} /></Field>
+        <Field label="Standard-Urlaubstage pro Jahr" hint="Vorgabe für neue Mitarbeiter"><input inputMode="numeric" value={vac ?? s.data?.default_vacation_days ?? "30"} onChange={(e) => setVac(e.target.value)} /></Field>
         <Field label="Datenschutz-Ansprechpartner" hint="Wird allen Mitarbeitern unter „Datenschutz“ angezeigt (Name, E-Mail, Telefon)"><input value={pc ?? s.data?.privacy_contact ?? ""} maxLength={300} onChange={(e) => setPc(e.target.value)} /></Field>
         <Field label="Abrechnungszeitraum beginnt am Tag (1–28)" hint="15 = vom 15. bis zum 14. des Folgemonats (Autoplaner und Stundenübersicht); 1 = Kalendermonat"><input inputMode="numeric" maxLength={2} value={psd ?? s.data?.period_start_day ?? "15"} onChange={(e) => setPsd(e.target.value)} /></Field>
         <Field label="Gesetzlicher Mindestlohn (€/Std.)" hint="Beim Speichern eines niedrigeren Stundenlohns erscheint ein Hinweis. Bitte bei Änderung des Mindestlohns anpassen."><input inputMode="decimal" value={mw ?? s.data?.minimum_wage ?? "13.9"} onChange={(e) => setMw(e.target.value)} /></Field>
@@ -449,7 +449,7 @@ function SystemTab() {
     <>
       <Card title="Auswertung">
         <div className="kpis">
-          <div className="kpi"><b>{st.users_active}</b>aktive Benutzer</div>
+          <div className="kpi"><b>{st.users_active}</b>aktive Mitarbeiter</div>
           <div className="kpi"><b>{st.shifts_next_7_days}</b>Schichten (7 Tage)</div>
           <div className="kpi"><b>{st.open_shifts}</b>offene Schichten</div>
           <div className="kpi"><b>{st.leave_pending}</b>Urlaubsanträge offen</div>
@@ -475,7 +475,7 @@ function AuditTab() {
   return (
     <Card title="Aktionsprotokoll" actions={
       <select style={{ width: "auto" }} value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter">
-        <option value="">Alle</option><option value="auth">Anmeldungen</option><option value="user">Benutzer</option>
+        <option value="">Alle</option><option value="auth">Anmeldungen</option><option value="user">Mitarbeiter</option>
         <option value="shift">Schichten</option><option value="leave">Urlaub</option><option value="time">Zeiten</option>
         <option value="role">Rollen</option><option value="backup">Backups</option>
       </select>}>

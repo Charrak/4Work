@@ -20,7 +20,7 @@ from ..utils import utcnow
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 STARTED = time.time()
-ALLOWED_SETTINGS = {"company_name": 200, "timezone": 64, "default_vacation_days": 3, "privacy_contact": 300,
+ALLOWED_SETTINGS = {"company_name": 200, "timezone": 64, "default_vacation_days": 3, "privacy_contact": 300, "company_address": 300, "company_representative": 200,
                     "minimum_wage": 8, "max_daily_hours": 5, "max_weekly_hours": 5,
                     "surcharge_night_pct": 6, "surcharge_sunday_pct": 6, "surcharge_holiday_pct": 6,
                     "minijob_limit": 8, "block_clock_over_limit": 1, "period_start_day": 2}

@@ -307,3 +307,32 @@ class Task(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     version: Mapped[int] = mapped_column(Integer, default=1)
     deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
+
+class PersonnelRecord(Base):
+    """Personalfragebogen (Stammdaten für die Lohnabrechnung): komplett verschlüsselt als JSON gespeichert."""
+    __tablename__ = "personnel_records"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
+    data: Mapped[str] = mapped_column(EncryptedText, default="{}")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    updated_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+
+class Contract(Base):
+    """Arbeitsvertrag bzw. Vertragsänderung einer Person (Inhalt verschlüsselt)."""
+    __tablename__ = "contracts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(30))                 # unbefristet, befristet, minijob, aenderung
+    status: Mapped[str] = mapped_column(String(20), default="entwurf")   # entwurf, unterschrieben, beendet
+    start_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    terms: Mapped[str] = mapped_column(EncryptedText, default="{}")      # Vertragsdaten (JSON)
+    text: Mapped[str] = mapped_column(EncryptedText, default="")         # erzeugter Vertragstext
+    signed_at: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    created_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)

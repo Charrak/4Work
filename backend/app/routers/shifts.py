@@ -29,7 +29,7 @@ def _shift_or_404(db: Session, tenant_id: int, shift_id: int) -> Shift:
 def _active_user(db: Session, tenant_id: int, user_id: int) -> User:
     u = get_user_or_404(db, tenant_id, user_id)
     if not u.is_active:
-        raise HTTPException(422, "Dieser Benutzer ist deaktiviert")
+        raise HTTPException(422, "Dieser Mitarbeiter ist deaktiviert")
     return u
 
 
