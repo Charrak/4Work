@@ -562,3 +562,5 @@ tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--surface2) 55%
   .cal-dayhead { text-align: left; padding-left: .6rem; }
   .cal-toolbar .btn { min-height: 38px; padding: .3rem .7rem; }
 }
+.cal-ev .t { white-space: nowrap; overflow: hidden; text-overflow: clip; font-size: .84rem; letter-spacing: -.01em; }
+.mobilebar .avatar { background: #fff; color: var(--teal-d); }
