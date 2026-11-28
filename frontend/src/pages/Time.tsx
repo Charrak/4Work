@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { del, get, patch, post } from "../api";
 import { useAuth, useToast } from "../context";
 import { useLoad } from "../hooks";
+import { useLogo } from "../branding";
 import { useLive } from "../live";
 import { fmtDateTime, fromInput, hm, toInput } from "../dates";
 import { ClockPanel } from "../clock";
@@ -90,6 +91,7 @@ function Delta({ m }: { m: number | null }) {
 }
 
 export default function Time() {
+  const logo = useLogo();
   const { me, can } = useAuth();
   const toast = useToast();
   const approver = can("time.approve");
@@ -231,7 +233,7 @@ export default function Time() {
           <section className="card timesheet" key={g.user_id}>
             <div className="print-only timesheet-head">
               <div><b>{company.data?.company_name ?? "physio & fit VitalZentrum Eschweiler"}</b><br />Stundenzettel</div>
-              <img src="/logo.png" alt="" />
+              <img src={logo} alt="" />
             </div>
             <div className="card-head">
               <h2>{g.name}</h2>

@@ -2,6 +2,7 @@ import { Fragment, useMemo, useState } from "react";
 import { get } from "../api";
 import { useAuth } from "../context";
 import { useLoad } from "../hooks";
+import { useLogo } from "../branding";
 import { billingPeriod, fmtPeriod, Period, PeriodPicker, periodQuery } from "../period";
 import type { Dept, Report, ReportRow, Shift, TimeEntry, User } from "../types";
 import { buildRow, DEVIATION_LIMIT, PauseCell, type Row } from "./Time";
@@ -44,6 +45,7 @@ const SUM_KEYS = ["contract_hours", "planned_hours", "worked_hours", "approved_h
 type SumKey = (typeof SUM_KEYS)[number];
 
 export default function Reports() {
+  const logo = useLogo();
   const { can } = useAuth();
   const [period, setPeriod] = useState<Period>(billingPeriod(0));
   const [dept, setDept] = useState<number | "">("");
@@ -167,7 +169,7 @@ export default function Reports() {
         <section className="card report-print">
           <div className="print-only timesheet-head">
             <div><b>Stundenübersicht</b><br />{fmtPeriod(period)}{deptName && ` · ${deptName}`}</div>
-            <img src="/logo.png" alt="" />
+            <img src={logo} alt="" />
           </div>
           <div className="card-head no-print"><h2>Stunden pro Mitarbeiter</h2><span className="muted">{fmtPeriod(period)}</span></div>
           {rows.length === 0 ? <p className="muted center pad">Keine Mitarbeiter ausgewählt.</p> : (

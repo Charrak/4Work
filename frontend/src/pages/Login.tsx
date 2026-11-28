@@ -4,12 +4,14 @@ import { get, post } from "../api";
 import { useAuth, useToast } from "../context";
 import { useLoad } from "../hooks";
 import { Btn, ErrorBox, Field } from "../ui";
+import { useLogo } from "../branding";
 
 function AuthFrame({ title, children }: { title: string; children: ReactNode }) {
+  const logo = useLogo();
   return (
     <div className="auth">
       <div className="card">
-        <img className="logo" src="/logo.png" alt="physio & fit VitalZentrum Eschweiler" />
+        <img className="logo" src={logo} alt="Firmenlogo" onError={(e) => { e.currentTarget.src = "/logo.png"; }} />
         <h1 className="center">{title}</h1>
         <p className="auth-sub">Dienstplan · Zeiterfassung · Urlaub</p>
         {children}

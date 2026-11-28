@@ -43,7 +43,7 @@ def audit_log(limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0
 @router.get("/settings")
 def get_settings(user: User = Depends(require("settings.manage")), db: Session = Depends(get_db)):
     rows = db.scalars(select(Setting).where(Setting.tenant_id == user.tenant_id)).all()
-    return {r.key: r.value for r in rows}
+    return {r.key: r.value for r in rows if not r.key.startswith("logo_")}   # Logo hat eigene Endpunkte
 
 
 @router.put("/settings")

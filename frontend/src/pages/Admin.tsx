@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ApiError, del, get, patch, post, put } from "../api";
+import { ApiError, del, get, patch, post, put, uploadFile } from "../api";
+import { refreshLogo, useLogo } from "../branding";
 import { useAuth, useToast } from "../context";
 import { useLoad } from "../hooks";
 import { fmtDate, fmtDateTime } from "../dates";
@@ -364,6 +365,8 @@ function SettingsTab() {
   };
   if (s.loading && !s.data) return <Spinner />;
   return (
+    <>
+    <LogoCard />
     <Card title="Einstellungen">
       <ErrorBox error={s.error} onRetry={s.reload} />
       <div className="stack">
@@ -387,6 +390,48 @@ function SettingsTab() {
         </div>
         <Field label="Minijob-Monatsgrenze (€)" hint="Standard 603 € (Stand 2026). Ändert sich mit dem Mindestlohn – bitte prüfen."><input inputMode="decimal" value={mj ?? s.data?.minijob_limit ?? "603.0"} onChange={(e) => setMj(e.target.value)} /></Field>
         <Btn kind="primary" onClick={save}>Speichern</Btn>
+      </div>
+    </Card>
+    </>
+  );
+}
+
+/** Firmenlogo austauschen: erscheint oben im Menü, auf der Anmeldeseite und auf Ausdrucken. */
+function LogoCard() {
+  const toast = useToast();
+  const logo = useLogo();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const custom = logo.startsWith("/api/");
+  const upload = async () => {
+    const f = fileRef.current?.files?.[0];
+    if (!f) return toast("Bitte zuerst eine Bilddatei auswählen.", "error");
+    if (f.size > 1024 * 1024) return toast("Das Bild ist größer als 1 MB. Bitte verkleinern.", "error");
+    setBusy(true);
+    try { await uploadFile("/admin/logo", f); await refreshLogo(); toast("Logo gespeichert"); if (fileRef.current) fileRef.current.value = ""; }
+    catch (e) { toast((e as Error).message, "error"); }
+    finally { setBusy(false); }
+  };
+  const reset = async () => {
+    if (!window.confirm("Eigenes Logo entfernen und das Standard-Logo verwenden?")) return;
+    try { await del("/admin/logo"); await refreshLogo(); toast("Standard-Logo wird wieder verwendet"); }
+    catch (e) { toast((e as Error).message, "error"); }
+  };
+  return (
+    <Card title="Firmenlogo">
+      <div className="logo-setting">
+        <div className="logo-preview"><img src={logo} alt="Aktuelles Logo" onError={(e) => { e.currentTarget.src = "/logo.png"; }} /></div>
+        <div className="stack grow">
+          <p className="muted small" style={{ margin: 0 }}>
+            Erscheint oben im Menü, auf der Anmeldeseite und auf allen Ausdrucken. Erlaubt: PNG, JPG oder WebP bis 1 MB.
+            Am besten ein Querformat mit hellem oder transparentem Hintergrund (z. B. 600 × 200 Pixel).
+          </p>
+          <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" aria-label="Logo-Datei" />
+          <div className="row">
+            <Btn kind="primary" onClick={upload} disabled={busy}>{busy ? "Wird hochgeladen…" : "Logo hochladen"}</Btn>
+            {custom && <Btn onClick={reset}>Standard-Logo verwenden</Btn>}
+          </div>
+        </div>
       </div>
     </Card>
   );

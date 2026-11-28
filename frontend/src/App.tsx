@@ -1,6 +1,7 @@
 import { ReactNode, useEffect, useState } from "react";
 import { Navigate, NavLink, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { post, queueLength } from "./api";
+import { useLogo } from "./branding";
 import { AuthProvider, ToastProvider, useAuth, useTheme } from "./context";
 import { useOnline } from "./hooks";
 import { Spinner } from "./ui";
@@ -67,12 +68,13 @@ function Layout() {
   const initials = me!.name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join("");
   const themeLabel = theme === "auto" ? "automatisch" : theme === "light" ? "hell" : "dunkel";
   const themeIcon = theme === "auto" ? "🌓" : theme === "light" ? "☀️" : "🌙";
+  const logo = useLogo();
   const primary = visible.filter((i) => ["/", "/plan", "/zeit", "/urlaub", "/aufgaben", "/berichte", "/verwaltung"].includes(i.to));
   const secondary = visible.filter((i) => !primary.includes(i));
   return (
     <div className="shell topnav-shell">
       <header className="topbar">
-        <NavLink to="/" className="topbar-brand" aria-label="Startseite"><img src="/logo.png" alt="physio & fit VitalZentrum Eschweiler" /></NavLink>
+        <NavLink to="/" className="topbar-brand" aria-label="Startseite"><img src={logo} alt="Firmenlogo" onError={(e) => { e.currentTarget.src = "/logo.png"; }} /></NavLink>
         <nav className="topnav" aria-label="Hauptmenü">
           {primary.map((i) => (
             <NavLink key={i.to} to={i.to} end={i.to === "/"} className={({ isActive }) => (isActive ? "active" : "")}>{i.label}</NavLink>
