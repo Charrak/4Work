@@ -45,7 +45,7 @@ def render(kind: str, t: dict, employer: dict, employee: dict, start: date, end:
     pay = (f"ein monatliches Bruttogehalt von {money(t.get('monthly_salary'))}"
            if t.get("pay_type") == "monthly" else f"einen Stundenlohn von {money(t.get('hourly_rate'))} brutto")
     hours = t.get("weekly_hours")
-    hours_txt = f"{str(hours).replace('.', ',')} Stunden" if hours else "die im Dienstplan festgelegten Stunden"
+    hours_txt = f"{float(hours):g} Stunden".replace(".", ",") if hours else "die im Dienstplan festgelegten Stunden"
     probation = int(t.get("probation_months") or 0)
     vac = t.get("vacation_days")
     days_per_week = len([c for c in (t.get("work_days") or "") if c in "1234567"]) or 5
@@ -75,7 +75,8 @@ def render(kind: str, t: dict, employer: dict, employee: dict, start: date, end:
         if t.get("job_title"):
             body += [f"{n}. Tätigkeit: {job}.{' ' + duties if duties else ''}"]; n += 1
         if hours:
-            body += [f"{n}. Die regelmäßige wöchentliche Arbeitszeit beträgt {hours_txt} (Arbeitstage: {_days(t.get('work_days'))})."]; n += 1
+            days_txt = f" (Arbeitstage: {_days(t['work_days'])})" if t.get("work_days") else ""
+            body += [f"{n}. Die regelmäßige wöchentliche Arbeitszeit beträgt {hours_txt}{days_txt}."]; n += 1
         if t.get("monthly_salary") or t.get("hourly_rate"):
             body += [f"{n}. Der/die Arbeitnehmer/in erhält {pay}."]; n += 1
         if vac:
