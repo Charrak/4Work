@@ -462,7 +462,7 @@ function ShiftModal({ shift, day, blank, preset, depts, users, manage, defaultDe
           <div className="grow">
             <Field label="Wer?">
               <select className="big" value={userId} onChange={(e) => pickUser(e.target.value)}>
-                <option value="">— Offene Schicht (noch niemand) —</option>
+                <option value="">— Offene Schicht —</option>
                 {activeUsers.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
               </select>
             </Field>
