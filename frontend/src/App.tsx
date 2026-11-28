@@ -67,32 +67,31 @@ function Layout() {
   const initials = me!.name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join("");
   const themeLabel = theme === "auto" ? "automatisch" : theme === "light" ? "hell" : "dunkel";
   const themeIcon = theme === "auto" ? "🌓" : theme === "light" ? "☀️" : "🌙";
+  const primary = visible.filter((i) => ["/", "/plan", "/zeit", "/urlaub", "/aufgaben", "/berichte", "/verwaltung"].includes(i.to));
+  const secondary = visible.filter((i) => !primary.includes(i));
   return (
-    <div className="shell">
-      <aside className="sidebar">
-        <div className="brand">
-          <img src="/logo.png" alt="physio & fit VitalZentrum Eschweiler" />
-          <div className="brand-sub">Dienstplan</div>
-        </div>
-        <nav>
-          {visible.map((i) => (
-            <NavLink key={i.to} to={i.to} end={i.to === "/"} className={({ isActive }) => (isActive ? "active" : "")}>
-              <span aria-hidden>{i.icon}</span> {i.label}
-            </NavLink>
+    <div className="shell topnav-shell">
+      <header className="topbar">
+        <NavLink to="/" className="topbar-brand" aria-label="Startseite"><img src="/logo.png" alt="physio & fit VitalZentrum Eschweiler" /></NavLink>
+        <nav className="topnav" aria-label="Hauptmenü">
+          {primary.map((i) => (
+            <NavLink key={i.to} to={i.to} end={i.to === "/"} className={({ isActive }) => (isActive ? "active" : "")}>{i.label}</NavLink>
           ))}
-          <div className="nav-sep" role="separator" />
-          <NavLink to="/profil" className={({ isActive }) => (isActive ? "active" : "")}><span aria-hidden>👤</span> Profil</NavLink>
-          <NavLink to="/datenschutz" className={({ isActive }) => (isActive ? "active" : "")}><span aria-hidden>🔒</span> Datenschutz</NavLink>
+          {secondary.length > 0 && (
+            <Dropdown label="Weitere" items={secondary.map((i) => ({ to: i.to, label: i.label }))} />
+          )}
         </nav>
-        <div className="side-foot">
-          <div className="user-chip">
-            <span className="avatar" aria-hidden>{initials}</span>
-            <div className="who"><b>{me!.name}</b><small>Angemeldet</small></div>
-          </div>
-          <button className="theme-btn" onClick={nextTheme}><span aria-hidden>{themeIcon}</span> Darstellung: {themeLabel}</button>
-          <button className="theme-btn" onClick={() => { if (window.confirm("Wirklich abmelden?")) logout(); }}><span aria-hidden>🚪</span> Abmelden</button>
+        <div className="topbar-right">
+          <Dropdown align="right" label={<><span className="avatar" aria-hidden>{initials}</span><span className="sr-only">Benutzermenü</span></>}
+            items={[
+              { header: me!.name },
+              { to: "/profil", label: "Profil & Passwort" },
+              { to: "/datenschutz", label: "Datenschutz" },
+              { onClick: nextTheme, label: `${themeIcon} Darstellung: ${themeLabel}` },
+              { onClick: () => { if (window.confirm("Wirklich abmelden?")) logout(); }, label: "Abmelden" },
+            ]} />
         </div>
-      </aside>
+      </header>
       <header className="mobilebar">
         <img src="/icons/icon-192.png" alt="" />
         <b className="grow">Dienstplan</b>
@@ -109,6 +108,40 @@ function Layout() {
         ))}
         <NavLink to="/mehr" className={({ isActive }) => (isActive ? "active" : "")}><span aria-hidden>☰</span><small>Mehr</small></NavLink>
       </nav>
+    </div>
+  );
+}
+
+type DDItem = { to?: string; label?: ReactNode; onClick?: () => void; header?: string };
+
+/** Aufklappmenü in der oberen Leiste (schließt bei Klick daneben, Escape oder Seitenwechsel). */
+function Dropdown({ label, items, align = "left" }: { label: ReactNode; items: DDItem[]; align?: "left" | "right" }) {
+  const [open, setOpen] = useState(false);
+  const loc = useLocation();
+  useEffect(() => setOpen(false), [loc.pathname]);
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", esc);
+    return () => { window.removeEventListener("click", close); window.removeEventListener("keydown", esc); };
+  }, [open]);
+  const active = items.some((i) => i.to && loc.pathname.startsWith(i.to));
+  return (
+    <div className={`dd ${align}`} onClick={(e) => e.stopPropagation()}>
+      <button type="button" className={`dd-btn ${active ? "active" : ""}`} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {label} <span className="caret" aria-hidden>▾</span>
+      </button>
+      {open && (
+        <div className="dd-menu" role="menu">
+          {items.map((i, n) => i.header
+            ? <div key={n} className="dd-head">{i.header}</div>
+            : i.to
+              ? <NavLink key={n} to={i.to} role="menuitem">{i.label}</NavLink>
+              : <button key={n} type="button" role="menuitem" onClick={() => { setOpen(false); i.onClick?.(); }}>{i.label}</button>)}
+        </div>
+      )}
     </div>
   );
 }

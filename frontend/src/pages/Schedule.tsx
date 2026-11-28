@@ -1,101 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type MouseEvent as RMouseEvent } from "react";
 import { Link } from "react-router-dom";
 import { ApiError, del, get, patch, post } from "../api";
 import { useAuth, useToast } from "../context";
 import { useLoad } from "../hooks";
 import { useLive } from "../live";
-import { addDays, fmtDay, fmtTime, startOfWeek, weekLabel, ymd } from "../dates";
+import { addDays, fmtDate, fmtDay, fmtTime, startOfWeek, ymd } from "../dates";
 import type { Claim, Dept, Shift, ShiftTemplate, User } from "../types";
-import { Badge, Btn, Card, ErrorBox, Field, Modal, Spinner } from "../ui";
-
-export default function Schedule() {
-  const { me, can } = useAuth();
-  const toast = useToast();
-  const manage = can("shifts.manage");
-  const [monday, setMonday] = useState(startOfWeek(new Date()));
-  const [dept, setDept] = useState<number | "">("");
-  const [edit, setEdit] = useState<{ shift?: Shift; day?: Date; blank?: boolean } | null>(null);
-
-  const depts = useLoad(() => get<Dept[]>("/departments"), []);
-  const users = useLoad(() => (can("users.view") ? get<User[]>("/users") : Promise.resolve([] as User[])), []);
-  const range = `start=${encodeURIComponent(monday.toISOString())}&end=${encodeURIComponent(addDays(monday, 7).toISOString())}${dept ? `&department_id=${dept}` : ""}`;
-  const shifts = useLoad(() => get<Shift[]>(`/shifts?${range}`), [range]);
-  useLive(["shifts.changed"], shifts.reload);
-
-  const deptIndex = useMemo(() => new Map((depts.data ?? []).map((d, i) => [d.id, i])), [depts.data]);
-  const deptName = (id: number) => depts.data?.find((d) => d.id === id)?.name ?? "";
-  const days = Array.from({ length: 7 }, (_, i) => addDays(monday, i));
-  const todayKey = ymd(new Date());
-  const byDay = (d: Date) => (shifts.data ?? []).filter((s) => ymd(new Date(s.start)) === ymd(d));
-  const drafts = (shifts.data ?? []).filter((s) => !s.published).length;
-
-  const publish = async () => {
-    try {
-      const r = await post<{ published: number }>("/shifts/publish", {
-        start: monday.toISOString(), end: addDays(monday, 7).toISOString(), department_id: dept || null });
-      toast(r.published ? `${r.published} Schicht(en) veröffentlicht` : "Nichts zu veröffentlichen", r.published ? "ok" : "info");
-      shifts.reload();
-    } catch (e) { toast((e as Error).message, "error"); }
-  };
-
-  const copyToNext = async () => {
-    if (!window.confirm("Diese Woche in die nächste Woche kopieren? Die Kopien sind zunächst Entwürfe.")) return;
-    try {
-      const r = await post<{ created: number; unassigned_due_to_conflict: number }>("/shifts/copy-week", {
-        source_start: ymd(monday), target_start: ymd(addDays(monday, 7)), department_id: dept || null });
-      toast(`${r.created} Schicht(en) kopiert${r.unassigned_due_to_conflict ? `, ${r.unassigned_due_to_conflict} ohne Person (Konflikt/Urlaub)` : ""}`);
-      setMonday(addDays(monday, 7));
-    } catch (e) { toast((e as Error).message, "error"); }
-  };
-
-  return (
-    <>
-      <div className="spread"><h1>Dienstplan</h1>
-        <div className="row">
-          <button className="btn" onClick={() => setMonday(addDays(monday, -7))} aria-label="Vorherige Woche">‹</button>
-          <button className="btn" onClick={() => setMonday(startOfWeek(new Date()))}>Heute</button>
-          <button className="btn" onClick={() => setMonday(addDays(monday, 7))} aria-label="Nächste Woche">›</button>
-        </div>
-      </div>
-      <p className="muted"><b>{weekLabel(monday)}</b></p>
-      <div className="row" style={{ marginBottom: ".75rem" }}>
-        <select style={{ width: "auto" }} value={dept} onChange={(e) => setDept(e.target.value ? Number(e.target.value) : "")} aria-label="Abteilung">
-          <option value="">Alle Abteilungen</option>
-          {(depts.data ?? []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-        </select>
-        {manage && <Btn onClick={publish} kind="primary">Veröffentlichen{drafts ? ` (${drafts})` : ""}</Btn>}
-        {manage && <button className="btn" onClick={() => setEdit({ day: monday, blank: true })}>+ Schichten anlegen</button>}
-        {manage && <Btn onClick={copyToNext}>Woche kopieren</Btn>}
-        {manage && <Link className="btn" style={{ textDecoration: "none", display: "inline-flex", alignItems: "center" }} to="/autoplaner">Autoplaner</Link>}
-        {can("availability.manage") && <Link className="btn" style={{ textDecoration: "none", display: "inline-flex", alignItems: "center" }} to="/verfuegbarkeit">Verfügbarkeiten</Link>}
-      </div>
-      <ErrorBox error={shifts.error} onRetry={shifts.reload} />
-      {shifts.loading && !shifts.data && <Spinner />}
-      <div className="week">
-        {days.map((d) => (
-          <div key={d.toISOString()} className={`day ${ymd(d) === todayKey ? "today" : ""}`}>
-            <h4>{fmtDay(d)}{manage && <button className="link" onClick={() => setEdit({ day: d })}>+ Schicht</button>}</h4>
-            {byDay(d).map((s) => (
-              <button key={s.id} onClick={() => setEdit({ shift: s })}
-                className={`shift dept${(deptIndex.get(s.department_id) ?? 0) % 2} ${s.user_id === null ? "open" : ""} ${s.published ? "" : "draft"} ${s.user_id === me!.id ? "mine" : ""}`}>
-                <b>{fmtTime(s.start)}–{fmtTime(s.end)}</b>
-                {s.user_name ?? "Offene Schicht"}
-                <div className="muted small">{deptName(s.department_id)}{s.note ? ` · ${s.note}` : ""}</div>
-                {!s.published && <Badge kind="muted">Entwurf</Badge>}
-                {s.pending_claims > 0 && <Badge kind="warn">{s.pending_claims} Anfrage(n)</Badge>}
-              </button>
-            ))}
-          </div>
-        ))}
-      </div>
-      {edit && (
-        <ShiftModal shift={edit.shift} day={edit.day} blank={edit.blank} depts={depts.data ?? []} users={users.data ?? []} manage={manage}
-          defaultDept={dept || depts.data?.[0]?.id}
-          onClose={() => setEdit(null)} onChanged={() => { setEdit(null); shifts.reload(); }} />
-      )}
-    </>
-  );
-}
+import { Btn, ErrorBox, Field, Modal, Spinner } from "../ui";
 
 const WEEKDAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 const pad2 = (n: number) => String(n).padStart(2, "0");
@@ -118,21 +29,277 @@ function durationLabel(from: string, to: string): string {
   return `${Math.floor(m / 60)}:${pad2(m % 60)} h`;
 }
 
+// ---------- Kalender-Hilfen ----------
+const DAY_NAMES = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
+const MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+/** Farben je Mitarbeiter (wie Terminfarben: hell, gut lesbar) */
+const PERSON_COLORS = ["#d9d0f0", "#d8efc6", "#fff3bf", "#cfe4f6", "#f6d4e1", "#fde1c4", "#cdeee8", "#e6e1d6"];
+const PPM = 1.4;                 // Pixel pro Minute im Zeitraster
+const SNAP = 15;                 // Klick ins Raster rundet auf 15 Minuten
+
+/** Kalenderwoche nach ISO 8601 (Montag = Wochenbeginn, KW 1 enthält den 4. Januar). */
+export function isoWeek(d: Date): number {
+  const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const day = t.getUTCDay() || 7;
+  t.setUTCDate(t.getUTCDate() + 4 - day);
+  const y0 = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
+  return Math.ceil(((t.getTime() - y0.getTime()) / 86400000 + 1) / 7);
+}
+const minutesOfDay = (iso: string, day: Date) => Math.round((new Date(iso).getTime() - new Date(ymd(day) + "T00:00").getTime()) / 60000);
+const hm2 = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+const readHidden = (): number[] => { try { return JSON.parse(localStorage.getItem("plan.hidden") || "[]"); } catch { return []; } };
+
+type Person = { id: number | null; name: string; color: string };
+
+/** Kleiner Monatskalender mit Kalenderwochen (links neben dem Plan). */
+function MiniMonth({ selected, view, onPick }: { selected: Date; view: "week" | "day"; onPick: (d: Date) => void }) {
+  const [month, setMonth] = useState(new Date(selected.getFullYear(), selected.getMonth(), 1));
+  useEffect(() => setMonth(new Date(selected.getFullYear(), selected.getMonth(), 1)), [selected.getFullYear(), selected.getMonth()]);
+  const first = startOfWeek(month);
+  const weeks = Array.from({ length: 6 }, (_, w) => addDays(first, w * 7)).filter((m, i) => i < 5 || m.getMonth() === month.getMonth());
+  const today = ymd(new Date());
+  const selWeek = ymd(startOfWeek(selected));
+  return (
+    <div className="minimonth">
+      <div className="mm-head">
+        <button type="button" className="btn small" aria-label="Voriger Monat" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))}>‹</button>
+        <b>{MONTHS[month.getMonth()]} <span className="muted">{month.getFullYear()}</span></b>
+        <button type="button" className="btn small" aria-label="Nächster Monat" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))}>›</button>
+      </div>
+      <table>
+        <thead><tr><th>KW</th>{WEEKDAYS.map((w) => <th key={w}>{w}.</th>)}</tr></thead>
+        <tbody>
+          {weeks.map((m) => (
+            <tr key={ymd(m)} className={view === "week" && ymd(m) === selWeek ? "sel-week" : ""}>
+              <td className="kw">{isoWeek(m)}</td>
+              {Array.from({ length: 7 }, (_, i) => addDays(m, i)).map((d) => (
+                <td key={ymd(d)}>
+                  <button type="button" onClick={() => onPick(d)}
+                    className={`${d.getMonth() !== month.getMonth() ? "other" : ""} ${ymd(d) === today ? "today" : ""} ${view === "day" && ymd(d) === ymd(selected) ? "sel" : ""}`}>
+                    {d.getDate()}
+                  </button>
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export default function Schedule() {
+  const { me, can } = useAuth();
+  const toast = useToast();
+  const manage = can("shifts.manage");
+  const narrow = typeof window !== "undefined" && window.innerWidth < 800;
+  const [view, setView] = useState<"week" | "day">(narrow ? "day" : "week");
+  const [anchor, setAnchor] = useState(() => (narrow ? new Date() : startOfWeek(new Date())));
+  const [dept, setDept] = useState<number | "">("");
+  const [hidden, setHidden] = useState<number[]>(readHidden);
+  const [sideOpen, setSideOpen] = useState(!narrow);
+  const [edit, setEdit] = useState<{ shift?: Shift; day?: Date; blank?: boolean; preset?: { userId?: number | null; from?: string; to?: string } } | null>(null);
+
+  const start = view === "week" ? startOfWeek(anchor) : new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate());
+  const days = Array.from({ length: view === "week" ? 7 : 1 }, (_, i) => addDays(start, i));
+  const end = addDays(start, days.length);
+
+  const depts = useLoad(() => get<Dept[]>("/departments"), []);
+  const users = useLoad(() => (can("users.view") ? get<User[]>("/users") : Promise.resolve([] as User[])), []);
+  const range = `start=${encodeURIComponent(start.toISOString())}&end=${encodeURIComponent(end.toISOString())}${dept ? `&department_id=${dept}` : ""}`;
+  const shifts = useLoad(() => get<Shift[]>(`/shifts?${range}`), [range]);
+  useLive(["shifts.changed"], shifts.reload);
+  useEffect(() => { try { localStorage.setItem("plan.hidden", JSON.stringify(hidden)); } catch { /* egal */ } }, [hidden]);
+
+  const deptName = (id: number) => depts.data?.find((d) => d.id === id)?.name ?? "";
+  const list = shifts.data ?? [];
+  const drafts = list.filter((s) => !s.published).length;
+
+  // Spalten = Mitarbeiter (aus der Benutzerliste; ohne Recht darauf aus den Schichten abgeleitet)
+  const people: Person[] = useMemo(() => {
+    const base: { id: number; name: string }[] = (users.data ?? []).length
+      ? (users.data ?? []).filter((u) => u.is_active && (dept === "" || u.department_ids.includes(dept)))
+      : [...new Map(list.filter((s) => s.user_id != null).map((s) => [s.user_id!, { id: s.user_id!, name: s.user_name ?? "" }])).values()];
+    const sorted = [...base].sort((a, b) => a.name.localeCompare(b.name, "de"));
+    return sorted.map((p, i) => ({ id: p.id, name: p.name, color: PERSON_COLORS[i % PERSON_COLORS.length] }));
+  }, [users.data, list, dept]);
+  const shown = people.filter((p) => !hidden.includes(p.id!));
+  const hasOpen = list.some((s) => s.user_id === null);
+  const columns: Person[] = [...shown, ...(hasOpen ? [{ id: null, name: "Offen", color: "#ffe2bd" }] : [])];
+
+  // sichtbarer Zeitbereich: 07–20 Uhr, erweitert um frühere/spätere Schichten
+  let minM = 7 * 60, maxM = 20 * 60;
+  for (const s of list) {
+    const d = days.find((x) => ymd(x) === ymd(new Date(s.start)));
+    if (!d) continue;
+    minM = Math.min(minM, Math.floor(minutesOfDay(s.start, d) / 60) * 60);
+    maxM = Math.max(maxM, Math.min(24 * 60, Math.ceil(minutesOfDay(s.end, d) / 60) * 60));
+  }
+  const hours = Array.from({ length: (maxM - minM) / 60 }, (_, i) => minM + i * 60);
+  const height = (maxM - minM) * PPM;
+  const nowM = minutesOfDay(new Date().toISOString(), new Date());
+
+  const go = (dir: number) => setAnchor(addDays(start, dir * days.length));
+  const label = view === "week"
+    ? `${MONTHS[start.getMonth()]} | KW ${isoWeek(start)} | ${fmtDate(start)} – ${fmtDate(addDays(start, 6))}`
+    : `${DAY_NAMES[(start.getDay() + 6) % 7]}, ${fmtDate(start)} | KW ${isoWeek(start)}`;
+
+  const publish = async () => {
+    try {
+      const r = await post<{ published: number }>("/shifts/publish", { start: start.toISOString(), end: end.toISOString(), department_id: dept || null });
+      toast(r.published ? `${r.published} Schicht(en) veröffentlicht` : "Nichts zu veröffentlichen", r.published ? "ok" : "info");
+      shifts.reload();
+    } catch (e) { toast((e as Error).message, "error"); }
+  };
+  const copyToNext = async () => {
+    if (!window.confirm("Diese Woche in die nächste Woche kopieren? Die Kopien sind zunächst Entwürfe.")) return;
+    const ws = startOfWeek(start);
+    try {
+      const r = await post<{ created: number; unassigned_due_to_conflict: number }>("/shifts/copy-week", {
+        source_start: ymd(ws), target_start: ymd(addDays(ws, 7)), department_id: dept || null });
+      toast(`${r.created} Schicht(en) kopiert${r.unassigned_due_to_conflict ? `, ${r.unassigned_due_to_conflict} ohne Person (Konflikt/Urlaub)` : ""}`);
+      setAnchor(addDays(ws, 7));
+    } catch (e) { toast((e as Error).message, "error"); }
+  };
+
+  /** Klick in eine leere Stelle: neue Schicht für diese Person ab der angeklickten Uhrzeit (2 h). */
+  const clickSlot = (e: RMouseEvent<HTMLDivElement>, d: Date, p: Person) => {
+    if (!manage || e.target !== e.currentTarget) return;
+    const y = e.clientY - e.currentTarget.getBoundingClientRect().top;
+    const m = Math.max(minM, Math.min(maxM - SNAP, minM + Math.round(y / PPM / SNAP) * SNAP));
+    setEdit({ day: d, preset: { userId: p.id, from: hm2(m), to: hm2(Math.min(24 * 60 - 1, m + 120)) } });
+  };
+
+  const today = ymd(new Date());
+  return (
+    <div className={`cal-page ${sideOpen ? "" : "side-closed"}`}>
+      <aside className="cal-side no-print">
+        <MiniMonth selected={start} view={view} onPick={(d) => setAnchor(view === "week" ? startOfWeek(d) : d)} />
+        {manage && <button className="btn primary cal-plan" onClick={() => setEdit({ day: start, blank: true })}>＋ Schichten planen</button>}
+        <div className="cal-filter">
+          <div className="spread"><b>Mitarbeiter anzeigen</b></div>
+          <label className="person-check all">
+            <input type="checkbox" checked={hidden.length === 0} onChange={(e) => setHidden(e.target.checked ? [] : people.map((p) => p.id!))} />
+            <span>Alle anzeigen</span>
+          </label>
+          {people.map((p) => (
+            <label key={p.id} className="person-check" style={{ borderLeftColor: p.color }}>
+              <input type="checkbox" checked={!hidden.includes(p.id!)}
+                onChange={(e) => setHidden((h) => (e.target.checked ? h.filter((x) => x !== p.id) : [...h, p.id!]))} />
+              <span>{p.name}</span>
+            </label>
+          ))}
+          <Field label="Abteilung">
+            <select value={dept} onChange={(e) => setDept(e.target.value ? Number(e.target.value) : "")}>
+              <option value="">Alle Abteilungen</option>
+              {(depts.data ?? []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </select>
+          </Field>
+        </div>
+      </aside>
+
+      <section className="cal-main">
+        <div className="cal-toolbar no-print">
+          <button className="btn small" onClick={() => setSideOpen((o) => !o)} aria-label="Seitenleiste ein-/ausblenden" title="Seitenleiste ein-/ausblenden">{sideOpen ? "«" : "»"}</button>
+          <button className="btn small" onClick={() => go(-1)} aria-label="Zurück">‹</button>
+          <button className="btn small" onClick={() => setAnchor(view === "week" ? startOfWeek(new Date()) : new Date())}>Heute</button>
+          <button className="btn small" onClick={() => go(1)} aria-label="Weiter">›</button>
+          <span className="cal-label">{label}</span>
+          <span className="grow" />
+          <div className="seg" role="group" aria-label="Ansicht">
+            <button type="button" className={view === "week" ? "on" : ""} onClick={() => { setView("week"); setAnchor(startOfWeek(start)); }}>Woche</button>
+            <button type="button" className={view === "day" ? "on" : ""} onClick={() => { setView("day"); setAnchor(ymd(startOfWeek(new Date())) === ymd(start) ? new Date() : start); }}>Tag</button>
+          </div>
+          <button className="btn small" onClick={() => window.print()} title="Drucken" aria-label="Drucken">🖨</button>
+          {manage && <Btn onClick={publish} kind={drafts ? "primary" : undefined}>Veröffentlichen{drafts ? ` (${drafts})` : ""}</Btn>}
+          {manage && view === "week" && <Btn onClick={copyToNext}>Woche kopieren</Btn>}
+          {manage && <Link className="btn" to="/autoplaner">Autoplaner</Link>}
+          {can("availability.manage") && <Link className="btn" to="/verfuegbarkeit">Verfügbarkeiten</Link>}
+        </div>
+        <p className="print-only"><b>Dienstplan</b> · {label}</p>
+        <ErrorBox error={shifts.error} onRetry={shifts.reload} />
+        {shifts.loading && !shifts.data && <Spinner />}
+        {columns.length === 0 && !shifts.loading && <p className="muted pad">Keine Mitarbeiter ausgewählt.</p>}
+
+        {columns.length > 0 && (
+          <div className="cal-scroll">
+            <div className="cal-grid" style={{ gridTemplateColumns: `56px repeat(${days.length * columns.length}, minmax(${view === "day" ? 160 : 118}px, 1fr))` }}>
+              {/* Kopf: Tage */}
+              <div className="cal-corner" style={{ gridRow: "1 / span 2" }} />
+              {days.map((d, di) => (
+                <div key={ymd(d)} className={`cal-dayhead ${ymd(d) === today ? "today" : ""}`} style={{ gridColumn: `${2 + di * columns.length} / span ${columns.length}` }}>
+                  <span>{DAY_NAMES[(d.getDay() + 6) % 7]}</span><b>{String(d.getDate()).padStart(2, "0")}</b>
+                </div>
+              ))}
+              {/* Kopf: Mitarbeiter */}
+              {days.flatMap((d) => columns.map((p) => (
+                <div key={`${ymd(d)}-${p.id}`} className="cal-personhead" style={{ borderTopColor: p.color }} title={p.name}>{p.id === null ? "Offen" : p.name.split(" ")[0]}</div>
+              )))}
+              {/* Zeitachse */}
+              <div className="cal-times" style={{ height }}>
+                {hours.map((h) => <div key={h} style={{ top: (h - minM) * PPM }}>{hm2(h)}</div>)}
+              </div>
+              {/* Spalten mit Schichten */}
+              {days.flatMap((d) => columns.map((p, ci) => {
+                const items = list.filter((s) => ymd(new Date(s.start)) === ymd(d) && s.user_id === p.id);
+                return (
+                  <div key={`c-${ymd(d)}-${p.id}`} className={`cal-col ${ci === 0 ? "first" : ""} ${ymd(d) === today ? "today" : ""} ${manage ? "can-add" : ""}`}
+                    style={{ height, backgroundSize: `100% ${60 * PPM}px` }} onClick={(e) => clickSlot(e, d, p)}
+                    title={manage ? "Klicken, um hier eine Schicht anzulegen" : undefined}>
+                    {ymd(d) === today && nowM >= minM && nowM <= maxM && <div className="cal-now" style={{ top: (nowM - minM) * PPM }} />}
+                    {items.map((s) => {
+                      const a = Math.max(minM, minutesOfDay(s.start, d)), b = Math.min(maxM, minutesOfDay(s.end, d));
+                      return (
+                        <button key={s.id} type="button" onClick={() => setEdit({ shift: s })}
+                          className={`cal-ev ${s.published ? "" : "draft"} ${s.user_id === me!.id ? "mine" : ""} ${p.id === null ? "open" : ""}`}
+                          style={{ top: (a - minM) * PPM, height: Math.max(22, (b - a) * PPM - 2), background: p.color }}
+                          title={`${fmtTime(s.start)}–${fmtTime(s.end)} ${s.user_name ?? "Offene Schicht"}${s.note ? ` · ${s.note}` : ""}`}>
+                          <span className="t">{fmtTime(s.start)} – {fmtTime(s.end)}</span>
+                          {p.id === null && <span className="n">Offene Schicht</span>}
+                          {s.note && <span className="d">{s.note}</span>}
+                          <span className="d">{deptName(s.department_id)}{s.break_minutes ? ` · ${s.break_minutes} min Pause` : ""}</span>
+                          {!s.published && <span className="tag">Entwurf</span>}
+                          {s.pending_claims > 0 && <span className="tag warn">{s.pending_claims} Anfrage(n)</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              }))}
+            </div>
+          </div>
+        )}
+        <p className="muted small no-print" style={{ marginTop: ".6rem" }}>
+          {manage ? "Tipp: In eine freie Stelle klicken legt dort eine Schicht für diese Person an. " : ""}Gestrichelt = Entwurf (für Mitarbeiter noch nicht sichtbar). Grün umrandet = Ihre Schicht.
+        </p>
+      </section>
+
+      {edit && (
+        <ShiftModal shift={edit.shift} day={edit.day} blank={edit.blank} preset={edit.preset} depts={depts.data ?? []} users={users.data ?? []} manage={manage}
+          defaultDept={dept || depts.data?.[0]?.id}
+          onClose={() => setEdit(null)} onChanged={() => { setEdit(null); shifts.reload(); }} />
+      )}
+    </div>
+  );
+}
+
 type Pending = { label: string; body: Record<string, unknown>; warnings: string[] };
 
-function ShiftModal({ shift, day, blank, depts, users, manage, defaultDept, onClose, onChanged }: {
-  shift?: Shift; day?: Date; blank?: boolean; depts: Dept[]; users: User[]; manage: boolean; defaultDept?: number;
+function ShiftModal({ shift, day, blank, preset, depts, users, manage, defaultDept, onClose, onChanged }: {
+  shift?: Shift; day?: Date; blank?: boolean; preset?: { userId?: number | null; from?: string; to?: string }; depts: Dept[]; users: User[]; manage: boolean; defaultDept?: number;
   onClose: () => void; onChanged: () => void;
 }) {
   const { me, can } = useAuth();
   const toast = useToast();
   const base = day ?? new Date(shift?.start ?? Date.now());
   const weekStart = startOfWeek(base);
-  const [deptId, setDeptId] = useState<number>(shift?.department_id ?? defaultDept ?? depts[0]?.id ?? 0);
-  const [userId, setUserId] = useState<number | "">(shift?.user_id ?? "");
+  const presetUser = preset?.userId != null ? users.find((u) => u.id === preset.userId) : undefined;
+  const presetDept = presetUser && defaultDept != null && !presetUser.department_ids.includes(defaultDept) ? presetUser.department_ids[0] : undefined;
+  const [deptId, setDeptId] = useState<number>(shift?.department_id ?? presetDept ?? defaultDept ?? depts[0]?.id ?? 0);
+  const [userId, setUserId] = useState<number | "">(shift?.user_id ?? preset?.userId ?? "");
   const [date, setDate] = useState(ymd(base));
-  const [from, setFrom] = useState(shift ? hhmm(shift.start) : "08:00");
-  const [to, setTo] = useState(shift ? hhmm(shift.end) : "16:00");
+  const [from, setFrom] = useState(shift ? hhmm(shift.start) : preset?.from ?? "08:00");
+  const [to, setTo] = useState(shift ? hhmm(shift.end) : preset?.to ?? "16:00");
   const [weekdays, setWeekdays] = useState<number[]>(day && !blank ? [(day.getDay() + 6) % 7] : []);
   const [weeks, setWeeks] = useState(1);
   const [note, setNote] = useState(shift?.note ?? "");
