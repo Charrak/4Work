@@ -347,6 +347,8 @@ function SettingsTab() {
   const [mj, setMj] = useState<string | null>(null);
   const [blk, setBlk] = useState<boolean | null>(null);
   const [psd, setPsd] = useState<string | null>(null);
+  const [addr, setAddr] = useState<string | null>(null);
+  const [rep, setRep] = useState<string | null>(null);
   const save = async () => {
     const values: Record<string, string> = {};
     if (company !== null) values.company_name = company;
@@ -361,6 +363,8 @@ function SettingsTab() {
     if (mj !== null) values.minijob_limit = mj;
     if (blk !== null) values.block_clock_over_limit = blk ? "1" : "0";
     if (psd !== null) values.period_start_day = psd;
+    if (addr !== null) values.company_address = addr;
+    if (rep !== null) values.company_representative = rep;
     try { await put("/admin/settings", { values }); toast("Gespeichert"); s.reload(); } catch (e) { toast((e as Error).message, "error"); }
   };
   if (s.loading && !s.data) return <Spinner />;
@@ -371,6 +375,8 @@ function SettingsTab() {
       <ErrorBox error={s.error} onRetry={s.reload} />
       <div className="stack">
         <Field label="Firmenname"><input value={company ?? s.data?.company_name ?? ""} onChange={(e) => setCompany(e.target.value)} /></Field>
+        <Field label="Firmenanschrift" hint="Für den Kopf von Arbeitsverträgen, z. B. Marktplatz 1, 52249 Eschweiler"><input value={addr ?? s.data?.company_address ?? ""} maxLength={300} onChange={(e) => setAddr(e.target.value)} /></Field>
+        <Field label="Vertreten durch (Inhaber/in, Geschäftsführung)" hint="Erscheint in Arbeitsverträgen"><input value={rep ?? s.data?.company_representative ?? ""} maxLength={200} onChange={(e) => setRep(e.target.value)} /></Field>
         <Field label="Standard-Urlaubstage pro Jahr" hint="Vorgabe für neue Mitarbeiter"><input inputMode="numeric" value={vac ?? s.data?.default_vacation_days ?? "30"} onChange={(e) => setVac(e.target.value)} /></Field>
         <Field label="Datenschutz-Ansprechpartner" hint="Wird allen Mitarbeitern unter „Datenschutz“ angezeigt (Name, E-Mail, Telefon)"><input value={pc ?? s.data?.privacy_contact ?? ""} maxLength={300} onChange={(e) => setPc(e.target.value)} /></Field>
         <Field label="Abrechnungszeitraum beginnt am Tag (1–28)" hint="15 = vom 15. bis zum 14. des Folgemonats (Autoplaner und Stundenübersicht); 1 = Kalendermonat"><input inputMode="numeric" maxLength={2} value={psd ?? s.data?.period_start_day ?? "15"} onChange={(e) => setPsd(e.target.value)} /></Field>
