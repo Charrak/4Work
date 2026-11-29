@@ -2,7 +2,7 @@ export type Role = "admin" | "mitarbeiter" | "benutzer";
 
 export interface User {
   id: number; email: string; name: string; role: Role; is_active: boolean; is_locked: boolean;
-  hourly_rate: number | null; monthly_salary?: number | null; vacation_days: number; weekly_hours: number | null; is_minor: boolean; is_minijob: boolean; is_casual: boolean; minijob_limit: number | null; work_days: string; department_ids: number[]; version: number;
+  hourly_rate: number | null; monthly_salary?: number | null; vacation_days: number; weekly_hours: number | null; is_minor: boolean; is_minijob: boolean; is_casual: boolean; minijob_limit: number | null; work_days: string; department_ids: number[]; supervisor_id?: number | null; version: number;
 }
 export interface Me extends User { permissions: string[] }
 export interface Dept { id: number; name: string }
@@ -21,6 +21,8 @@ export interface Leave {
   days: number; kind: string; note: string; status: string; decision_comment: string;
   /** Nach Genehmigung: so viele Schichten wurden im Dienstplan frei */
   released_shifts?: number;
+  /** Liegt bei (null = bei allen, die Urlaub genehmigen dürfen) */
+  approver_id?: number | null; approver_name?: string | null;
 }
 export interface LeaveBalance { user_id: number; year: number; entitlement: number; used: number; pending: number; remaining: number }
 export interface TimeEntry {

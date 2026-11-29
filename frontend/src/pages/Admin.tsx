@@ -65,11 +65,11 @@ function Users() {
       {users.loading && !users.data && <Spinner />}
       <div className="table-wrap">
         <table>
-          <thead><tr><th>Name</th><th>E-Mail</th><th>Rolle</th><th>Abteilung</th><th>Status</th><th></th></tr></thead>
+          <thead><tr><th>Name</th><th>E-Mail</th><th>Rolle</th><th>Abteilung</th><th>Vorgesetzte/r</th><th>Status</th><th></th></tr></thead>
           <tbody>
             {(users.data ?? []).map((u) => (
               <tr key={u.id}>
-                <td>{u.name}</td><td>{u.email}</td><td>{ROLE_LABEL[u.role]}</td><td>{deptNames(u)}</td>
+                <td>{u.name}</td><td>{u.email}</td><td>{ROLE_LABEL[u.role]}</td><td>{deptNames(u)}</td><td>{(users.data ?? []).find((x) => x.id === u.supervisor_id)?.name ?? <span className="muted">—</span>}</td>
                 <td>{!u.is_active ? <Badge kind="bad">Gesperrt</Badge> : u.is_locked ? <Badge kind="warn">Temporär gesperrt</Badge> : <Badge kind="ok">Aktiv</Badge>}</td>
                 <td className="row">
                   <Link to={`/personal/${u.id}`}>Akte</Link>
@@ -122,6 +122,8 @@ function UserModal({ user, depts, defaultDays, onClose, onSaved }: { user: User 
   const [rateFrom, setRateFrom] = useState("");
   const [wages, setWages] = useState<Wage[] | null>(null);
   const [workDays, setWorkDays] = useState(user?.work_days ?? "12345");
+  const [sup, setSup] = useState<number>(user?.supervisor_id ?? 0);
+  const approvers = useLoad(() => get<{ id: number; name: string }[]>("/leave/genehmiger"), []);
   const [error, setError] = useState<string | null>(null);
   const toggleDay = (n: number) => setWorkDays((w) => (w.includes(String(n)) ? w.replace(String(n), "") : (w + n).split("").sort().join("")));
   const toggle = (id: number) => setIds((x) => (x.includes(id) ? x.filter((i) => i !== id) : [...x, id]));
@@ -136,7 +138,7 @@ function UserModal({ user, depts, defaultDays, onClose, onSaved }: { user: User 
       setError("Für einen Monatslohn bitte Betrag und Vertragsstunden pro Woche angeben.");
       return;
     }
-    const common = { name, email, role, department_ids: ids, ...pay, vacation_days: Number(days), work_days: workDays,
+    const common = { name, email, role, department_ids: ids, supervisor_id: sup || null, ...pay, vacation_days: Number(days), work_days: workDays,
       weekly_hours: weekly === "" ? null : Number(weekly.replace(",", ".")),
       is_minor: minor, is_minijob: minijob, is_casual: casual, minijob_limit: minijob && mjLimit.trim() !== "" ? Number(mjLimit.replace(",", ".")) : null, ...(rateFrom ? { rate_valid_from: rateFrom } : {}) };
     const send = (extra: object) => user ? patch(`/users/${user.id}`, { ...common, ...extra, version: user.version }) : post("/users", { ...common, ...extra, password });
@@ -162,6 +164,12 @@ function UserModal({ user, depts, defaultDays, onClose, onSaved }: { user: User 
         <Field label="Rolle">
           <select value={role} onChange={(e) => setRole(e.target.value as Role)}>
             {(Object.keys(ROLE_LABEL) as Role[]).map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
+          </select>
+        </Field>
+        <Field label="Vorgesetzte/r" hint="Urlaubsanträge dieser Person landen hier zuerst. Leer = alle, die Urlaub genehmigen dürfen.">
+          <select value={sup} onChange={(e) => setSup(Number(e.target.value))}>
+            <option value={0}>— keine/r (alle Genehmiger) —</option>
+            {(approvers.data ?? []).filter((a) => a.id !== user?.id).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
         </Field>
         <div className="field"><span>Abteilungen</span>

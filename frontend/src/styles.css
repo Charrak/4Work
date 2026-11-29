@@ -739,3 +739,17 @@ b.neg { color: var(--bad); } b.pos { color: var(--ok); }
 button.cal-away { cursor: pointer; } button.cal-away:hover { filter: brightness(.96); }
 .cal-away .go { margin-left: auto; opacity: .6; }
 @media print { .cal-col.absent { background-image: none !important; } .cal-away { border: 1px solid #000; background: none; } }
+/* Urlaub: liegt bei, Weiterleiten, Verlauf */
+.seg-full { display: flex; width: 100%; margin-bottom: .4rem; } .seg-full button { flex: 1; }
+.liegt-bei { display: inline-block; margin-top: .15rem; } .liegt-bei.me b { color: var(--info); }
+details.forward { border: 1px solid var(--border); border-radius: 8px; padding: .55rem .75rem; }
+details.forward summary { cursor: pointer; font-weight: 600; color: var(--info); }
+details.forward[open] summary { margin-bottom: .6rem; }
+.verlauf { border-top: 1px solid var(--border); padding-top: .6rem; }
+.verlauf ol { list-style: none; margin: .4rem 0 0; padding: 0 0 0 .2rem; }
+.verlauf li { display: flex; gap: .55rem; position: relative; padding: 0 0 .7rem; font-size: .86rem; }
+.verlauf li:not(:last-child)::before { content: ""; position: absolute; left: .62rem; top: 1.45rem; bottom: .1rem; width: 2px; background: var(--border); }
+.verlauf .v-ico { flex: 0 0 1.3rem; height: 1.3rem; border-radius: 999px; background: var(--surface2); display: grid; place-items: center; font-size: .72rem; }
+.verlauf .v-approved .v-ico { background: color-mix(in srgb, var(--ok) 18%, transparent); }
+.verlauf .v-rejected .v-ico { background: color-mix(in srgb, var(--bad) 18%, transparent); color: var(--bad); }
+.verlauf .v-forwarded .v-ico { background: color-mix(in srgb, var(--info) 18%, transparent); color: var(--info); }
