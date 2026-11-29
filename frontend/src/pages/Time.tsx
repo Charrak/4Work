@@ -213,7 +213,11 @@ export default function Time() {
         <div className="kpi"><b>{hm(totalNet)}</b>Ist (netto)</div>
         <div className={`kpi ${totalNet - totalSoll < 0 ? "kpi-bad" : ""}`}><b>{signed(totalNet - totalSoll)} h</b>Differenz Ist − Soll</div>
         <div className="kpi"><b>{days}</b>Arbeitstage</div>
-        <button type="button" className={`kpi kpi-btn ${toCheck.length ? "kpi-alert" : ""}`} onClick={() => setStatus(status === "check" ? "all" : "check")}>
+        <button type="button" className={`kpi kpi-btn ${toCheck.length ? "kpi-alert" : ""}`} onClick={() => {
+          // Prüfen betrifft alle Mitarbeiter – bei „Nur ich“ würde der Filter sonst nur die eigenen Zeiten zeigen
+          if (status !== "check" && approver && who === "me") setWho("all");
+          setStatus(status === "check" ? "all" : "check");
+        }}>
           <b>{toCheck.length}</b>Abweichungen zu prüfen{status === "check" ? " · Filter aktiv" : ""}
         </button>
       </div>
@@ -244,7 +248,8 @@ export default function Time() {
                 <thead><tr><th>Datum</th><th>Soll (Schicht)</th><th>Kommen</th><th>Gehen</th><th className="num">Pause</th><th className="num">Soll</th><th className="num">Ist</th><th className="num">Diff</th><th>Status</th><th>Notiz</th>{approver && <th className="no-print"></th>}</tr></thead>
                 <tbody>
                   {g.rows.map((r) => (
-                    <tr key={r.id} className={r.deviation && !r.approved ? "row-check" : ""}>
+                    <tr key={r.id} className={`${r.deviation && !r.approved ? "row-check" : ""} ${approver ? "row-click" : ""}`}
+                      onClick={approver ? () => setEditing(r) : undefined} title={approver ? "Zum Prüfen/Bearbeiten klicken" : undefined}>
                       <td>{dayLabel(r.clock_in)}</td>
                       <td>{r.shift ? `${clock(r.shift.start)}–${clock(r.shift.end)}` : <span className="muted">ungeplant</span>}</td>
                       <td><Corrected orig={r.orig_clock_in} now={r.clock_in} edited={!!r.edited_at} /><Delta m={r.startDiff} /></td>
@@ -257,9 +262,13 @@ export default function Time() {
                       <td className={`num ${r.diff == null ? "" : Math.abs(r.diff) > DEVIATION_LIMIT ? "txt-bad" : r.diff !== 0 ? "txt-warn" : ""}`}>{r.diff == null ? "—" : signed(r.diff)}</td>
                       <td>{r.approved
                         ? <Badge kind="ok">{r.deviation ? "Geprüft" : "Freigegeben"}</Badge>
-                        : r.deviation ? <span title={r.reason}><Badge kind="bad">Prüfen</Badge></span> : <Badge kind="warn">Offen</Badge>}</td>
+                        : r.deviation
+                          ? (approver
+                            ? <button type="button" className="badge-btn" title={r.reason} onClick={(e) => { e.stopPropagation(); setEditing(r); }}><Badge kind="bad">Prüfen ›</Badge></button>
+                            : <span title={r.reason}><Badge kind="bad">wird geprüft</Badge></span>)
+                          : <Badge kind="warn">Offen</Badge>}</td>
                       <td className="wrap small">{r.note}{r.edited_at && <div className="muted">korrigiert von {r.edited_by} am {fmtDateTime(r.edited_at)}</div>}</td>
-                      {approver && <td className="no-print"><button className="link" onClick={() => setEditing(r)}>Prüfen</button></td>}
+                      {approver && <td className="no-print"><button className="link" onClick={(e) => { e.stopPropagation(); setEditing(r); }}>{r.deviation && !r.approved ? "Prüfen" : "Bearbeiten"}</button></td>}
                     </tr>
                   ))}
                 </tbody>
