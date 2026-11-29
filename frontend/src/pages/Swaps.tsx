@@ -2,7 +2,7 @@ import { get, post } from "../api";
 import { useAuth, useToast } from "../context";
 import { useLoad } from "../hooks";
 import { useLive } from "../live";
-import { addDays, fmtDay, fmtTime } from "../dates";
+import { addDays, fmtSpan } from "../dates";
 import type { Shift, Swap } from "../types";
 import { Btn, Card, Empty, ErrorBox, StatusBadge } from "../ui";
 
@@ -29,7 +29,7 @@ export default function Swaps() {
   const approvals = list.filter((s) => s.status === "accepted");
   const activeSwapShifts = new Set(list.filter((s) => s.status === "open" || s.status === "accepted").map((s) => s.shift_id));
   const myShifts = (open.data ?? []).filter((s) => s.user_id === me!.id && s.published && new Date(s.start) > now && !activeSwapShifts.has(s.id));
-  const when = (s: Swap) => `${fmtDay(new Date(s.shift_start))}, ${fmtTime(s.shift_start)}–${fmtTime(s.shift_end)}`;
+  const when = (s: Swap) => fmtSpan(s.shift_start, s.shift_end);
 
   return (
     <>
@@ -72,7 +72,7 @@ export default function Swaps() {
           {myShifts.length === 0 && <Empty>Sie haben in den nächsten 60 Tagen keine veröffentlichten Schichten, die getauscht werden können.</Empty>}
           {myShifts.map((s) => (
             <div className="list-item" key={s.id}>
-              <span><b>{fmtDay(new Date(s.start))}, {fmtTime(s.start)}–{fmtTime(s.end)}</b>{s.note && <><br /><span className="muted">{s.note}</span></>}</span>
+              <span><b>{fmtSpan(s.start, s.end)}</b>{s.note && <><br /><span className="muted note">{s.note}</span></>}</span>
               <Btn onClick={() => act(() => post("/swaps", { shift_id: s.id }), "Tauschanfrage an alle Kollegen gesendet")}>Tausch anfragen</Btn>
             </div>
           ))}
@@ -82,7 +82,7 @@ export default function Swaps() {
         {openShifts.length === 0 && <Empty>Es gibt keine offenen Schichten.</Empty>}
         {openShifts.map((s) => (
           <div className="list-item" key={s.id}>
-            <span><b>{fmtDay(new Date(s.start))}, {fmtTime(s.start)}–{fmtTime(s.end)}</b><br /><span className="muted">{s.note}</span></span>
+            <span><b>{fmtSpan(s.start, s.end)}</b>{s.note && <><br /><span className="muted note">{s.note}</span></>}</span>
             {can("swap.request") && <Btn kind="primary" onClick={() => act(async () => {
               const r = await post<{ status: string }>(`/shifts/${s.id}/claim`);
               toast(r.status === "assigned" ? "Schicht übernommen" : "Anfrage gesendet");
