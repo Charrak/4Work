@@ -15,7 +15,7 @@ import { Badge, Btn, Card, Empty, ErrorBox, Field, Spinner } from "../ui";
 
 interface QField { key: string; label: string; type?: string; options?: string[]; required?: boolean; sensitive?: boolean; placeholder?: string }
 interface QSection { id: string; title: string; fields: QField[] }
-interface QData { data: Record<string, string | number>; saved: boolean; updated_at: string | null; missing: string[]; complete: boolean }
+interface QData { data: Record<string, string | number>; saved: boolean; updated_at: string | null; missing: string[]; complete: boolean; hints?: string[] }
 
 const WIDE = new Set(["textarea"]);
 
@@ -70,6 +70,7 @@ export function FragebogenTab({ userId, name }: { userId: number; name: string }
         </div>
       </div>
       <ErrorBox error={error} />
+      {(rec.data.hints ?? []).length > 0 && <div className="notice no-print">{rec.data.hints!.map((h) => <div key={h}>⚠ {h}</div>)}</div>}
       <p className="muted small no-print">
         Angaben für die Lohnabrechnung (Anmeldung bei Krankenkasse und Finanzamt). Steuer-ID, Sozialversicherungsnummer und IBAN werden auf
         Prüfziffern geprüft. Alles wird verschlüsselt gespeichert; im Protokoll stehen nur die geänderten Feldnamen.
@@ -97,6 +98,7 @@ export function FragebogenTab({ userId, name }: { userId: number; name: string }
                           : <input type={fl.type === "date" ? "date" : "text"} inputMode={fl.type === "number" ? "decimal" : undefined}
                               value={v} placeholder={fl.placeholder} maxLength={200} onChange={(e) => set(fl.key, e.target.value)} />}
                     </Field>
+                    {fl.key === "sv_nummer" && v && <SvInfo value={v} />}
                   </div>
                   <div className="print-only q-print"><small>{fl.label}</small><span>{show(fl, v) || " "}</span></div>
                 </div>
@@ -109,6 +111,31 @@ export function FragebogenTab({ userId, name }: { userId: number; name: string }
       <p className="print-only small">Ich versichere, dass die Angaben richtig und vollständig sind. Änderungen teile ich unverzüglich mit.</p>
       <div className="no-print"><Btn kind="primary" onClick={save}>Speichern</Btn></div>
     </>
+  );
+}
+
+/** Prüfziffer der Versicherungsnummer nach § 2 Abs. 6 VKVV (wie im Server). */
+export function svCheck(v: string): number {
+  const digits = v.slice(0, 8) + String(v.charCodeAt(8) - 64).padStart(2, "0") + v.slice(9, 11);
+  const w = [2, 1, 2, 5, 7, 1, 2, 1, 2, 1, 2, 1];
+  let sum = 0;
+  for (let i = 0; i < 12; i++) for (const c of String(Number(digits[i]) * w[i])) sum += Number(c);
+  return sum % 10;
+}
+
+/** Zerlegt die eingegebene SV-Nummer und zeigt, ob sie stimmt. */
+function SvInfo({ value }: { value: string }) {
+  const v = value.replace(/\s/g, "").toUpperCase();
+  if (!/^\d{8}[A-Z]\d{3}$/.test(v)) {
+    return <p className="small sv-info bad">12 Stellen: 2 Ziffern (Bereich) · 6 Ziffern Geburtsdatum TTMMJJ · 1 Buchstabe (Geburtsname) · 2 Ziffern Seriennummer · 1 Prüfziffer
+      {v.length > 0 && <> – bisher {v.length} Zeichen</>}</p>;
+  }
+  const ok = svCheck(v) === Number(v[11]);
+  return (
+    <p className={`small sv-info ${ok ? "ok" : "bad"}`}>
+      Bereich {v.slice(0, 2)} · geb. {v.slice(2, 4)}.{v.slice(4, 6)}.{v.slice(6, 8)} · Buchstabe {v[8]} · Serie {v.slice(9, 11)} ·{" "}
+      {ok ? "Prüfziffer ✓" : `Prüfziffer falsch (müsste ${svCheck(v)} sein) – Tippfehler?`}
+    </p>
   );
 }
 
