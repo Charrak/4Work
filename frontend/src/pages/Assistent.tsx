@@ -1,0 +1,208 @@
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { ApiError, get, post, put } from "../api";
+import { useAuth } from "../context";
+import { useLoad } from "../hooks";
+import { ROLE_LABEL, WEEKDAYS, type Dept, type Role } from "../types";
+import { Btn, ErrorBox, Field, Modal } from "../ui";
+import { Hanti } from "../HelpBuddy";
+import { NfcCapture, RightsPicker, type Overrides } from "./PersonalTools";
+
+const ROLE_TEXT: Record<Role, string> = {
+  benutzer: "Trainer:in, Therapeut:in, Theke – sieht den eigenen Dienstplan, stempelt, beantragt Urlaub.",
+  mitarbeiter: "Planung & Büro – erstellt Dienstpläne, genehmigt Urlaub, prüft Zeiten.",
+  admin: "Studioleitung – darf alles, auch Löhne, Rechte und Einstellungen.",
+};
+const genPw = () => {
+  const a = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ", d = "23456789";
+  const pick = (s: string, n: number) => Array.from(crypto.getRandomValues(new Uint32Array(n)), (x) => s[x % s.length]).join("");
+  return `${pick(a, 4)}-${pick(d, 3)}-${pick(a, 4)}`;
+};
+const STEPS = ["Person", "Rolle & Team", "Vertrag", "Rechte", "NFC-Band", "Prüfen"];
+
+export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCreated }: {
+  depts: Dept[]; defaultDays?: string; onClose: () => void; onCreated: () => void;
+}) {
+  const { can } = useAuth();
+  const canRights = can("roles.manage");
+  const [step, setStep] = useState(0);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [pw, setPw] = useState(genPw);
+  const [role, setRole] = useState<Role>("benutzer");
+  const [ids, setIds] = useState<number[]>(depts.length === 1 ? [depts[0].id] : []);
+  const [sup, setSup] = useState(0);
+  const [payType, setPayType] = useState<"hourly" | "monthly">("hourly");
+  const [rate, setRate] = useState("");
+  const [salary, setSalary] = useState("");
+  const [weekly, setWeekly] = useState("");
+  const [workDays, setWorkDays] = useState("12345");
+  const [days, setDays] = useState(String(Number(defaultDays) || 30));
+  const [minijob, setMinijob] = useState(false);
+  const [minor, setMinor] = useState(false);
+  const [casual, setCasual] = useState(false);
+  const [from, setFrom] = useState("");
+  const [ov, setOv] = useState<Overrides>({});
+  const [uid, setUid] = useState("");
+  const [bandLabel, setBandLabel] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<{ id: number; notes: string[] } | null>(null);
+
+  const approvers = useLoad(() => get<{ id: number; name: string }[]>("/leave/genehmiger").catch(() => []), []);
+  const roles = useLoad(() => (canRights ? get<{ roles: Record<string, string[]>; permissions: Record<string, string> }>("/roles") : Promise.resolve(null)), []);
+  const num = (v: string) => (v.trim() === "" ? null : Number(v.replace(",", ".")));
+  const visible = STEPS.map((s, i) => ({ s, i })).filter(({ i }) => i !== 3 || (canRights && role !== "admin"));
+  const pos = visible.findIndex((v) => v.i === step);
+
+  const check = (): string | null => {
+    if (step === 0) {
+      if (name.trim().split(/\s+/).length < 2) return "Bitte Vor- und Nachnamen eintragen.";
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())) return "Bitte eine gültige E-Mail-Adresse eintragen.";
+      if (pw.length < 10 || !/\d/.test(pw) || !/[a-z]/i.test(pw)) return "Startpasswort: mindestens 10 Zeichen mit Buchstaben und Ziffern.";
+    }
+    if (step === 2) {
+      if (!workDays) return "Bitte mindestens einen Arbeitstag wählen.";
+      if (payType === "monthly" && (!num(salary) || !num(weekly))) return "Für einen Monatslohn bitte Betrag und Wochenstunden angeben.";
+    }
+    return null;
+  };
+  const next = () => { const e = check(); setError(e); if (!e) setStep(visible[pos + 1].i); };
+  const back = () => { setError(null); setStep(visible[pos - 1].i); };
+
+  const create = async () => {
+    setError(null); setBusy(true);
+    const body = {
+      name: name.trim(), email: email.trim(), password: pw, role, department_ids: ids, supervisor_id: sup || null,
+      ...(payType === "monthly" ? { monthly_salary: num(salary) } : { hourly_rate: num(rate) }),
+      vacation_days: Number(days) || 0, work_days: workDays, weekly_hours: num(weekly), is_minor: minor, is_minijob: minijob, is_casual: casual,
+      ...(from ? { rate_valid_from: from } : {}),
+    };
+    try {
+      let u: { id: number };
+      try { u = await post<{ id: number }>("/users", body); }
+      catch (e) {
+        const err = e as ApiError;
+        if (err.status === 422 && Array.isArray((err.detail as any)?.warnings) && window.confirm(`${err.message}\n\nTrotzdem anlegen?`)) u = await post<{ id: number }>("/users", { ...body, ignore_warnings: true });
+        else throw e;
+      }
+      const notes: string[] = [];
+      if (Object.keys(ov).length) { try { await put(`/users/${u.id}/rechte`, { overrides: ov }); notes.push("Individuelle Rechte gespeichert"); } catch (e) { notes.push(`Rechte: ${(e as Error).message}`); } }
+      if (uid.trim()) { try { await post(`/users/${u.id}/nfc`, { uid, label: bandLabel }); notes.push("NFC-Band hinterlegt"); } catch (e) { notes.push(`NFC-Band: ${(e as Error).message}`); } }
+      setDone({ id: u.id, notes }); onCreated();
+    } catch (e) { setError((e as Error).message); }
+    setBusy(false);
+  };
+  const reset = () => { setDone(null); setStep(0); setName(""); setEmail(""); setPw(genPw()); setOv({}); setUid(""); setBandLabel(""); };
+  const first = name.trim().split(" ")[0] || "die neue Person";
+
+  if (done) {
+    return (
+      <Modal title="Geschafft!" onClose={onClose} wide>
+        <div className="wiz-done">
+          <Hanti size={96} mood="lift" />
+          <h2>{name} ist angelegt 🎉</h2>
+          <div className="cred-box">
+            <div><span className="muted small">Anmeldung</span><br /><b>{location.origin}</b></div>
+            <div><span className="muted small">E-Mail</span><br /><b>{email}</b></div>
+            <div><span className="muted small">Startpasswort</span><br /><b className="mono">{pw}</b></div>
+          </div>
+          <p className="muted small">Bitte persönlich übergeben – {first} sollte das Passwort nach der ersten Anmeldung unter „Profil & Passwort“ ändern.</p>
+          {done.notes.map((n) => <p key={n} className="small">✓ {n}</p>)}
+          <div className="row" style={{ justifyContent: "center" }}>
+            <Btn onClick={() => navigator.clipboard?.writeText(`Anmeldung: ${location.origin}\nE-Mail: ${email}\nStartpasswort: ${pw}`)}>Zugangsdaten kopieren</Btn>
+            <Link className="btn primary" to={`/personal/${done.id}`}>Personalakte & Vertrag →</Link>
+            <Btn onClick={reset}>Weitere Person anlegen</Btn>
+            <Btn onClick={onClose}>Schließen</Btn>
+          </div>
+        </div>
+      </Modal>
+    );
+  }
+
+  return (
+    <Modal title="Neue/n Mitarbeiter/in anlegen" onClose={onClose} wide>
+      <ol className="wiz-steps">
+        {visible.map((v, n) => <li key={v.s} className={n < pos ? "done" : n === pos ? "on" : ""}><span>{n < pos ? "✓" : n + 1}</span>{v.s}</li>)}
+      </ol>
+      <div className="stack wiz-body">
+        {step === 0 && <>
+          <Field label="Vor- und Nachname"><input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="z. B. Anna Schneider" /></Field>
+          <Field label="E-Mail" hint="Damit meldet sich die Person an und bekommt Benachrichtigungen."><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
+          <Field label="Startpasswort" hint="Automatisch erzeugt – wird am Ende angezeigt, damit Sie es übergeben können.">
+            <div className="row"><input className="grow mono" value={pw} onChange={(e) => setPw(e.target.value)} /><Btn onClick={() => setPw(genPw())}>🎲 Neu</Btn></div>
+          </Field>
+        </>}
+        {step === 1 && <>
+          <div className="field"><span>Rolle</span>
+            <div className="role-cards">
+              {(["benutzer", "mitarbeiter", "admin"] as Role[]).map((r) => (
+                <button key={r} type="button" className={`role-card ${role === r ? "on" : ""}`} onClick={() => setRole(r)} aria-pressed={role === r}>
+                  <b>{ROLE_LABEL[r]}</b><small>{ROLE_TEXT[r]}</small>
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="field"><span>Abteilungen</span>
+            <div className="row">{depts.map((d) => <label key={d.id} className="inline-check"><input type="checkbox" checked={ids.includes(d.id)} onChange={() => setIds((x) => (x.includes(d.id) ? x.filter((i) => i !== d.id) : [...x, d.id]))} />{d.name}</label>)}</div>
+          </div>
+          <Field label="Vorgesetzte/r" hint="Urlaubsanträge landen zuerst hier.">
+            <select value={sup} onChange={(e) => setSup(Number(e.target.value))}>
+              <option value={0}>— keine/r (alle Genehmiger) —</option>
+              {(approvers.data ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+          </Field>
+        </>}
+        {step === 2 && <>
+          <div className="row">
+            <div className="grow"><Field label="Vergütung"><select value={payType} onChange={(e) => setPayType(e.target.value as "hourly" | "monthly")}><option value="hourly">Stundenlohn</option><option value="monthly">Monatslohn (Festgehalt)</option></select></Field></div>
+            {payType === "hourly"
+              ? <div className="grow"><Field label="Stundensatz (€)"><input inputMode="decimal" value={rate} placeholder="z. B. 14,50" onChange={(e) => setRate(e.target.value)} /></Field></div>
+              : <div className="grow"><Field label="Monatslohn brutto (€)"><input inputMode="decimal" value={salary} placeholder="z. B. 2800" onChange={(e) => setSalary(e.target.value)} /></Field></div>}
+          </div>
+          <div className="row">
+            <div className="grow"><Field label="Wochenstunden" hint="Leer = nicht festgelegt"><input inputMode="decimal" value={weekly} onChange={(e) => setWeekly(e.target.value)} /></Field></div>
+            <div className="grow"><Field label="Urlaubstage pro Jahr"><input inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} /></Field></div>
+            <div className="grow"><Field label="Gültig ab" hint="Leer = heute"><input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></Field></div>
+          </div>
+          <div className="field"><span>Arbeitstage</span>
+            <div className="weekday-pick">{WEEKDAYS.map((w, i) => { const d = String(i + 1); return (
+              <button key={w} type="button" className={workDays.includes(d) ? "on" : ""} onClick={() => setWorkDays((x) => (x.includes(d) ? x.replace(d, "") : (x + d).split("").sort().join("")))}>{w.slice(0, 2)}</button>); })}</div>
+          </div>
+          <div className="row">
+            <label className="inline-check"><input type="checkbox" checked={minijob} onChange={(e) => setMinijob(e.target.checked)} /> Minijob</label>
+            <label className="inline-check"><input type="checkbox" checked={casual} onChange={(e) => setCasual(e.target.checked)} /> Aushilfe (ohne feste Stunden)</label>
+            <label className="inline-check"><input type="checkbox" checked={minor} onChange={(e) => setMinor(e.target.checked)} /> unter 18 (Jugendarbeitsschutz)</label>
+          </div>
+        </>}
+        {step === 3 && roles.data && <>
+          <p className="muted small">Die Rolle <b>{ROLE_LABEL[role]}</b> bringt diese Rechte mit. Nur wenn {first} etwas anderes braucht, hier abweichen.</p>
+          <RightsPicker labels={roles.data.permissions} rolePerms={roles.data.roles[role] ?? []} overrides={ov} onChange={setOv} />
+        </>}
+        {step === 4 && <>
+          <p>Optional: Das <b>NFC-Armband</b> für das Studio-Terminal gleich hinterlegen. Geht auch später unter Mitarbeiter → „Band“.</p>
+          <NfcCapture value={uid} onChange={setUid} autoFocus />
+          <Field label="Bezeichnung (optional)"><input value={bandLabel} maxLength={80} placeholder="z. B. grünes Armband Nr. 7" onChange={(e) => setBandLabel(e.target.value)} /></Field>
+        </>}
+        {step === 5 && (
+          <dl className="wiz-sum">
+            <dt>Person</dt><dd>{name} · {email}</dd>
+            <dt>Rolle</dt><dd>{ROLE_LABEL[role]}{ids.length ? ` · ${ids.map((i) => depts.find((d) => d.id === i)?.name).join(", ")}` : " · keine Abteilung"}</dd>
+            <dt>Vorgesetzte/r</dt><dd>{(approvers.data ?? []).find((a) => a.id === sup)?.name ?? "alle Genehmiger"}</dd>
+            <dt>Vertrag</dt><dd>{payType === "monthly" ? `${salary || "–"} € Monatslohn` : rate ? `${rate} €/Std.` : "Stundensatz offen"} · {weekly ? `${weekly} h/Woche` : "Stunden offen"} · {days} Urlaubstage · {WEEKDAYS.filter((_, i) => workDays.includes(String(i + 1))).map((w) => w.slice(0, 2)).join(", ")}{minijob ? " · Minijob" : ""}{casual ? " · Aushilfe" : ""}{minor ? " · unter 18" : ""}</dd>
+            {canRights && role !== "admin" && <><dt>Rechte</dt><dd>{Object.keys(ov).length ? `${Object.keys(ov).length} Abweichung(en) von der Rolle` : "wie Rolle"}</dd></>}
+            <dt>NFC-Band</dt><dd>{uid ? `wird hinterlegt${bandLabel ? ` (${bandLabel})` : ""}` : "später"}</dd>
+          </dl>
+        )}
+        <ErrorBox error={error} />
+        <div className="row wiz-nav">
+          {pos > 0 && <Btn onClick={back}>‹ Zurück</Btn>}
+          <span className="grow" />
+          {step === 5
+            ? <Btn kind="primary" disabled={busy} onClick={create}>{busy ? "Lege an …" : "✓ Mitarbeiter/in anlegen"}</Btn>
+            : <Btn kind="primary" onClick={next}>{step === 4 && !uid ? "Überspringen ›" : "Weiter ›"}</Btn>}
+        </div>
+      </div>
+    </Modal>
+  );
+}

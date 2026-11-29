@@ -1,0 +1,125 @@
+import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { Hanti } from "../HelpBuddy";
+
+/**
+ * Studio-Terminal (Tablet am Empfang). Mitarbeiter halten ihr NFC-Band an das Lesegerät:
+ * 1. Mal Kommen · 2. Mal Pause · 3. Mal Pause zurück. Nach „Pause“ kann man stattdessen „Feierabend“ wählen.
+ * Lesegeräte: USB-NFC-Leser (tippen die Kennung wie eine Tastatur + Enter) oder Web-NFC (Android/Chrome, nur über HTTPS).
+ */
+const KEY = "terminal_token";
+interface Result { action: string; name?: string; message: string; at?: string; can_go?: boolean; worked?: string; error?: boolean }
+const ICON: Record<string, string> = { in: "👋", break_start: "☕", break_end: "💪", out: "🏠", ignored: "👍" };
+const TITLE: Record<string, string> = { in: "Kommen", break_start: "Pause", break_end: "Pause zurück", out: "Gehen", ignored: "Schon erfasst" };
+
+async function call<T>(path: string, body?: unknown): Promise<T> {
+  const res = await fetch("/api" + path, {
+    method: body ? "POST" : "GET", headers: { "Content-Type": "application/json", "X-Terminal-Token": localStorage.getItem(KEY) ?? "" },
+    body: body ? JSON.stringify(body) : undefined, credentials: "omit",
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error((data as any)?.detail ?? "Fehler"), { status: res.status });
+  return data as T;
+}
+
+export default function TerminalPage() {
+  const [info, setInfo] = useState<{ name: string; company: string } | null>(null);
+  const [setupError, setSetupError] = useState<string | null>(null);
+  const [now, setNow] = useState(new Date());
+  const [res, setRes] = useState<Result | null>(null);
+  const [lastUid, setLastUid] = useState("");
+  const [count, setCount] = useState(0);
+  const [nfcOn, setNfcOn] = useState(false);
+  const buf = useRef("");
+  const lastKey = useRef(0);
+  const busy = useRef(false);
+
+  useEffect(() => { const t = setInterval(() => setNow(new Date()), 1000); return () => clearInterval(t); }, []);
+  useEffect(() => {
+    if (!localStorage.getItem(KEY)) { setSetupError("none"); return; }
+    call<{ name: string; company: string }>("/terminal/info").then(setInfo).catch((e) => setSetupError(e.status === 401 ? "revoked" : "offline"));
+  }, []);
+  // Ergebnis nach einigen Sekunden ausblenden (bei „Pause“ etwas länger, damit „Feierabend“ wählbar ist)
+  useEffect(() => {
+    if (!res) return;
+    setCount(res.can_go ? 12 : 5);
+    const t = setInterval(() => setCount((c) => { if (c <= 1) { clearInterval(t); setRes(null); return 0; } return c - 1; }), 1000);
+    return () => clearInterval(t);
+  }, [res]);
+
+  const tap = async (uid: string) => {
+    if (busy.current || !uid.trim()) return;
+    busy.current = true;
+    try { setLastUid(uid); setRes(await call<Result>("/terminal/tap", { uid })); try { navigator.vibrate?.(80); } catch { /* egal */ } }
+    catch (e) { setRes({ action: "error", message: (e as Error).message, error: true }); }
+    busy.current = false;
+  };
+  const goHome = async () => {
+    try { setRes(await call<Result>("/terminal/gehen", { uid: lastUid })); }
+    catch (e) { setRes({ action: "error", message: (e as Error).message, error: true }); }
+  };
+
+  // USB-Lesegerät: Zeichen kommen sehr schnell hintereinander und enden mit Enter
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = Date.now();
+      if (t - lastKey.current > 300) buf.current = "";
+      lastKey.current = t;
+      if (e.key === "Enter") { const v = buf.current; buf.current = ""; if (v.length >= 4) tap(v); return; }
+      if (e.key.length === 1) buf.current += e.key;
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const startNfc = async () => {
+    try {
+      const R = (window as any).NDEFReader;
+      const r = new R();
+      await r.scan();
+      r.onreading = (ev: any) => tap(String(ev.serialNumber || ""));
+      setNfcOn(true);
+    } catch (e) { setRes({ action: "error", message: `NFC am Gerät nicht verfügbar: ${(e as Error).message}`, error: true }); }
+  };
+  const webNfc = "NDEFReader" in window;
+
+  if (setupError) {
+    return (
+      <div className="terminal setup">
+        <Hanti size={110} mood="wave" />
+        <h1>Studio-Terminal</h1>
+        {setupError === "none" && <p>Dieses Gerät ist noch nicht als Terminal eingerichtet.<br />Als Admin anmelden → <b>Verwaltung → Einstellungen → Studio-Terminal</b> → „Dieses Gerät als Terminal einrichten“.</p>}
+        {setupError === "revoked" && <p>Dieses Terminal wurde in der Verwaltung entfernt. Bitte neu einrichten.</p>}
+        {setupError === "offline" && <p>Keine Verbindung zum Server. Bitte Internet prüfen – die Seite versucht es beim Neuladen erneut.</p>}
+        <Link className="btn primary" to="/login">Zur Anmeldung</Link>
+      </div>
+    );
+  }
+  return (
+    <div className={`terminal ${res ? `r-${res.error ? "error" : res.action}` : ""}`}>
+      <header className="term-head">
+        <span>{info?.company}</span><span className="muted">{info?.name}</span>
+      </header>
+      {!res ? (
+        <main className="term-idle">
+          <div className="term-clock">{now.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}</div>
+          <div className="term-date">{now.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" })}</div>
+          <div className="term-wave"><span className="ring" /><span className="ring r2" /><Hanti size={120} /></div>
+          <h1>Band an das Lesegerät halten</h1>
+          <p className="term-steps"><span>1× <b>Kommen</b></span><span>2× <b>Pause</b></span><span>3× <b>Pause zurück</b></span></p>
+          {webNfc && !nfcOn && <button className="btn primary" onClick={startNfc}>📳 NFC dieses Geräts verwenden</button>}
+          {nfcOn && <p className="muted">NFC ist aktiv – Band an die Rückseite des Tablets halten.</p>}
+        </main>
+      ) : (
+        <main className="term-result" aria-live="assertive">
+          <div className="term-icon">{res.error ? "⚠️" : ICON[res.action] ?? "✅"}</div>
+          {!res.error && <div className="term-action">{TITLE[res.action] ?? ""}{res.at ? ` · ${res.at} Uhr` : ""}</div>}
+          <h1>{res.error ? "Das hat nicht geklappt" : `${res.action === "out" ? "Tschüss" : "Hallo"} ${res.name ?? ""}!`}</h1>
+          <p className="term-msg">{res.message}{res.worked ? ` Heute gearbeitet: ${res.worked}.` : ""}</p>
+          {res.can_go && <button className="btn term-go" onClick={goHome}>🏠 Stattdessen Feierabend (Gehen)</button>}
+          <button className="link" onClick={() => setRes(null)}>Fertig ({count})</button>
+        </main>
+      )}
+    </div>
+  );
+}

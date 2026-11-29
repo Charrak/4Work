@@ -8,6 +8,8 @@ import { fmtDate, fmtDateTime } from "../dates";
 import { ROLE_LABEL, WEEKDAYS, type Wage, type BackupInfo, type Dept, type Role, type ShiftTemplate, type SystemInfo, type User } from "../types";
 import { Badge, Btn, Card, Empty, ErrorBox, Field, Modal, Spinner } from "../ui";
 import VertragsVorlagen from "./Vertragsvorlagen";
+import MitarbeiterAssistent from "./Assistent";
+import { NfcModal, RightsModal, TerminalCard } from "./PersonalTools";
 import { AuditTab, LogsTab } from "./Protokolle";
 
 type Tab = "users" | "roles" | "depts" | "templates" | "vertraege" | "settings" | "system" | "audit" | "logs" | "backups";
@@ -55,12 +57,16 @@ function Users() {
   const depts = useLoad(() => get<Dept[]>("/departments"), []);
   const prefs = useLoad(() => get<Record<string, string>>("/admin/settings").catch(() => ({} as Record<string, string>)), []);
   const [edit, setEdit] = useState<User | "new" | null>(null);
+  const [wizard, setWizard] = useState(false);
+  const [rights, setRights] = useState<User | null>(null);
+  const [band, setBand] = useState<User | null>(null);
+  const { can } = useAuth();
   const act = async (fn: () => Promise<unknown>, msg: string) => {
     try { await fn(); toast(msg); users.reload(); } catch (e) { toast((e as Error).message, "error"); }
   };
   const deptNames = (u: User) => (u.department_ids.map((id) => depts.data?.find((d) => d.id === id)?.name).filter(Boolean) as string[]).join(", ");
   return (
-    <Card title="Mitarbeiter" actions={<Btn kind="primary" onClick={() => setEdit("new")}>+ Neuer Mitarbeiter</Btn>}>
+    <Card title="Mitarbeiter" actions={<span className="row"><Btn kind="primary" onClick={() => setWizard(true)}>+ Neuer Mitarbeiter (Assistent)</Btn><Btn onClick={() => setEdit("new")}>Schnell anlegen</Btn></span>}>
       <ErrorBox error={users.error} onRetry={users.reload} />
       {users.loading && !users.data && <Spinner />}
       <div className="table-wrap">
@@ -74,6 +80,8 @@ function Users() {
                 <td className="row">
                   <Link to={`/personal/${u.id}`}>Akte</Link>
                   <button className="link" onClick={() => setEdit(u)}>Bearbeiten</button>
+                  {can("roles.manage") && u.role !== "admin" && <button className="link" onClick={() => setRights(u)}>Rechte</button>}
+                  <button className="link" onClick={() => setBand(u)}>Band</button>
                   {u.is_active
                     ? <button className="link" onClick={() => act(() => post(`/users/${u.id}/lock`), "Gesperrt")}>Sperren</button>
                     : <button className="link" onClick={() => act(() => post(`/users/${u.id}/unlock`), "Entsperrt")}>Entsperren</button>}
@@ -98,6 +106,9 @@ function Users() {
           </tbody>
         </table>
       </div>
+      {wizard && <MitarbeiterAssistent depts={depts.data ?? []} defaultDays={prefs.data?.default_vacation_days} onClose={() => setWizard(false)} onCreated={() => users.reload()} />}
+      {rights && <RightsModal user={rights} onClose={() => { setRights(null); users.reload(); }} />}
+      {band && <NfcModal user={band} onClose={() => setBand(null)} />}
       {edit && <UserModal user={edit === "new" ? null : edit} depts={depts.data ?? []} defaultDays={prefs.data?.default_vacation_days} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); users.reload(); }} />}
     </Card>
   );
@@ -413,6 +424,7 @@ function SettingsTab() {
         <Btn kind="primary" onClick={save}>Speichern</Btn>
       </div>
     </Card>
+    <TerminalCard />
     </>
   );
 }
