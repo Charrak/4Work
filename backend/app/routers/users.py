@@ -494,9 +494,11 @@ def set_user_rights(user_id: int, body: OverridesIn, request: Request, user: Use
 class WelcomeIn(BaseModel):
     start_password: Optional[str] = None
     pin: Optional[str] = None
+    bring: list[str] = []          # „Bitte mitbringen“ – im Assistenten angeklickt
 
 
-def welcome_text(db: Session, sender: User, target: User, pw: Optional[str], pin: Optional[str]) -> tuple[str, str]:
+def welcome_text(db: Session, sender: User, target: User, pw: Optional[str], pin: Optional[str],
+                 bring: Optional[list[str]] = None) -> tuple[str, str]:
     from ..config import settings as cfg
     from ..models import Setting, Tenant
     company = db.scalar(select(Setting.value).where(Setting.tenant_id == sender.tenant_id, Setting.key == "company_name")) \
@@ -512,6 +514,9 @@ def welcome_text(db: Session, sender: User, target: User, pw: Optional[str], pin
         lines.append(f"   Startpasswort: {pw}")
     lines += ["3. Beim ersten Anmelden legst du ein eigenes Passwort fest.", ""]
     lines.append("Stempeln im Studio: mit deinem NFC-Band am Terminal" + (f" – oder ohne Band: Namen antippen und PIN {pin} eingeben." if pin else "") + " Unterwegs geht es auch in der App.")
+    items = [b.strip()[:200] for b in (bring or []) if b and b.strip()][:20]
+    if items:
+        lines += ["", "Bitte bring zu deinem ersten Arbeitstag mit:"] + [f"  • {b}" for b in items]
     lines += ["", "Bei Fragen melde dich gern bei mir.", "", "Viele Grüße", sender.name, company]
     return f"Willkommen bei {company} – deine Zugangsdaten", "\n".join(lines)
 
@@ -522,7 +527,7 @@ def send_welcome(user_id: int, body: WelcomeIn, request: Request, user: User = D
     """Willkommens-E-Mail mit Zugangsdaten. Startpasswort/PIN kommen vom Assistenten (sie werden nicht gespeichert)."""
     from ..services.mailer import load_config, send_mail_detail
     target = get_user_or_404(db, user.tenant_id, user_id)
-    subject, text = welcome_text(db, user, target, body.start_password, body.pin)
+    subject, text = welcome_text(db, user, target, body.start_password, body.pin, body.bring)
     ok, msg = send_mail_detail(target.email, subject, text, load_config(user.tenant_id))
     audit(db, user, "user.welcome_mail", f"user={target.id} {'gesendet' if ok else 'fehlgeschlagen'}", request)
     db.commit()

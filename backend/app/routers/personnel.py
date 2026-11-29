@@ -129,6 +129,16 @@ def fragebogen_schema(user: User = Depends(require("users.manage"))):
     return {"sections": personalbogen.SECTIONS}
 
 
+@router.post("/schema/fragebogen/pruefen")
+def fragebogen_check(body: "FragebogenIn", user: User = Depends(require("users.manage"))):
+    """Nur prüfen, nichts speichern (für den Mitarbeiter-Assistenten vor dem Anlegen)."""
+    try:
+        data = personalbogen.validate(body.data)
+    except ValueError as e:
+        return {"ok": False, "error": str(e), "hints": [], **personalbogen.completeness(body.data or {})}
+    return {"ok": True, "error": None, "hints": personalbogen.hints(data), **personalbogen.completeness(data)}
+
+
 def _record(db: Session, t: User) -> dict:
     r = db.get(PersonnelRecord, t.id)
     try:
