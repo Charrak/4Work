@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { del, get, post, put } from "../api";
 export const pinProblem = (p: string) => !/^\d{4,6}$/.test(p) ? "4 bis 6 Ziffern" : new Set(p).size === 1 || "0123456789".includes(p) || "9876543210".includes(p) ? "zu einfach (z. B. 1111, 1234)" : null;
-import { useToast } from "../context";
+import { useAuth, useToast } from "../context";
 import { useLoad } from "../hooks";
 import { fmtDate } from "../dates";
 import { ROLE_LABEL, type User } from "../types";
@@ -217,41 +217,81 @@ export function FeiertagListe({ land, saved }: { land: string; saved: boolean })
 }
 
 /* ---------------- E-Mail-Versand ---------------- */
-interface MailInfo { configured: boolean; host: string; port: number; from: string; user: string; app_url: string }
+interface MailInfo { configured: boolean; source: string; host: string; port: number; user: string; from: string; from_name: string; password_set: boolean; app_url: string }
+const PROVIDERS: [string, string, number, string][] = [
+  ["godaddy", "GoDaddy (Professional Email)", 465, "smtpout.secureserver.net"],
+  ["m365", "Microsoft 365 / Outlook (auch über GoDaddy)", 587, "smtp.office365.com"],
+  ["ionos", "IONOS (1&1)", 465, "smtp.ionos.de"],
+  ["strato", "Strato", 465, "smtp.strato.de"],
+  ["gmail", "Gmail / Google Workspace (App-Passwort)", 587, "smtp.gmail.com"],
+  ["webde", "WEB.DE", 587, "smtp.web.de"],
+  ["gmx", "GMX", 587, "mail.gmx.net"],
+  ["telekom", "T-Online", 465, "securesmtp.t-online.de"],
+];
 export function MailCard() {
   const toast = useToast();
+  const { me } = useAuth();
+  const isAdmin = me?.role === "admin";
   const m = useLoad(() => get<MailInfo>("/admin/mail"), []);
+  const [f, setF] = useState<{ host: string; port: number; user: string; sender: string; sender_name: string } | null>(null);
+  const [pw, setPw] = useState<string | null>(null);
   const [res, setRes] = useState<{ ok: boolean; message: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (m.data && !f) setF({ host: m.data.source === "app" ? m.data.host : "", port: m.data.port || 465, user: m.data.source === "app" ? m.data.user : "",
+      sender: m.data.source === "app" ? m.data.from : "", sender_name: m.data.from_name || "" });
+  }, [m.data]);
+  const set = (p: Partial<NonNullable<typeof f>>) => setF((x) => ({ ...x!, ...p }));
+  const save = async () => {
+    setError(null);
+    try {
+      const r = await put<MailInfo>("/admin/mail", { ...f, sender: f!.sender || f!.user, ...(pw !== null ? { password: pw } : {}) });
+      m.setData(r); setPw(null); toast("E-Mail-Einstellungen gespeichert");
+    } catch (e) { setError((e as Error).message); }
+  };
   const test = async () => {
+    setRes(null);
     try { const r = await post<{ ok: boolean; message: string }>("/admin/mail/test"); setRes(r); if (r.ok) toast("Test-E-Mail gesendet"); }
     catch (e) { setRes({ ok: false, message: (e as Error).message }); }
   };
   const d = m.data;
   return (
-    <Card title="E-Mail-Versand">
+    <Card title="✉️ E-Mail-Versand">
       <div className="stack">
         {d && (d.configured
-          ? <p>✅ Eingerichtet: <b>{d.host}:{d.port}</b> · Absender <b>{d.from}</b>{d.user ? ` · Konto ${d.user}` : ""}</p>
+          ? <p>✅ Eingerichtet: <b>{d.host}:{d.port}</b> · Absender <b>{d.from_name ? `${d.from_name} <${d.from}>` : d.from}</b>{d.source === "env" ? " (aus der .env auf dem Server)" : ""}</p>
           : <p className="notice">⚠️ Noch nicht eingerichtet – die App verschickt deshalb keine E-Mails (Willkommen, Passwort vergessen, Benachrichtigungen).</p>)}
-        {d && d.app_url.includes("localhost") && <p className="notice">⚠️ APP_URL steht noch auf „{d.app_url}“ – Links in E-Mails würden nicht funktionieren. Auf dem Server in der .env die echte Adresse eintragen.</p>}
-        <div className="row"><Btn onClick={test}>Test-E-Mail an mich senden</Btn></div>
+        {d && d.app_url.includes("localhost") && <p className="notice">⚠️ Die App-Adresse für Links (APP_URL) steht noch auf „{d.app_url}“ – Links in E-Mails funktionieren erst, wenn sie auf dem Server in der .env angepasst ist.</p>}
+        {f && (isAdmin ? <>
+          <Field label="Anbieter (füllt Server und Port aus)">
+            <select value="" onChange={(e) => { const pr = PROVIDERS.find((x) => x[0] === e.target.value); if (pr) set({ host: pr[3], port: pr[2] }); }}>
+              <option value="">— Anbieter wählen oder unten selbst eintragen —</option>
+              {PROVIDERS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+          </Field>
+          <div className="row">
+            <div className="grow"><Field label="Mailserver (SMTP)"><input value={f.host} placeholder="z. B. smtpout.secureserver.net" onChange={(e) => set({ host: e.target.value.trim() })} /></Field></div>
+            <div><Field label="Port"><select value={f.port} onChange={(e) => set({ port: Number(e.target.value) })}><option value={465}>465 (SSL)</option><option value={587}>587 (STARTTLS)</option></select></Field></div>
+          </div>
+          <div className="row">
+            <div className="grow"><Field label="Benutzer (meist die E-Mail-Adresse)"><input value={f.user} autoComplete="off" placeholder="dienstplan@ihre-domain.de" onChange={(e) => set({ user: e.target.value.trim() })} /></Field></div>
+            <div className="grow"><Field label="Passwort" hint={pw === null ? (d?.password_set ? "gespeichert – leer lassen, um es zu behalten" : "noch nicht gespeichert") : "wird verschlüsselt gespeichert"}>
+              <input type="password" autoComplete="new-password" value={pw ?? ""} placeholder={d?.password_set ? "••••••••" : ""} onChange={(e) => setPw(e.target.value)} /></Field></div>
+          </div>
+          <div className="row">
+            <div className="grow"><Field label="Absender-Adresse" hint="Leer = wie Benutzer. Muss zum Konto passen."><input value={f.sender} placeholder={f.user || "dienstplan@ihre-domain.de"} onChange={(e) => set({ sender: e.target.value.trim() })} /></Field></div>
+            <div className="grow"><Field label="Absender-Name"><input value={f.sender_name} placeholder="z. B. physio & fit Dienstplan" onChange={(e) => set({ sender_name: e.target.value })} /></Field></div>
+          </div>
+          <ErrorBox error={error} />
+          <div className="row">
+            <Btn kind="primary" onClick={save}>Speichern</Btn>
+            <Btn onClick={test} disabled={!d?.configured}>Test-E-Mail an mich senden</Btn>
+            {d?.source === "app" && <Btn onClick={async () => { if (!window.confirm("E-Mail-Einstellungen löschen?")) return; m.setData(await put<MailInfo>("/admin/mail", { host: "", port: 465, user: "", password: "", sender: "", sender_name: "" })); setF(null); }}>Leeren</Btn>}
+          </div>
+          <p className="muted small">Gmail/Outlook verlangen ein App-Passwort statt des normalen Passworts; bei Microsoft 365 muss „Authentifiziertes SMTP“ für das Postfach erlaubt sein. Oracle Cloud sperrt Port 25 – deshalb 465 oder 587.</p>
+        </> : <p className="muted small">Die Zugangsdaten kann nur ein Administrator ändern.</p>)}
+        {!isAdmin && <div className="row"><Btn onClick={test} disabled={!d?.configured}>Test-E-Mail an mich senden</Btn></div>}
         {res && <p className={res.ok ? "small" : "notice"}>{res.ok ? "✅ " : "⚠️ "}{res.message}</p>}
-        <details>
-          <summary>So richten Sie den E-Mail-Versand ein</summary>
-          <ol className="small">
-            <li>Ein E-Mail-Konto für den Versand nehmen, z. B. <i>dienstplan@ihre-domain.de</i> bei Ihrem Anbieter (GoDaddy, IONOS, Strato, Google Workspace, Microsoft 365).</li>
-            <li>Auf dem Server die Datei <code>~/dienstplan/.env</code> öffnen (<code>nano ~/dienstplan/.env</code>) und eintragen:
-              <pre>{`SMTP_HOST=smtpout.secureserver.net   # GoDaddy; IONOS: smtp.ionos.de; Gmail: smtp.gmail.com
-SMTP_PORT=465                        # oder 587
-SMTP_USER=dienstplan@ihre-domain.de
-SMTP_PASSWORD=das-passwort            # Gmail/Outlook: App-Passwort
-SMTP_FROM=dienstplan@ihre-domain.de
-APP_URL=https://ihre-domain.de        # Adresse der App für Links`}</pre></li>
-            <li>Speichern und neu starten: <code>cd ~/dienstplan && sudo docker compose up -d</code></li>
-            <li>Hier „Test-E-Mail an mich senden“ drücken.</li>
-          </ol>
-          <p className="muted small">Hinweis: Oracle Cloud sperrt ausgehend Port 25 – deshalb Port 465 oder 587 verwenden. Passwörter gehören nur in die .env auf dem Server, nicht in die App.</p>
-        </details>
       </div>
     </Card>
   );
