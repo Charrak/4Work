@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { del, get, post, put } from "../api";
+export const pinProblem = (p: string) => !/^\d{4,6}$/.test(p) ? "4 bis 6 Ziffern" : new Set(p).size === 1 || "0123456789".includes(p) || "9876543210".includes(p) ? "zu einfach (z. B. 1111, 1234)" : null;
 import { useToast } from "../context";
 import { useLoad } from "../hooks";
 import { fmtDate } from "../dates";
@@ -126,7 +127,7 @@ export function NfcModal({ user, onClose }: { user: User; onClose: () => void })
     catch (e) { setError((e as Error).message); }
   };
   return (
-    <Modal title={`NFC-Band von ${user.name}`} onClose={onClose}>
+    <Modal title={`Studio-Login von ${user.name}`} onClose={onClose}>
       <div className="stack">
         {(tags.data ?? []).length === 0 && !tags.loading && <Empty>Noch kein Band hinterlegt.</Empty>}
         {(tags.data ?? []).map((t) => (
@@ -140,8 +141,28 @@ export function NfcModal({ user, onClose }: { user: User; onClose: () => void })
         <ErrorBox error={error} />
         <div className="row"><Btn kind="primary" disabled={uid.replace(/[^0-9a-z]/gi, "").length < 4} onClick={add}>Band hinterlegen</Btn><Btn onClick={onClose}>Schließen</Btn></div>
         <p className="muted small">Gespeichert wird nur ein Prüfwert der Kennung, nicht die Kennung selbst.</p>
+        <hr />
+        <PinSetter user={user} />
       </div>
     </Modal>
+  );
+}
+
+/** Leitung legt eine Start-PIN fest (die Person kann sie im Profil ändern). */
+function PinSetter({ user }: { user: User }) {
+  const toast = useToast();
+  const [pin, setPin] = useState("");
+  const prob = pin ? pinProblem(pin) : null;
+  return (
+    <div className="stack">
+      <b>Ohne Band: Name + PIN</b>
+      <p className="muted small">Am Terminal kann {user.name.split(" ")[0]} auch ohne Band stempeln: Namen antippen, PIN eingeben. Die Person kann die PIN im Profil selbst ändern.</p>
+      <div className="row">
+        <div className="grow"><Field label="Neue Start-PIN" hint={prob ?? undefined}><input inputMode="numeric" maxLength={6} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} /></Field></div>
+        <div><Btn kind="primary" disabled={!pin || !!prob} onClick={async () => { try { await put(`/users/${user.id}/terminal-pin`, { pin }); setPin(""); toast("PIN gesetzt – bitte der Person mitteilen"); } catch (e) { toast((e as Error).message, "error"); } }}>PIN setzen</Btn></div>
+        <div><Btn onClick={async () => { await put(`/users/${user.id}/terminal-pin`, { pin: null }); toast("PIN entfernt"); }}>PIN entfernen</Btn></div>
+      </div>
+    </div>
   );
 }
 
@@ -164,7 +185,7 @@ export function TerminalCard() {
   return (
     <Card title="Studio-Terminal (NFC-Band)">
       <div className="stack">
-        <p className="muted small">Ein Tablet am Empfang wird zum allgemeinen Studio-Login: Mitarbeiter halten ihr hinterlegtes Band an das Lesegerät – <b>1× Kommen, 2× Pause, 3× Pause zurück</b>, nach „Pause“ ist auch „Feierabend“ wählbar. Lesegerät: USB-NFC-Leser (Tastatur-Modus) – oder das NFC des Android-Tablets (geht erst mit HTTPS).</p>
+        <p className="muted small">Ein Tablet am Empfang wird zum allgemeinen Studio-Login: Mitarbeiter halten ihr hinterlegtes Band an das Lesegerät – <b>1× Kommen, 2× Pause, 3× Pause zurück</b>, nach „Pause“ ist auch „Feierabend“ wählbar. <b>Ohne Band</b> geht es mit Name + PIN; und in der App auf dem Handy wie bisher. Lesegerät: USB-NFC-Leser (Tastatur-Modus) – oder das NFC des Android-Tablets (geht erst mit HTTPS).</p>
         {(list.data ?? []).map((t) => (
           <div key={t.id} className="list-item">
             <span>🖥️ <b>{t.name}</b><br /><span className="muted small">eingerichtet {fmtDate(t.created_at)}{t.last_seen ? ` · zuletzt aktiv ${fmtDate(t.last_seen)}` : ""}</span></span>

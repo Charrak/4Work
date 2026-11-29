@@ -959,3 +959,17 @@ details.forward[open] summary { margin-bottom: .6rem; }
 .pl-table th:nth-child(1) { width: 8rem; } .pl-table th:nth-child(2) { width: 5.5rem; } .pl-table th:nth-child(3) { width: 22%; }
 .pl-table th:nth-child(4) { width: 18%; } .pl-table th:nth-child(5) { width: 5.5rem; }
 .pl-sum .pl-table th { width: auto !important; }
+.term-nopin { font-size: 1.1rem; padding: .8rem 1.3rem; margin-top: .6rem; }
+.term-pin { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1rem; padding: 1rem 1rem 2.5rem; }
+.pin-people { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .7rem; width: min(820px, 100%); }
+.pin-people button { font-size: 1.25rem; font-weight: 600; padding: 1.1rem .6rem; border-radius: 14px; border: 2px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; }
+.pin-people button:active { border-color: var(--primary); transform: scale(.98); }
+.pin-dots { display: flex; gap: .8rem; }
+.pin-dots span { width: 20px; height: 20px; border-radius: 999px; border: 3px solid var(--primary); }
+.pin-dots span.on { background: var(--primary); }
+.pinpad { display: grid; grid-template-columns: repeat(3, 92px); gap: .7rem; }
+.pinpad button { height: 78px; font-size: 1.9rem; font-weight: 600; border-radius: 16px; border: 2px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; }
+.pinpad button:active { background: var(--surface2); }
+.pinpad button.ok { background: var(--primary); color: var(--on-primary); border-color: var(--primary); font-size: 1.4rem; }
+.pinpad button:disabled { opacity: .4; }
+.term-err { color: var(--bad); font-weight: 600; font-size: 1.15rem; }

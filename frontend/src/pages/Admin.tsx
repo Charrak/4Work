@@ -81,7 +81,7 @@ function Users() {
                   <Link to={`/personal/${u.id}`}>Akte</Link>
                   <button className="link" onClick={() => setEdit(u)}>Bearbeiten</button>
                   {can("roles.manage") && u.role !== "admin" && <button className="link" onClick={() => setRights(u)}>Rechte</button>}
-                  <button className="link" onClick={() => setBand(u)}>Band</button>
+                  <button className="link" onClick={() => setBand(u)}>Band/PIN</button>
                   {u.is_active
                     ? <button className="link" onClick={() => act(() => post(`/users/${u.id}/lock`), "Gesperrt")}>Sperren</button>
                     : <button className="link" onClick={() => act(() => post(`/users/${u.id}/unlock`), "Entsperrt")}>Entsperren</button>}

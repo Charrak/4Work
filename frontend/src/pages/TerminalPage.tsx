@@ -30,6 +30,11 @@ export default function TerminalPage() {
   const [lastUid, setLastUid] = useState("");
   const [count, setCount] = useState(0);
   const [nfcOn, setNfcOn] = useState(false);
+  const [pinMode, setPinMode] = useState<null | "who" | { id: number; label: string }>(null);
+  const [people, setPeople] = useState<{ id: number; label: string }[]>([]);
+  const [pin, setPin] = useState("");
+  const [pinErr, setPinErr] = useState("");
+  const pinCreds = useRef<{ user_id: number; pin: string } | null>(null);
   const buf = useRef("");
   const lastKey = useRef(0);
   const busy = useRef(false);
@@ -50,14 +55,37 @@ export default function TerminalPage() {
   const tap = async (uid: string) => {
     if (busy.current || !uid.trim()) return;
     busy.current = true;
+    pinCreds.current = null; setPinMode(null);
     try { setLastUid(uid); setRes(await call<Result>("/terminal/tap", { uid })); try { navigator.vibrate?.(80); } catch { /* egal */ } }
     catch (e) { setRes({ action: "error", message: (e as Error).message, error: true }); }
     busy.current = false;
   };
   const goHome = async () => {
-    try { setRes(await call<Result>("/terminal/gehen", { uid: lastUid })); }
+    try { setRes(await call<Result>("/terminal/gehen", pinCreds.current ?? { uid: lastUid })); pinCreds.current = null; }
     catch (e) { setRes({ action: "error", message: (e as Error).message, error: true }); }
   };
+
+  // Ohne Band: Person wählen, dann PIN
+  const openPin = async () => {
+    setPin(""); setPinErr(""); setPinMode("who");
+    try { setPeople(await call<{ id: number; label: string }[]>("/terminal/personen")); } catch (e) { setPinErr((e as Error).message); }
+  };
+  const sendPin = async (p: string) => {
+    if (!pinMode || pinMode === "who") return;
+    try {
+      const r = await call<Result>("/terminal/pin", { user_id: pinMode.id, pin: p });
+      pinCreds.current = { user_id: pinMode.id, pin: p };
+      setPinMode(null); setPin(""); setRes(r);
+    } catch (e) { setPin(""); setPinErr((e as Error).message); }
+  };
+  const press = (d: string) => {
+    setPinErr("");
+    if (d === "⌫") { setPin((x) => x.slice(0, -1)); return; }
+    if (d === "OK") { if (pin.length >= 4) sendPin(pin); return; }
+    setPin((x) => { const n = (x + d).slice(0, 6); return n; });
+  };
+  // PIN-Eingabe nach 40 s ohne Aktivität schließen
+  useEffect(() => { if (!pinMode) return; const t = setTimeout(() => setPinMode(null), 40000); return () => clearTimeout(t); }, [pinMode, pin]);
 
   // USB-Lesegerät: Zeichen kommen sehr schnell hintereinander und enden mit Enter
   useEffect(() => {
@@ -65,6 +93,7 @@ export default function TerminalPage() {
       const t = Date.now();
       if (t - lastKey.current > 300) buf.current = "";
       lastKey.current = t;
+      if ((document.activeElement as HTMLElement | null)?.closest?.(".pinpad")) return;
       if (e.key === "Enter") { const v = buf.current; buf.current = ""; if (v.length >= 4) tap(v); return; }
       if (e.key.length === 1) buf.current += e.key;
     };
@@ -100,7 +129,26 @@ export default function TerminalPage() {
       <header className="term-head">
         <span>{info?.company}</span><span className="muted">{info?.name}</span>
       </header>
-      {!res ? (
+      {!res && pinMode ? (
+        <main className="term-pin">
+          {pinMode === "who" ? <>
+            <h1>Wer bist du?</h1>
+            <div className="pin-people">
+              {people.map((p) => <button key={p.id} type="button" onClick={() => { setPinMode(p); setPin(""); setPinErr(""); }}>{p.label}</button>)}
+              {people.length === 0 && !pinErr && <p className="muted">Noch niemand hat eine Terminal-PIN. PIN festlegen: in der App unter „Profil“ – oder durch die Studioleitung.</p>}
+            </div>
+          </> : <>
+            <h1>Hallo {pinMode.label.split(" ")[0]}, deine PIN</h1>
+            <div className="pin-dots" aria-label={`${pin.length} Ziffern eingegeben`}>{Array.from({ length: Math.max(4, pin.length) }, (_, i) => <span key={i} className={i < pin.length ? "on" : ""} />)}</div>
+            <div className="pinpad" role="group" aria-label="PIN eingeben">
+              {["1", "2", "3", "4", "5", "6", "7", "8", "9", "⌫", "0", "OK"].map((d) => (
+                <button key={d} type="button" className={d === "OK" ? "ok" : ""} disabled={d === "OK" && pin.length < 4} onClick={() => press(d)}>{d}</button>))}
+            </div>
+          </>}
+          {pinErr && <p className="term-err">⚠️ {pinErr}</p>}
+          <button className="link" onClick={() => setPinMode(pinMode === "who" ? null : "who")}>‹ {pinMode === "who" ? "Abbrechen" : "Andere Person"}</button>
+        </main>
+      ) : !res ? (
         <main className="term-idle">
           <div className="term-clock">{now.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}</div>
           <div className="term-date">{now.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" })}</div>
@@ -109,6 +157,7 @@ export default function TerminalPage() {
           <p className="term-steps"><span>1× <b>Kommen</b></span><span>2× <b>Pause</b></span><span>3× <b>Pause zurück</b></span></p>
           {webNfc && !nfcOn && <button className="btn primary" onClick={startNfc}>📳 NFC dieses Geräts verwenden</button>}
           {nfcOn && <p className="muted">NFC ist aktiv – Band an die Rückseite des Tablets halten.</p>}
+          <button className="btn term-nopin" onClick={openPin}>🔢 Ohne Band: mit Name + PIN</button>
         </main>
       ) : (
         <main className="term-result" aria-live="assertive">

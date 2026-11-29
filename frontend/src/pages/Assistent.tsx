@@ -6,7 +6,7 @@ import { useLoad } from "../hooks";
 import { ROLE_LABEL, WEEKDAYS, type Dept, type Role } from "../types";
 import { Btn, ErrorBox, Field, Modal } from "../ui";
 import { Hanti } from "../HelpBuddy";
-import { NfcCapture, RightsPicker, type Overrides } from "./PersonalTools";
+import { NfcCapture, pinProblem, RightsPicker, type Overrides } from "./PersonalTools";
 
 const ROLE_TEXT: Record<Role, string> = {
   benutzer: "Trainer:in, Therapeut:in, Theke – sieht den eigenen Dienstplan, stempelt, beantragt Urlaub.",
@@ -18,7 +18,7 @@ const genPw = () => {
   const pick = (s: string, n: number) => Array.from(crypto.getRandomValues(new Uint32Array(n)), (x) => s[x % s.length]).join("");
   return `${pick(a, 4)}-${pick(d, 3)}-${pick(a, 4)}`;
 };
-const STEPS = ["Person", "Rolle & Team", "Vertrag", "Rechte", "NFC-Band", "Prüfen"];
+const STEPS = ["Person", "Rolle & Team", "Vertrag", "Rechte", "Studio-Login", "Prüfen"];
 
 export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCreated }: {
   depts: Dept[]; defaultDays?: string; onClose: () => void; onCreated: () => void;
@@ -45,6 +45,7 @@ export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCr
   const [ov, setOv] = useState<Overrides>({});
   const [uid, setUid] = useState("");
   const [bandLabel, setBandLabel] = useState("");
+  const [tpin, setTpin] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<{ id: number; notes: string[] } | null>(null);
@@ -65,6 +66,7 @@ export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCr
       if (!workDays) return "Bitte mindestens einen Arbeitstag wählen.";
       if (payType === "monthly" && (!num(salary) || !num(weekly))) return "Für einen Monatslohn bitte Betrag und Wochenstunden angeben.";
     }
+    if (step === 4 && tpin && pinProblem(tpin)) return `Terminal-PIN: ${pinProblem(tpin)}`;
     return null;
   };
   const next = () => { const e = check(); setError(e); if (!e) setStep(visible[pos + 1].i); };
@@ -89,6 +91,7 @@ export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCr
       const notes: string[] = [];
       if (Object.keys(ov).length) { try { await put(`/users/${u.id}/rechte`, { overrides: ov }); notes.push("Individuelle Rechte gespeichert"); } catch (e) { notes.push(`Rechte: ${(e as Error).message}`); } }
       if (uid.trim()) { try { await post(`/users/${u.id}/nfc`, { uid, label: bandLabel }); notes.push("NFC-Band hinterlegt"); } catch (e) { notes.push(`NFC-Band: ${(e as Error).message}`); } }
+      if (tpin) { try { await put(`/users/${u.id}/terminal-pin`, { pin: tpin }); notes.push(`Terminal-PIN gesetzt: ${tpin}`); } catch (e) { notes.push(`Terminal-PIN: ${(e as Error).message}`); } }
       setDone({ id: u.id, notes }); onCreated();
     } catch (e) { setError((e as Error).message); }
     setBusy(false);
@@ -106,6 +109,7 @@ export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCr
             <div><span className="muted small">Anmeldung</span><br /><b>{location.origin}</b></div>
             <div><span className="muted small">E-Mail</span><br /><b>{email}</b></div>
             <div><span className="muted small">Startpasswort</span><br /><b className="mono">{pw}</b></div>
+            {tpin && <div><span className="muted small">Terminal-PIN</span><br /><b className="mono">{tpin}</b></div>}
           </div>
           <p className="muted small">Bitte persönlich übergeben – {first} sollte das Passwort nach der ersten Anmeldung unter „Profil & Passwort“ ändern.</p>
           {done.notes.map((n) => <p key={n} className="small">✓ {n}</p>)}
@@ -180,9 +184,13 @@ export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCr
           <RightsPicker labels={roles.data.permissions} rolePerms={roles.data.roles[role] ?? []} overrides={ov} onChange={setOv} />
         </>}
         {step === 4 && <>
-          <p>Optional: Das <b>NFC-Armband</b> für das Studio-Terminal gleich hinterlegen. Geht auch später unter Mitarbeiter → „Band“.</p>
+          <p>Am Studio-Terminal stempelt {first} mit <b>NFC-Armband</b> – oder <b>ohne Band mit Name + PIN</b>. Beides ist optional und geht auch später unter Mitarbeiter → „Band/PIN“. In der App auf dem Handy geht es sowieso.</p>
           <NfcCapture value={uid} onChange={setUid} autoFocus />
           <Field label="Bezeichnung (optional)"><input value={bandLabel} maxLength={80} placeholder="z. B. grünes Armband Nr. 7" onChange={(e) => setBandLabel(e.target.value)} /></Field>
+          <Field label="Terminal-PIN für ohne Band (optional, 4–6 Ziffern)" hint={tpin && pinProblem(tpin) ? pinProblem(tpin)! : `${first} kann sie später im Profil ändern.`}>
+            <div className="row"><input inputMode="numeric" maxLength={6} className="grow mono" value={tpin} onChange={(e) => setTpin(e.target.value.replace(/\D/g, ""))} />
+              <Btn onClick={() => { let p = ""; do { p = String(Math.floor(1000 + Math.random() * 9000)); } while (pinProblem(p)); setTpin(p); }}>🎲 Vorschlag</Btn></div>
+          </Field>
         </>}
         {step === 5 && (
           <dl className="wiz-sum">
@@ -191,7 +199,7 @@ export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCr
             <dt>Vorgesetzte/r</dt><dd>{(approvers.data ?? []).find((a) => a.id === sup)?.name ?? "alle Genehmiger"}</dd>
             <dt>Vertrag</dt><dd>{payType === "monthly" ? `${salary || "–"} € Monatslohn` : rate ? `${rate} €/Std.` : "Stundensatz offen"} · {weekly ? `${weekly} h/Woche` : "Stunden offen"} · {days} Urlaubstage · {WEEKDAYS.filter((_, i) => workDays.includes(String(i + 1))).map((w) => w.slice(0, 2)).join(", ")}{minijob ? " · Minijob" : ""}{casual ? " · Aushilfe" : ""}{minor ? " · unter 18" : ""}</dd>
             {canRights && role !== "admin" && <><dt>Rechte</dt><dd>{Object.keys(ov).length ? `${Object.keys(ov).length} Abweichung(en) von der Rolle` : "wie Rolle"}</dd></>}
-            <dt>NFC-Band</dt><dd>{uid ? `wird hinterlegt${bandLabel ? ` (${bandLabel})` : ""}` : "später"}</dd>
+            <dt>Studio-Login</dt><dd>{[uid ? `NFC-Band${bandLabel ? ` (${bandLabel})` : ""}` : "", tpin ? "PIN" : ""].filter(Boolean).join(" + ") || "später"} · App immer</dd>
           </dl>
         )}
         <ErrorBox error={error} />
@@ -200,7 +208,7 @@ export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCr
           <span className="grow" />
           {step === 5
             ? <Btn kind="primary" disabled={busy} onClick={create}>{busy ? "Lege an …" : "✓ Mitarbeiter/in anlegen"}</Btn>
-            : <Btn kind="primary" onClick={next}>{step === 4 && !uid ? "Überspringen ›" : "Weiter ›"}</Btn>}
+            : <Btn kind="primary" onClick={next}>{step === 4 && !uid && !tpin ? "Überspringen ›" : "Weiter ›"}</Btn>}
         </div>
       </div>
     </Modal>
