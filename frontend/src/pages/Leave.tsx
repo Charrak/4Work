@@ -96,8 +96,9 @@ export default function Leave() {
             {kind === "sick" && <p className="muted small">Krankmeldungen können auch rückwirkend erfasst werden. Bitte keine Diagnose eintragen; die Krankschreibung (AU) laden Sie unter „Dokumente“ hoch.</p>}
             <div className="row">
               <div className="grow"><Field label="Von"><input type="date" value={start} min={kind === "sick" ? undefined : today} onChange={(e) => { setStart(e.target.value); if (e.target.value > end) setEnd(e.target.value); }} /></Field></div>
-              <div className="grow"><Field label="Bis" hint="Für einen einzelnen Tag: Von und Bis gleich"><input type="date" value={end} min={start} onChange={(e) => setEnd(e.target.value)} /></Field></div>
+              <div className="grow"><Field label="Bis"><input type="date" value={end} min={start} onChange={(e) => setEnd(e.target.value)} /></Field></div>
             </div>
+            <p className="muted small" style={{ marginTop: "-.4rem" }}>Für einen einzelnen Tag: „Von“ und „Bis“ auf denselben Tag setzen.</p>
             {preview && (preview.days > 0
               ? <p className="small">{start === end ? "Ein einzelner Tag" : "Zeitraum"}: <b>{preview.days} {preview.days === 1 ? "Arbeitstag" : "Arbeitstage"}</b>
                   {kind === "vacation" && bal.data ? ` · danach noch ${bal.data.remaining - preview.days} Urlaubstage übrig` : ""}</p>
