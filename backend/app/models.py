@@ -398,6 +398,23 @@ class Task(Base):
 
 
 
+class FragebogenInvite(Base):
+    """Personalfragebogen per E-Mail-Link: die (künftige) Person füllt selbst aus, die Leitung übernimmt die Daten."""
+    __tablename__ = "fragebogen_invites"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
+    user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)   # schon angelegt?
+    name: Mapped[str] = mapped_column(EncryptedText, default="")
+    email: Mapped[str] = mapped_column(EncryptedText, default="")
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    status: Mapped[str] = mapped_column(String(20), default="offen")   # offen|eingereicht|uebernommen|verworfen
+    data: Mapped[str] = mapped_column(EncryptedText, default="")       # verschlüsselt, nach Übernahme gelöscht
+    created_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    submitted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
 class PersonnelRecord(Base):
     """Personalfragebogen (Stammdaten für die Lohnabrechnung): komplett verschlüsselt als JSON gespeichert."""
     __tablename__ = "personnel_records"

@@ -15,7 +15,7 @@ from .hub import hub
 from .ratelimit import api_limiter
 from .logging_setup import setup_logging
 from . import models  # noqa: F401  (registriert alle Tabellen)
-from .routers import (admin, auth, design, terminal, autoplan, availability, branding, documents, vertragsvorlagen, personnel, leave, messages, planwerkzeuge, printlog, reports, shifts, swaps, tasks, templates, time,
+from .routers import (admin, auth, design, terminal, fragebogen_link, autoplan, availability, branding, documents, vertragsvorlagen, personnel, leave, messages, planwerkzeuge, printlog, reports, shifts, swaps, tasks, templates, time,
                       users)
 
 setup_logging()
@@ -125,7 +125,7 @@ def health():
     return {"status": "ok", "database": "up", "version": settings.version}
 
 
-for r in (auth.router, users.router, users.roles_router, users.dept_router, planwerkzeuge.router, shifts.router, swaps.router,
+for r in (fragebogen_link.router, auth.router, users.router, users.roles_router, users.dept_router, planwerkzeuge.router, shifts.router, swaps.router,
           leave.router, time.router, reports.router, messages.router, admin.router,
           templates.router, documents.router, availability.router, personnel.router,
           tasks.router, tasks.template_router, autoplan.router, printlog.router, branding.router,

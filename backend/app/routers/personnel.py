@@ -129,6 +129,23 @@ def fragebogen_schema(user: User = Depends(require("users.manage"))):
     return {"sections": personalbogen.SECTIONS}
 
 
+def store_fragebogen(db: Session, actor: User, t: User, data: dict) -> dict:
+    """Geprüfte Angaben verschlüsselt speichern und Telefon/Tätigkeit/Eintritt in die Stammdaten übernehmen. Gibt den alten Stand zurück."""
+    old = _record(db, t)
+    r = db.get(PersonnelRecord, t.id)
+    if not r:
+        r = PersonnelRecord(user_id=t.id, tenant_id=actor.tenant_id)
+        db.add(r)
+    r.data, r.updated_by = json.dumps(data, ensure_ascii=False), actor.id
+    if data.get("telefon"):
+        t.phone = data["telefon"][:40]
+    if data.get("taetigkeit"):
+        t.job_title = data["taetigkeit"][:100]
+    if data.get("eintrittsdatum"):
+        t.hire_date = date.fromisoformat(data["eintrittsdatum"])
+    return old
+
+
 def _record(db: Session, t: User) -> dict:
     r = db.get(PersonnelRecord, t.id)
     try:
@@ -183,19 +200,7 @@ def put_fragebogen(user_id: int, body: FragebogenIn, request: Request, user: Use
         data = personalbogen.validate(body.data)
     except ValueError as e:
         raise HTTPException(422, str(e))
-    old = _record(db, t)
-    r = db.get(PersonnelRecord, t.id)
-    if not r:
-        r = PersonnelRecord(user_id=t.id, tenant_id=user.tenant_id)
-        db.add(r)
-    r.data, r.updated_by = json.dumps(data, ensure_ascii=False), user.id
-    # Telefon / Tätigkeit / Eintritt in die Mitarbeiter-Stammdaten übernehmen
-    if data.get("telefon"):
-        t.phone = data["telefon"][:40]
-    if data.get("taetigkeit"):
-        t.job_title = data["taetigkeit"][:100]
-    if data.get("eintrittsdatum"):
-        t.hire_date = date.fromisoformat(data["eintrittsdatum"])
+    old = store_fragebogen(db, user, t, data)
     keys = sorted(k for k in set(old) | set(data) if old.get(k) != data.get(k))
     # Nur Feldnamen protokollieren, nie die Werte (Steuer-ID, IBAN …)
     audit(db, user, "personnel.fragebogen_update", f"user={t.id} felder={','.join(keys) or '-'}", request)
