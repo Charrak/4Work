@@ -5,9 +5,10 @@ import { refreshLogo, useLogo } from "../branding";
 import { useAuth, useToast } from "../context";
 import { useLoad } from "../hooks";
 import { fmtDate, fmtDateTime } from "../dates";
-import { ROLE_LABEL, WEEKDAYS, type Wage, type AuditEntry, type BackupInfo, type Dept, type Role, type ShiftTemplate, type SystemInfo, type User } from "../types";
+import { ROLE_LABEL, WEEKDAYS, type Wage, type BackupInfo, type Dept, type Role, type ShiftTemplate, type SystemInfo, type User } from "../types";
 import { Badge, Btn, Card, Empty, ErrorBox, Field, Modal, Spinner } from "../ui";
 import VertragsVorlagen from "./Vertragsvorlagen";
+import { AuditTab, LogsTab } from "./Protokolle";
 
 type Tab = "users" | "roles" | "depts" | "templates" | "vertraege" | "settings" | "system" | "audit" | "logs" | "backups";
 
@@ -474,37 +475,6 @@ function SystemTab() {
         </tbody></table>
       </Card>
     </>
-  );
-}
-
-// ---------- Protokolle ----------
-function AuditTab() {
-  const [filter, setFilter] = useState("");
-  const a = useLoad(() => get<AuditEntry[]>(`/admin/audit?limit=200${filter ? `&action=${encodeURIComponent(filter)}` : ""}`), [filter]);
-  return (
-    <Card title="Aktionsprotokoll" actions={
-      <select style={{ width: "auto" }} value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter">
-        <option value="">Alle</option><option value="auth">Anmeldungen</option><option value="user">Mitarbeiter</option>
-        <option value="shift">Schichten</option><option value="leave">Urlaub</option><option value="time">Zeiten</option>
-        <option value="role">Rollen</option><option value="backup">Backups</option>
-      </select>}>
-      <ErrorBox error={a.error} onRetry={a.reload} />
-      {(a.data ?? []).length === 0 && !a.loading && <Empty>Keine Einträge.</Empty>}
-      <div className="table-wrap"><table>
-        <thead><tr><th>Zeit</th><th>Aktion</th><th>Details</th><th>IP</th></tr></thead>
-        <tbody>{(a.data ?? []).map((r) => <tr key={r.id}><td>{fmtDateTime(r.created_at)}</td><td>{r.action}</td><td className="wrap">{r.detail}</td><td>{r.ip}</td></tr>)}</tbody>
-      </table></div>
-    </Card>
-  );
-}
-
-function LogsTab() {
-  const l = useLoad(() => get<{ lines: string[] }>("/admin/logs?lines=300"), []);
-  return (
-    <Card title="Fehlerprotokoll (Server)" actions={<Btn onClick={l.reload}>Aktualisieren</Btn>}>
-      <ErrorBox error={l.error} onRetry={l.reload} />
-      <pre style={{ overflow: "auto", maxHeight: "60vh", fontSize: ".78rem", whiteSpace: "pre-wrap" }}>{(l.data?.lines ?? []).join("\n") || "Keine Einträge."}</pre>
-    </Card>
   );
 }
 

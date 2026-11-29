@@ -82,3 +82,11 @@ def test_websocket_rejects_anonymous(client):
 
 def test_health(client):
     assert client.get("/api/health").json()["status"] == "ok"
+
+
+def test_audit_names_and_dates(world):
+    admin, uid = world["admin"], world["ids"]["anna"]
+    admin.get(f"/api/personnel/{uid}")
+    rows = admin.get("/api/admin/audit?action=personnel.view").json()
+    assert rows and rows[0]["user_name"] and rows[0]["refs"][str(uid)] == "Anna"
+    assert admin.get("/api/admin/audit?since=2000-01-01&until=2000-01-02").json() == []
