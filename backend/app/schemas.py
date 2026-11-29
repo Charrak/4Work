@@ -69,6 +69,7 @@ class UserOut(ORM):
     minijob_limit: Optional[float] = None
     work_days: str
     department_ids: list[int]
+    supervisor_id: Optional[int] = None
     version: int
 
 
@@ -94,6 +95,7 @@ class UserCreate(BaseModel):
     rate_valid_from: Optional[date] = None
     ignore_warnings: bool = False
     department_ids: list[int] = []
+    supervisor_id: Optional[int] = None
 
 
 class UserUpdate(BaseModel):
@@ -114,6 +116,7 @@ class UserUpdate(BaseModel):
     rate_valid_from: Optional[date] = None
     ignore_warnings: bool = False
     department_ids: Optional[list[int]] = None
+    supervisor_id: Optional[int] = None   # 0 oder null = keine/r
 
 
 class SetPassword(BaseModel):
@@ -177,6 +180,7 @@ class ShiftOut(BaseModel):
     claim_requires_approval: bool
     break_minutes: int
     pending_claims: int
+    change_pending: bool = False
     version: int
 
 
@@ -260,6 +264,8 @@ class LeaveOut(BaseModel):
     status: str
     decision_comment: str
     released_shifts: int = 0
+    approver_id: Optional[int] = None
+    approver_name: Optional[str] = None
 
 
 class LeaveBalance(BaseModel):

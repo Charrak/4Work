@@ -56,6 +56,8 @@ function Verwaltung() {
   const konten = useLoad(() => get<Konto[]>(`/leave/uebersicht?year=${year}`), [year]);
   const depts = useLoad(() => get<Dept[]>("/departments"), []);
   const reqs = useLoad(() => get<LeaveT[]>(`/leave?all=true&start=${year}-01-01&end=${year}-12-31`), [year]);
+  const approvers = useLoad(() => get<{ id: number; name: string }[]>("/leave/genehmiger"), []);
+  const [onlyMine, setOnlyMine] = useState(true);
   useLive(["leave.changed"], () => { konten.reload(); reqs.reload(); });
   // Link aus dem Dienstplan: /urlaub?antrag=ID öffnet den Antrag und springt in den Monat
   const [params, setParams] = useSearchParams();
@@ -76,7 +78,9 @@ function Verwaltung() {
     (!fDept || (deptOf.get(l.user_id) ?? []).includes(fDept)));
   const selId = sel || fUser || people[0]?.user_id || 0;
   const selKonto = (konten.data ?? []).find((k) => k.user_id === selId);
-  const offen = (reqs.data ?? []).filter((l) => l.status === "pending").sort((a, b) => a.start_date.localeCompare(b.start_date));
+  const offenAlle = (reqs.data ?? []).filter((l) => l.status === "pending").sort((a, b) => a.start_date.localeCompare(b.start_date));
+  const offenMir = offenAlle.filter((l) => l.user_id !== me?.id && (!l.approver_id || l.approver_id === me?.id));
+  const offen = onlyMine ? offenMir : offenAlle;
   const exportHref = `/api/leave/export.csv?year=${year}${fStatus ? `&status=${fStatus}` : ""}${fUser ? `&user_id=${fUser}` : ""}${fDept ? `&department_id=${fDept}` : ""}`;
 
   const reload = () => { konten.reload(); reqs.reload(); };
@@ -148,12 +152,13 @@ function Verwaltung() {
             <Card title={`Anträge ${year} (${list.length})`}>
               {list.length === 0 ? <Empty>Keine Anträge für diese Auswahl.</Empty> : (
                 <div className="table-wrap"><table>
-                  <thead><tr><th>Mitarbeiter</th><th>Art</th><th>Zeitraum</th><th className="num">Tage</th><th>Status</th><th /></tr></thead>
+                  <thead><tr><th>Mitarbeiter</th><th>Art</th><th>Zeitraum</th><th className="num">Tage</th><th>Status</th><th>Liegt bei</th><th /></tr></thead>
                   <tbody>{list.map((l) => (
                     <tr key={l.id} className="clickable" onClick={() => setOpen(l)}>
                       <td>{l.user_name}</td><td>{KIND_LABEL[l.kind] ?? l.kind}</td>
                       <td>{fmtRange(l.start_date, l.end_date)}</td><td className="num">{l.days}</td>
                       <td><StatusBadge status={l.status} /></td>
+                      <td className="small">{l.status === "pending" ? (l.approver_name ?? <span className="muted">alle Genehmiger</span>) : ""}</td>
                       <td onClick={(e) => e.stopPropagation()}>{l.status === "pending" && l.user_id !== me?.id && <span className="row nowrap">
                         <Btn kind="primary" onClick={() => decide(l, true)}>✓</Btn><Btn onClick={() => decide(l, false)}>✕</Btn></span>}</td>
                     </tr>))}</tbody>
@@ -166,13 +171,18 @@ function Verwaltung() {
         <aside className="leave-side">
           {selKonto && <KontoCard k={selKonto} all={konten.data ?? []} onSelect={setSel} year={year} />}
           <UebertragCard all={konten.data ?? []} year={year} defaultTo={selId} onDone={reload} />
-          <Card title={`Offene Anträge (${offen.length})`} actions={offen.length > 0 ? <button className="link" onClick={() => { setFStatus("pending"); setView("list"); }}>Alle anzeigen →</button> : undefined}>
-            {offen.length === 0 && <Empty>Keine offenen Anträge.</Empty>}
+          <Card title="Offene Anträge" actions={offenAlle.length > 0 ? <button className="link" onClick={() => { setFStatus("pending"); setView("list"); }}>Als Liste →</button> : undefined}>
+            <div className="seg seg-full" role="tablist">
+              <button className={onlyMine ? "on" : ""} onClick={() => setOnlyMine(true)}>An mich ({offenMir.length})</button>
+              <button className={!onlyMine ? "on" : ""} onClick={() => setOnlyMine(false)}>Alle ({offenAlle.length})</button>
+            </div>
+            {offen.length === 0 && <Empty>{onlyMine ? "Nichts für Sie zu entscheiden." : "Keine offenen Anträge."}</Empty>}
             {offen.slice(0, 6).map((l) => (
               <div className="list-item" key={l.id}>
                 <button className="link-plain" onClick={() => setOpen(l)}>
                   <b>{l.user_name}</b> <span className="badge info">{KIND_LABEL[l.kind] ?? l.kind}</span><br />
-                  <span className="muted small">{fmtRange(l.start_date, l.end_date)} · {tage(l.days)}</span>
+                  <span className="muted small">{fmtRange(l.start_date, l.end_date)} · {tage(l.days)}</span><br />
+                  <LiegtBei l={l} meId={me?.id} />
                 </button>
                 {l.user_id !== me?.id && <span className="row nowrap">
                   <Btn kind="primary" onClick={() => decide(l, true)}>✓</Btn><Btn onClick={() => decide(l, false)}>✕</Btn></span>}
@@ -190,9 +200,13 @@ function Verwaltung() {
             {open.decision_comment && <p><span className="muted">Kommentar:</span> {open.decision_comment}</p>}
             {open.status === "approved" && <p className="small">Im Dienstplan eingetragen. <Link to={`/plan?datum=${open.start_date}`}>Im Dienstplan ansehen →</Link></p>}
             {open.status === "pending" && <p className="muted small">Beim Genehmigen wird die Abwesenheit in den Dienstplan übertragen; Schichten der Person in diesem Zeitraum werden zu offenen Schichten, damit sich Ersatz melden kann.</p>}
+            {open.status === "pending" && <p className="small"><LiegtBei l={open} meId={me?.id} /></p>}
             {open.status === "pending" && (open.user_id === me?.id
               ? <p className="muted small">Eigene Anträge entscheidet eine andere berechtigte Person.</p>
               : <span className="row"><Btn kind="primary" onClick={() => decide(open, true)}>Genehmigen</Btn><Btn onClick={() => decide(open, false)}>Ablehnen</Btn></span>)}
+            {open.status === "pending" && <Weiterleiten l={open} options={(approvers.data ?? []).filter((a) => a.id !== open.user_id && a.id !== open.approver_id)}
+              onDone={(n) => { setOpen(n); reload(); }} />}
+            <Verlauf id={open.id} key={`${open.id}-${open.approver_id}-${open.status}`} />
           </div>
         </Modal>
       )}
@@ -284,6 +298,7 @@ function MeinUrlaub() {
   const year = now.getFullYear();
   const [month, setMonth] = useState(new Date(now.getFullYear(), now.getMonth(), 1));
   const [pick, setPick] = useState<string | null>(null);
+  const [showHist, setShowHist] = useState(0);
   const bal = useLoad(() => get<LeaveBalance>(`/leave/balance?year=${year}`), [year]);
   const mine = useLoad(() => get<LeaveT[]>("/leave"), []);
   const mStart = ymd(new Date(month.getFullYear(), month.getMonth(), 1));
@@ -336,14 +351,16 @@ function MeinUrlaub() {
             <ErrorBox error={mine.error} onRetry={mine.reload} />
             {(mine.data ?? []).length === 0 && !mine.loading && <Empty>Noch keine Anträge.</Empty>}
             {(mine.data ?? []).map((l) => (
-              <div className="list-item" key={l.id}>
-                <span><b>{fmtRange(l.start_date, l.end_date)}</b> <span className="muted">({tage(l.days)})</span><br />
-                  <span className="badge">{KIND_LABEL[l.kind] ?? l.kind}</span>
-                  {l.decision_comment && <><br /><span className="muted small">{l.decision_comment}</span></>}</span>
-                <span className="row nowrap"><StatusBadge status={l.status} />
+              <div className="list-item antrag" key={l.id}>
+                <div className="antrag-top"><span><b>{fmtRange(l.start_date, l.end_date)}</b> <span className="muted">({tage(l.days)})</span></span><StatusBadge status={l.status} /></div>
+                <div className="antrag-meta"><span className="badge">{KIND_LABEL[l.kind] ?? l.kind}</span> <LiegtBei l={l} /></div>
+                {l.decision_comment && <p className="muted small">„{l.decision_comment}“</p>}
+                <div className="antrag-actions">
+                  <button className="link small" onClick={() => setShowHist(showHist === l.id ? 0 : l.id)}>{showHist === l.id ? "Verlauf ausblenden" : "Verlauf"}</button>
+                  {l.status === "approved" && can("shifts.view") && <Link className="small" to={`/plan?datum=${l.start_date}`}>Im Dienstplan →</Link>}
                   {(l.status === "pending" || l.status === "approved") && l.start_date > today && <Btn onClick={() => cancel(l.id)}>Stornieren</Btn>}
-                </span>
-                {l.status === "approved" && can("shifts.view") && <Link className="small" to={`/plan?datum=${l.start_date}`}>Im Dienstplan →</Link>}
+                </div>
+                {showHist === l.id && <Verlauf id={l.id} />}
               </div>
             ))}
           </Card>
@@ -405,6 +422,68 @@ function AntragForm({ startAt, remaining, onDone }: { startAt?: string; remainin
       <Field label="Notiz (optional)"><input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} /></Field>
       <ErrorBox error={error} />
       <Btn kind="primary" disabled={preview?.days === 0} onClick={request}>{kind === "sick" ? "Krankmeldung senden" : "Antrag senden"}</Btn>
+    </div>
+  );
+}
+
+/* ---------------- Liegt bei / Weiterleiten / Verlauf ---------------- */
+export function LiegtBei({ l, meId }: { l: LeaveT; meId?: number }) {
+  if (l.status !== "pending") return null;
+  if (!l.approver_id) return <span className="liegt-bei muted small">⏳ wartet auf Entscheidung (alle Genehmiger)</span>;
+  return <span className={`liegt-bei small ${l.approver_id === meId ? "me" : ""}`}>⏳ liegt bei <b>{l.approver_id === meId ? "Ihnen" : l.approver_name}</b></span>;
+}
+
+function Weiterleiten({ l, options, onDone }: { l: LeaveT; options: { id: number; name: string }[]; onDone: (l: LeaveT) => void }) {
+  const toast = useToast();
+  const [to, setTo] = useState(0);
+  const [comment, setComment] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  if (options.length === 0) return null;
+  const send = async () => {
+    setError(null);
+    try {
+      const r = await post<LeaveT>(`/leave/${l.id}/weiterleiten`, { to_user_id: to, comment });
+      toast(`An ${r.approver_name} weitergeleitet`); setTo(0); setComment(""); onDone(r);
+    } catch (e) { setError((e as Error).message); }
+  };
+  return (
+    <details className="forward">
+      <summary>↪ An andere/n Vorgesetzte/n weiterleiten</summary>
+      <div className="stack">
+        <Field label="Weiterleiten an"><select value={to} onChange={(e) => setTo(Number(e.target.value))}>
+          <option value={0}>Bitte wählen …</option>
+          {options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+        </select></Field>
+        <Field label="Hinweis (optional)"><input value={comment} maxLength={500} placeholder="z. B. Bin selbst im Urlaub" onChange={(e) => setComment(e.target.value)} /></Field>
+        <ErrorBox error={error} />
+        <Btn kind="primary" disabled={!to} onClick={send}>Weiterleiten</Btn>
+        <p className="muted small">{l.user_name} sieht im Antrag, bei wem er jetzt liegt.</p>
+      </div>
+    </details>
+  );
+}
+
+interface Ereignis { action: string; label: string; at: string | null; by: string | null; to: string | null; comment: string }
+const ICON: Record<string, string> = { created: "📝", forwarded: "↪", approved: "✅", rejected: "✕", cancelled: "⊘" };
+
+export function Verlauf({ id }: { id: number }) {
+  const h = useLoad(() => get<Ereignis[]>(`/leave/${id}/verlauf`), [id]);
+  if (!h.data?.length) return null;
+  return (
+    <div className="verlauf">
+      <b className="small">Verlauf</b>
+      <ol>
+        {h.data.map((e, i) => (
+          <li key={i} className={`v-${e.action}`}>
+            <span className="v-ico" aria-hidden>{ICON[e.action] ?? "•"}</span>
+            <span>
+              <b>{e.label}</b>{e.by && <> von {e.by}</>}{e.to && (e.action === "forwarded" || e.action === "created") && <> → <b>{e.to}</b></>}
+              {e.at && <span className="muted"> · {fmtDate(e.at)}</span>}
+              {e.comment && <><br /><span className="muted small">„{e.comment}“</span></>}
+            </span>
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }

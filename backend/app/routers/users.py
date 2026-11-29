@@ -38,6 +38,29 @@ def _departments(db, tenant_id, ids):
     return list(depts)
 
 
+def check_supervisor(db, tenant_id: int, target_id, sup_id) -> Optional[int]:
+    """Vorgesetzte/r: aktive Person im Betrieb mit Recht "Urlaub genehmigen", nicht die Person selbst, keine Schleife."""
+    if not sup_id:
+        return None
+    from ..services.common import permissions_for
+    sup = get_user_or_404(db, tenant_id, sup_id)
+    if not sup.is_active:
+        raise HTTPException(422, "Die/der Vorgesetzte ist deaktiviert")
+    if target_id and sup.id == target_id:
+        raise HTTPException(422, "Eine Person kann nicht ihre eigene Vorgesetzte sein")
+    if "leave.approve" not in permissions_for(db, sup):
+        raise HTTPException(422, f"{sup.name} darf keine Urlaubsanträge genehmigen. Bitte zuerst der Rolle das Recht „Urlaub genehmigen“ geben.")
+    seen, cur = set(), sup
+    while cur is not None and cur.supervisor_id and target_id:
+        if cur.supervisor_id == target_id:
+            raise HTTPException(422, "Das ergäbe eine Schleife: Die Person ist bereits Vorgesetzte/r dieser/dieses Vorgesetzten")
+        if cur.id in seen:
+            break
+        seen.add(cur.id)
+        cur = db.get(User, cur.supervisor_id)
+    return sup.id
+
+
 def _other_admins(db, tenant_id, exclude_id) -> int:
     return db.scalar(select(func.count(User.id)).where(
         User.tenant_id == tenant_id, User.role == "admin", User.is_active.is_(True),
@@ -109,7 +132,8 @@ def create_user(body: UserCreate, request: Request, user: User = Depends(require
                password_hash=hash_password(body.password), role=body.role,
                hourly_rate=rate, monthly_salary=salary, vacation_days=body.vacation_days, work_days=body.work_days,
                weekly_hours=body.weekly_hours, is_minor=body.is_minor, is_minijob=body.is_minijob, is_casual=body.is_casual,
-               minijob_limit=body.minijob_limit if body.is_minijob else None)
+               minijob_limit=body.minijob_limit if body.is_minijob else None,
+               supervisor_id=check_supervisor(db, user.tenant_id, None, body.supervisor_id))
     new.departments = _departments(db, user.tenant_id, body.department_ids)
     db.add(new)
     db.flush()
@@ -156,6 +180,8 @@ def update_user(user_id: int, body: UserUpdate, request: Request,
             raise HTTPException(400, "Es muss mindestens ein aktiver Administrator vorhanden sein")
     if "department_ids" in data:
         target.departments = _departments(db, user.tenant_id, data.pop("department_ids") or [])
+    if "supervisor_id" in data:
+        data["supervisor_id"] = check_supervisor(db, user.tenant_id, target.id, data["supervisor_id"])
     pay_changed = ("hourly_rate" in data and data["hourly_rate"] != target.hourly_rate and data["hourly_rate"]) \
         or (salary_changed and salary != target.monthly_salary)
     if pay_changed and (data.get("hourly_rate") or target.hourly_rate):

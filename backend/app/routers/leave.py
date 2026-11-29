@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import get_current_user, require
-from ..models import LeaveAdjustment, LeaveRequest, Shift, SwapRequest, User
+from ..models import LeaveAdjustment, LeaveEvent, LeaveRequest, Shift, SwapRequest, User
 from ..schemas import AbsenceOut, LeaveBalance, LeaveCreate, LeaveDecision, LeaveOut
 from ..services.audit import audit
 from ..services.common import changed, get_user_or_404, notify_users, permissions_for
@@ -65,9 +65,23 @@ def min_entitlement(user: User) -> int:
 
 
 def _out(db: Session, r: LeaveRequest, name: str, wd: str = "12345") -> LeaveOut:
+    appr = db.get(User, r.approver_id) if r.approver_id else None
     return LeaveOut(id=r.id, user_id=r.user_id, user_name=name, start_date=r.start_date,
                     end_date=r.end_date, days=leave_days(db, r.user_id, wd, r.start_date, r.end_date), kind=r.kind, note=r.note,
-                    status=r.status, decision_comment=r.decision_comment)
+                    status=r.status, decision_comment=r.decision_comment,
+                    approver_id=r.approver_id, approver_name=appr.name if appr else None)
+
+
+def approvers(db: Session, tenant_id: int) -> list[User]:
+    """Aktive Personen mit dem Recht „Urlaub genehmigen“."""
+    rows = db.scalars(select(User).where(User.tenant_id == tenant_id, User.is_active.is_(True),
+                                         User.deleted_at.is_(None)).order_by(User.name)).all()
+    return [u for u in rows if "leave.approve" in permissions_for(db, u)]
+
+
+def _event(db: Session, r: LeaveRequest, action: str, actor: Optional[User], to: Optional[int] = None, comment: str = "") -> None:
+    db.add(LeaveEvent(tenant_id=r.tenant_id, leave_id=r.id, action=action, actor_id=actor.id if actor else None,
+                      to_user_id=to, comment=comment or ""))
 
 
 @router.post("", response_model=LeaveOut, status_code=201)
@@ -87,13 +101,20 @@ def create_leave(body: LeaveCreate, request: Request, user: User = Depends(requi
         bal = _balance(db, user, body.start_date.year)
         if days > bal.remaining:
             raise HTTPException(409, f"Das Urlaubskonto reicht nicht aus (verbleibend: {bal.remaining} Tage)")
+    sup = db.get(User, user.supervisor_id) if user.supervisor_id else None
+    if sup and (not sup.is_active or sup.deleted_at or sup.id == user.id or "leave.approve" not in permissions_for(db, sup)):
+        sup = None
     r = LeaveRequest(tenant_id=user.tenant_id, user_id=user.id, start_date=body.start_date,
-                     end_date=body.end_date, kind=body.kind, note=body.note)
+                     end_date=body.end_date, kind=body.kind, note=body.note, approver_id=sup.id if sup else None)
     db.add(r)
     db.flush()
-    audit(db, user, "leave.create", f"leave={r.id} art={r.kind}", request)
+    _event(db, r, "created", user, r.approver_id)
+    audit(db, user, "leave.create", f"leave={r.id} art={r.kind}" + (f" bei={sup.id}" if sup else ""), request)
     db.commit()
     changed(user.tenant_id, "leave")
+    if sup:
+        notify_users(db, user.tenant_id, [sup.id], "Neuer Urlaubsantrag",
+                     f"{user.name}: {KIND_DE.get(r.kind, r.kind)} {r.start_date:%d.%m.%Y} bis {r.end_date:%d.%m.%Y} wartet auf deine Entscheidung.")
     return _out(db, r, user.name, user.work_days)
 
 
@@ -208,6 +229,7 @@ def decide(leave_id: int, body: LeaveDecision, request: Request,
     r.decided_by = user.id
     r.decision_comment = body.comment
     released = release_shifts(db, r) if body.approve else []
+    _event(db, r, "approved" if body.approve else "rejected", user, None, body.comment)
     audit(db, user, "leave.decide", f"leave={r.id} approve={body.approve}"
           + (f" schichten_frei={','.join(str(s.id) for s in released)}" if released else ""), request)
     db.commit()
@@ -233,6 +255,7 @@ def cancel(leave_id: int, request: Request, user: User = Depends(require("leave.
     if r.status not in ("pending", "approved") or r.start_date <= date.today():
         raise HTTPException(409, "Dieser Antrag kann nicht mehr storniert werden")
     r.status = "cancelled"
+    _event(db, r, "cancelled", user)
     audit(db, user, "leave.cancel", f"leave={r.id}", request)
     db.commit()
     changed(user.tenant_id, "leave")
@@ -360,3 +383,71 @@ def export_csv(request: Request, year: Optional[int] = None, status: Optional[st
     db.commit()
     return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="urlaub-{y}.csv"'})
+
+
+# ---------- Weiterleiten und Verlauf ----------
+@router.get("/genehmiger")
+def list_approvers(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Wer darf Urlaub genehmigen? Für Weiterleitung und die Auswahl der/des Vorgesetzten."""
+    perms = permissions_for(db, user)
+    if not ({"leave.approve", "users.manage"} & perms):
+        raise HTTPException(403, "Keine Berechtigung")
+    return [{"id": u.id, "name": u.name} for u in approvers(db, user.tenant_id)]
+
+
+class ForwardIn(BaseModel):
+    to_user_id: int
+    comment: str = Field(default="", max_length=500)
+
+
+@router.post("/{leave_id}/weiterleiten", response_model=LeaveOut)
+def forward(leave_id: int, body: ForwardIn, request: Request, user: User = Depends(require("leave.approve")),
+            db: Session = Depends(get_db)):
+    r = db.get(LeaveRequest, leave_id)
+    if not r or r.tenant_id != user.tenant_id:
+        raise HTTPException(404, "Antrag nicht gefunden")
+    if r.status != "pending":
+        raise HTTPException(409, "Nur offene Anträge können weitergeleitet werden")
+    to = get_user_or_404(db, user.tenant_id, body.to_user_id)
+    if to.id == r.user_id:
+        raise HTTPException(422, "Ein Antrag kann nicht an die antragstellende Person weitergeleitet werden")
+    if to.id == r.approver_id:
+        raise HTTPException(409, f"Der Antrag liegt bereits bei {to.name}")
+    if not to.is_active or "leave.approve" not in permissions_for(db, to):
+        raise HTTPException(422, f"{to.name} darf keine Urlaubsanträge genehmigen")
+    r.approver_id = to.id
+    _event(db, r, "forwarded", user, to.id, body.comment.strip())
+    audit(db, user, "leave.forward", f"leave={r.id} an={to.id}", request)
+    db.commit()
+    changed(user.tenant_id, "leave")
+    owner = db.get(User, r.user_id)
+    span = f"{r.start_date:%d.%m.%Y} bis {r.end_date:%d.%m.%Y}"
+    notify_users(db, user.tenant_id, [to.id], "Urlaubsantrag weitergeleitet",
+                 f"{user.name} hat dir den Antrag von {owner.name} ({span}) weitergeleitet."
+                 + (f" Hinweis: {body.comment.strip()}" if body.comment.strip() else ""))
+    notify_users(db, user.tenant_id, [r.user_id], "Urlaubsantrag weitergeleitet",
+                 f"Dein Antrag {span} liegt jetzt bei {to.name}.")
+    return _out(db, r, owner.name, owner.work_days)
+
+
+ACTION_DE = {"created": "Antrag gestellt", "forwarded": "weitergeleitet", "approved": "genehmigt",
+             "rejected": "abgelehnt", "cancelled": "storniert"}
+
+
+@router.get("/{leave_id}/verlauf")
+def history(leave_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    r = db.get(LeaveRequest, leave_id)
+    if not r or r.tenant_id != user.tenant_id:
+        raise HTTPException(404, "Antrag nicht gefunden")
+    if r.user_id != user.id and "leave.approve" not in permissions_for(db, user):
+        raise HTTPException(404, "Antrag nicht gefunden")
+    names = dict(db.execute(select(User.id, User.name).where(User.tenant_id == user.tenant_id)).all())
+    rows = db.scalars(select(LeaveEvent).where(LeaveEvent.leave_id == r.id).order_by(LeaveEvent.created_at, LeaveEvent.id)).all()
+    out = [{"action": e.action, "label": ACTION_DE.get(e.action, e.action), "at": e.created_at,
+            "by": names.get(e.actor_id), "to": names.get(e.to_user_id), "comment": e.comment} for e in rows]
+    if not out:  # ältere Anträge ohne Verlauf
+        out.append({"action": "created", "label": "Antrag gestellt", "at": r.created_at, "by": names.get(r.user_id), "to": None, "comment": ""})
+        if r.status in ("approved", "rejected"):
+            out.append({"action": r.status, "label": ACTION_DE[r.status], "at": None, "by": names.get(r.decided_by), "to": None,
+                        "comment": r.decision_comment})
+    return out

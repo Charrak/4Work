@@ -75,6 +75,7 @@ class User(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
     deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     departments: Mapped[list["Department"]] = relationship(secondary=user_departments, lazy="selectin")
+    supervisor_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)  # Vorgesetzte/r (Urlaubsanträge)
     __mapper_args__ = {"version_id_col": version}
 
     @property
@@ -104,6 +105,24 @@ class Shift(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
     deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     __mapper_args__ = {"version_id_col": version}
+
+
+class ShiftChangeRequest(Base):
+    """Planer fragt bei der eingeteilten Person eine Änderung an (neue Zeiten); sie bestätigt oder lehnt ab."""
+    __tablename__ = "shift_change_requests"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
+    shift_id: Mapped[int] = mapped_column(ForeignKey("shifts.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    new_start: Mapped[datetime] = mapped_column(DateTime)
+    new_end: Mapped[datetime] = mapped_column(DateTime)
+    new_break: Mapped[int] = mapped_column(Integer, default=0)
+    message: Mapped[str] = mapped_column(String(500), default="")
+    status: Mapped[str] = mapped_column(String(20), default="pending")   # pending|accepted|declined|cancelled
+    answer: Mapped[str] = mapped_column(String(500), default="")
+    created_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    answered_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
 
 class ShiftClaim(Base):
@@ -168,6 +187,20 @@ class LeaveRequest(Base):
     status: Mapped[str] = mapped_column(String(20), default="pending")  # pending|approved|rejected|cancelled
     decided_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
     decision_comment: Mapped[str] = mapped_column(EncryptedText, default="")  # verschlüsselt
+    approver_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)  # liegt bei (None = alle Genehmiger)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class LeaveEvent(Base):
+    """Verlauf eines Urlaubsantrags: gestellt, weitergeleitet, entschieden, storniert."""
+    __tablename__ = "leave_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
+    leave_id: Mapped[int] = mapped_column(ForeignKey("leave_requests.id"), index=True)
+    action: Mapped[str] = mapped_column(String(20))      # created|forwarded|approved|rejected|cancelled
+    actor_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    to_user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    comment: Mapped[str] = mapped_column(EncryptedText, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 

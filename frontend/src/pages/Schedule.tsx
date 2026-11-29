@@ -8,6 +8,7 @@ import { useLive } from "../live";
 import { addDays, fmtDate, fmtDay, fmtTime, startOfWeek, ymd } from "../dates";
 import { KIND_LABEL, type Absence, type Claim, type Dept, type Shift, type ShiftTemplate, type User } from "../types";
 import { Btn, ErrorBox, Field, Modal, Spinner } from "../ui";
+import { ChangeRequestModal, CopyDialog, MyChangeRequests, ShiftMenu, type MenuState } from "./PlanTools";
 
 const WEEKDAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 const pad2 = (n: number) => String(n).padStart(2, "0");
@@ -104,6 +105,13 @@ export default function Schedule() {
   const [hidden, setHidden] = useState<number[]>(readHidden);
   const [sideOpen, setSideOpen] = useState(!narrow);
   const [edit, setEdit] = useState<{ shift?: Shift; day?: Date; blank?: boolean; preset?: { userId?: number | null; from?: string; to?: string } } | null>(null);
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const [marking, setMarking] = useState(false);
+  const [marked, setMarked] = useState<Map<number, Shift>>(new Map());
+  const [copyOf, setCopyOf] = useState<Shift[] | null>(null);
+  const [askChange, setAskChange] = useState<Shift | null>(null);
+  const toggleMark = (s: Shift) => setMarked((m) => { const n = new Map(m); if (n.has(s.id)) n.delete(s.id); else n.set(s.id, s); return n; });
+  const stopMarking = () => { setMarking(false); setMarked(new Map()); };
 
   const start = view === "week" ? startOfWeek(anchor) : new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate());
   const days = Array.from({ length: view === "week" ? 7 : 1 }, (_, i) => addDays(start, i));
@@ -173,6 +181,27 @@ export default function Schedule() {
     } catch (e) { toast((e as Error).message, "error"); }
   };
 
+  const release = async (sh: Shift[]) => {
+    const names = sh.filter((x) => x.user_id).length;
+    if (!names) { toast("Die markierten Schichten sind schon offen", "info"); return; }
+    if (!window.confirm(`${names} ${names === 1 ? "Schicht" : "Schichten"} als offene Schicht freigeben? Die eingeteilten Personen werden bei veröffentlichten Schichten benachrichtigt.`)) return;
+    let ok = 0;
+    for (const x of sh.filter((y) => y.user_id)) { try { await patch(`/shifts/${x.id}`, { user_id: null, version: x.version }); ok++; } catch (e) { toast((e as Error).message, "error"); } }
+    if (ok) toast(`${ok} freigegeben`);
+    shifts.reload(); stopMarking();
+  };
+  const remove = async (sh: Shift[]) => {
+    if (!window.confirm(`${sh.length} ${sh.length === 1 ? "Schicht" : "Schichten"} wirklich löschen?`)) return;
+    let ok = 0;
+    for (const x of sh) { try { await del(`/shifts/${x.id}`); ok++; } catch (e) { toast((e as Error).message, "error"); } }
+    toast(`${ok} gelöscht`); shifts.reload(); stopMarking();
+  };
+  const openMenu = (e: RMouseEvent<HTMLElement>, s: Shift) => {
+    e.stopPropagation();
+    const r = e.currentTarget.getBoundingClientRect();
+    setMenu({ shift: s, x: r.right - 4, y: r.bottom + 4 });
+  };
+
   /** Neue Schicht: angezeigter Tag bzw. heute, wenn heute in der angezeigten Woche liegt, sonst Montag. */
   const newShift = () => {
     const t = new Date();
@@ -197,6 +226,12 @@ export default function Schedule() {
         <MiniMonth selected={start} view={view} onPick={(d) => setAnchor(view === "week" ? startOfWeek(d) : d)} />
         {manage && <button className="btn primary cal-plan" onClick={newShift}>＋ Schicht anlegen</button>}
         <div className="cal-filter">
+          <Field label="Abteilung">
+            <select value={dept} onChange={(e) => setDept(e.target.value ? Number(e.target.value) : "")}>
+              <option value="">Alle Abteilungen</option>
+              {(depts.data ?? []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </select>
+          </Field>
           <div className="spread"><b>Mitarbeiter anzeigen</b></div>
           <label className="person-check all">
             <input type="checkbox" checked={hidden.length === 0} onChange={(e) => setHidden(e.target.checked ? [] : people.map((p) => p.id!))} />
@@ -209,12 +244,6 @@ export default function Schedule() {
               <span>{p.name}</span>
             </label>
           ))}
-          <Field label="Abteilung">
-            <select value={dept} onChange={(e) => setDept(e.target.value ? Number(e.target.value) : "")}>
-              <option value="">Alle Abteilungen</option>
-              {(depts.data ?? []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-            </select>
-          </Field>
         </div>
       </aside>
 
@@ -232,12 +261,14 @@ export default function Schedule() {
             <button type="button" className={view === "day" ? "on" : ""} onClick={() => { setView("day"); setAnchor(ymd(startOfWeek(new Date())) === ymd(start) ? new Date() : start); }}>Tag</button>
           </div>
           <button className="btn small" onClick={() => window.print()} title="Drucken" aria-label="Drucken">🖨</button>
+          {manage && <button className={`btn small ${marking ? "on-toggle" : ""}`} aria-pressed={marking} onClick={() => (marking ? stopMarking() : setMarking(true))} title="Mehrere Schichten markieren, um sie zu kopieren oder über mehrere Wochen zu planen">☑ Markieren</button>}
           {manage && <Btn onClick={publish} kind={drafts ? "primary" : undefined}>Veröffentlichen{drafts ? ` (${drafts})` : ""}</Btn>}
           {(manage || can("availability.manage")) && (
             <details className="tb-more">
               <summary className="btn">Weitere ▾</summary>
               <div className="dd-menu">
                 {manage && view === "week" && <button type="button" onClick={(e) => { (e.currentTarget.closest("details") as HTMLDetailsElement).open = false; copyToNext(); }}>Woche in nächste Woche kopieren</button>}
+                {manage && list.length > 0 && <button type="button" onClick={(e) => { (e.currentTarget.closest("details") as HTMLDetailsElement).open = false; setCopyOf(list.filter((x) => columns.some((c) => c.id === x.user_id))); }}>Angezeigte Schichten über mehrere Wochen planen …</button>}
                 {manage && <Link to="/autoplaner">Autoplaner (automatisch planen)</Link>}
                 {can("availability.manage") && <Link to="/verfuegbarkeit">Verfügbarkeiten der Mitarbeiter</Link>}
               </div>
@@ -245,6 +276,8 @@ export default function Schedule() {
           )}
         </div>
         <p className="print-only"><b>Dienstplan</b> · {label}</p>
+        <MyChangeRequests onChanged={shifts.reload} />
+        {marking && <p className="notice no-print mark-hint">Markiermodus: Schichten antippen, um sie auszuwählen. Danach unten „Kopieren / Wochen planen“ wählen.</p>}
         <ErrorBox error={shifts.error} onRetry={shifts.reload} />
         {shifts.loading && !shifts.data && <Spinner />}
         {columns.length === 0 && !shifts.loading && <p className="muted pad">Keine Mitarbeiter ausgewählt.</p>}
@@ -284,9 +317,10 @@ export default function Schedule() {
                     {items.map((s) => {
                       const a = Math.max(minM, minutesOfDay(s.start, d)), b = Math.min(maxM, minutesOfDay(s.end, d));
                       return (
-                        <button key={s.id} type="button" onClick={() => setEdit({ shift: s })}
-                          className={`cal-ev ${s.published ? "" : "draft"} ${s.user_id === me!.id ? "mine" : ""} ${p.id === null ? "open" : ""}`}
-                          style={{ top: (a - minM) * PPM, height: Math.max(22, (b - a) * PPM - 2), background: p.color }}
+                        <div key={s.id} className="cal-evw" style={{ top: (a - minM) * PPM, height: Math.max(22, (b - a) * PPM - 2) }}>
+                        <button type="button" onClick={() => (marking ? toggleMark(s) : setEdit({ shift: s }))} aria-pressed={marking ? marked.has(s.id) : undefined}
+                          className={`cal-ev ${s.published ? "" : "draft"} ${s.user_id === me!.id ? "mine" : ""} ${p.id === null ? "open" : ""} ${marked.has(s.id) ? "marked" : ""}`}
+                          style={{ top: 0, bottom: 0, background: p.color }}
                           title={`${fmtTime(s.start)}–${fmtTime(s.end)} ${s.user_name ?? "Offene Schicht"}${s.note ? ` · ${s.note}` : ""}`}>
                           <span className="t">{fmtTime(s.start)} – {fmtTime(s.end)}</span>
                           {p.id === null && <span className="n">Offene Schicht</span>}
@@ -294,7 +328,11 @@ export default function Schedule() {
                           <span className="d">{deptName(s.department_id)}{s.break_minutes ? ` · ${s.break_minutes} min Pause` : ""}</span>
                           {!s.published && <span className="tag">Entwurf</span>}
                           {s.pending_claims > 0 && <span className="tag warn">{s.pending_claims} Anfrage(n)</span>}
+                          {s.change_pending && <span className="tag info">Änderung angefragt</span>}
+                          {marking && <span className="mark-box" aria-hidden>{marked.has(s.id) ? "✓" : ""}</span>}
                         </button>
+                        {manage && !marking && <button type="button" className="ev-more no-print" aria-label="Weitere Möglichkeiten" title="Weitere Möglichkeiten" onClick={(e) => openMenu(e, s)}>⋮</button>}
+                        </div>
                       );
                     })}
                   </div>
@@ -308,6 +346,31 @@ export default function Schedule() {
         </p>
       </section>
 
+      {menu && (
+        <ShiftMenu m={menu} onClose={() => setMenu(null)} actions={[
+          { icon: "✎", label: "Bearbeiten", onClick: () => setEdit({ shift: menu.shift }) },
+          { icon: "✉", label: `Änderung bei ${menu.shift.user_name?.split(" ")[0] ?? ""} anfragen`, hidden: !menu.shift.user_id, onClick: () => setAskChange(menu.shift) },
+          { icon: "⧉", label: "Kopieren / mehrere Wochen planen …", onClick: () => setCopyOf([menu.shift]) },
+          { icon: "☑", label: "Markieren (mehrere auswählen)", onClick: () => { setMarking(true); setMarked(new Map([[menu.shift.id, menu.shift]])); } },
+          { icon: "○", label: "Als offene Schicht freigeben", hidden: !menu.shift.user_id, onClick: () => release([menu.shift]) },
+          { icon: "🗑", label: "Löschen", danger: true, onClick: () => remove([menu.shift]) },
+        ]} />
+      )}
+      {marking && (
+        <div className="mark-bar no-print" role="toolbar" aria-label="Markierte Schichten">
+          <b>{marked.size} markiert</b>
+          <button className="link" onClick={() => setMarked(new Map(list.filter((x) => columns.some((c) => c.id === x.user_id)).map((x) => [x.id, x])))}>alle angezeigten</button>
+          {marked.size > 0 && <button className="link" onClick={() => setMarked(new Map())}>keine</button>}
+          <span className="grow" />
+          <Btn kind="primary" disabled={!marked.size} onClick={() => setCopyOf([...marked.values()])}>⧉ Kopieren / Wochen planen</Btn>
+          <Btn disabled={!marked.size} onClick={() => release([...marked.values()])}>Freigeben</Btn>
+          <Btn disabled={!marked.size} onClick={() => remove([...marked.values()])}>Löschen</Btn>
+          <Btn onClick={stopMarking}>Fertig</Btn>
+        </div>
+      )}
+      {copyOf && <CopyDialog shifts={copyOf} users={users.data ?? []} onClose={() => setCopyOf(null)}
+        onDone={(d) => { setCopyOf(null); stopMarking(); setAnchor(view === "week" ? startOfWeek(d) : d); shifts.reload(); }} />}
+      {askChange && <ChangeRequestModal shift={askChange} onClose={() => setAskChange(null)} onDone={() => { setAskChange(null); shifts.reload(); }} />}
       {edit && (
         <ShiftModal shift={edit.shift} day={edit.day} blank={edit.blank} preset={edit.preset} depts={depts.data ?? []} users={users.data ?? []} manage={manage}
           defaultDept={dept || depts.data?.[0]?.id}
