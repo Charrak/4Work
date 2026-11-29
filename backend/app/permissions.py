@@ -24,6 +24,7 @@ ALL_PERMISSIONS = {
     "documents.view": "Dokumente ansehen (eigene und Firmendokumente)",
     "documents.manage": "Dokumente aller Personen verwalten",
     "settings.manage": "Einstellungen ändern",
+    "design.expert": "Expert-Design: eigene Farben und Designs wählen",
     "admin.audit": "Protokolle und Systeminformationen",
     "admin.backup": "Backups verwalten",
 }

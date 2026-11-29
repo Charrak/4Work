@@ -76,6 +76,7 @@ class User(Base):
     deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     departments: Mapped[list["Department"]] = relationship(secondary=user_departments, lazy="selectin")
     supervisor_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)  # Vorgesetzte/r (Urlaubsanträge)
+    design: Mapped[Optional[str]] = mapped_column(Text, nullable=True)   # eigenes Design (JSON), nur mit Recht design.expert
     __mapper_args__ = {"version_id_col": version}
 
     @property
