@@ -216,7 +216,8 @@ def _employer(db: Session, tenant_id: int) -> dict:
     tenant = db.get(Tenant, tenant_id)
     return {"name": _setting(db, tenant_id, "company_name") or (tenant.name if tenant else ""),
             "address": _setting(db, tenant_id, "company_address"),
-            "representative": _setting(db, tenant_id, "company_representative")}
+            "representative": _setting(db, tenant_id, "company_representative"),
+            "betriebsnummer": _setting(db, tenant_id, "company_betriebsnummer")}
 
 
 def _employee(db: Session, t: User) -> dict:
