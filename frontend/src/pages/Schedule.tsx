@@ -1,4 +1,4 @@
-import { nameList, usePrintInfo } from "../printinfo";
+import { count, nameList, usePrintInfo } from "../printinfo";
 import { useEffect, useMemo, useState, type MouseEvent as RMouseEvent } from "react";
 import { Link } from "react-router-dom";
 import { ApiError, del, get, patch, post } from "../api";
@@ -127,7 +127,7 @@ export default function Schedule() {
   const shown = people.filter((p) => !hidden.includes(p.id!));
   const hasOpen = list.some((s) => s.user_id === null);
   const columns: Person[] = [...shown, ...(hasOpen ? [{ id: null, name: "Offen", color: "#ffe2bd" }] : [])];
-  usePrintInfo(`Dienstplan · ${view === "week" ? "Woche" : "Tag"} ${start.toLocaleDateString("de-DE")}${view === "week" ? `–${addDays(start, 6).toLocaleDateString("de-DE")}` : ""}${dept ? ` · ${depts.data?.find((d) => d.id === dept)?.name ?? ""}` : " · alle Abteilungen"} · ${shown.length} Person(en): ${nameList(shown.map((p) => p.name))}`);
+  usePrintInfo(`Dienstplan · ${view === "week" ? "Woche" : "Tag"} ${start.toLocaleDateString("de-DE")}${view === "week" ? `–${addDays(start, 6).toLocaleDateString("de-DE")}` : ""}${dept ? ` · ${depts.data?.find((d) => d.id === dept)?.name ?? ""}` : " · alle Abteilungen"} · ${count(shown.length, "Person", "Personen")}: ${nameList(shown.map((p) => p.name))}`);
 
   // sichtbarer Zeitbereich: 07–20 Uhr, erweitert um frühere/spätere Schichten
   let minM = 7 * 60, maxM = 20 * 60;

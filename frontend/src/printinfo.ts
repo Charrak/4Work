@@ -24,3 +24,6 @@ export function nameList(names: string[], max = 6): string {
   if (names.length <= max) return names.join(", ");
   return `${names.slice(0, max).join(", ")} und ${names.length - max} weitere`;
 }
+
+/** „1 Person“, „3 Personen“ */
+export const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;

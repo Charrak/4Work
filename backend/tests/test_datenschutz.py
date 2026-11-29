@@ -68,7 +68,7 @@ def test_print_is_logged(world):
 
 def test_print_log_stores_content_description(world):
     admin = world["admin"]
-    info = "Stundenzettel · Alle Mitarbeiter · 15.11.2026–14.12.2026 · 2 Person(en): Anna, Ben · 14 Stempelungen"
+    info = "Stundenzettel · Alle Mitarbeiter · 15.11.2026–14.12.2026 · 2 Personen: Anna, Ben · 14 Stempelungen"
     assert admin.post("/api/print-log", json={"page": "/zeit", "detail": info}).status_code == 204
     e = admin.get("/api/admin/audit?action=print").json()[0]
     assert e["detail"] == f"/zeit {info}"

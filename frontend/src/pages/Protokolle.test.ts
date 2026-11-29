@@ -37,8 +37,8 @@ describe("parseLog", () => {
 
 describe("printDetail", () => {
   it("zeigt den erfassten Inhalt des Ausdrucks", () => {
-    expect(printDetail("/zeit Stundenzettel · Alle Mitarbeiter · 15.11.–14.12.2026 · 2 Person(en): Anna, Ben · 14 Stempelungen"))
-      .toBe("Stundenzettel · Alle Mitarbeiter · 15.11.–14.12.2026 · 2 Person(en): Anna, Ben · 14 Stempelungen");
+    expect(printDetail("/zeit Stundenzettel · Alle Mitarbeiter · 15.11.–14.12.2026 · 2 Personen: Anna, Ben · 14 Stempelungen"))
+      .toBe("Stundenzettel · Alle Mitarbeiter · 15.11.–14.12.2026 · 2 Personen: Anna, Ben · 14 Stempelungen");
   });
   it("kennzeichnet ältere Einträge ohne Inhaltsangabe", () => {
     expect(printDetail("/zeit physio & fit Dienstplan")).toBe("Zeiterfassung / Stundenzettel – Inhalt wurde bei diesem älteren Ausdruck noch nicht erfasst");
