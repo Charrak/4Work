@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { del, get, put } from "../api";
 import { useToast } from "../context";
 import { useLoad } from "../hooks";
-import { applyDesign, cssVars, LIGHT_BGS, PRESETS, problems, type Design, type DesignState } from "../design";
+import { applyDesign, cssVars, FONT_SIZES, FONTS, LIGHT_BGS, PRESETS, problems, type Design, type DesignState } from "../design";
 import { Btn, Card, ErrorBox, Field } from "../ui";
 
 export default function DesignPage() {
@@ -22,6 +22,8 @@ export default function DesignPage() {
   const warn = problems(d);
   const vars = useMemo(() => cssVars(d) as CSSProperties, [d]);
   const set = (patch: Partial<Design>) => setD((x) => ({ ...x, ...patch, preset: patch.preset ?? "eigen" }));
+  const setText = (patch: Partial<Design>) => setD((x) => ({ ...x, ...patch }));   // Schrift ändert die Farbvorlage nicht
+  const pickPreset = (p: Design) => setD((x) => ({ ...p, font_size: x.font_size, font: x.font, headings: x.headings, line: x.line, contrast: x.contrast }));
 
   const save = async (scope: "mein" | "firma") => {
     setError(null);
@@ -47,7 +49,7 @@ export default function DesignPage() {
           <Card title="Vorlagen">
             <div className="preset-grid">
               {PRESETS.map((p) => (
-                <button key={p.preset} type="button" className={`preset ${d.preset === p.preset ? "on" : ""}`} onClick={() => setD(p)} aria-pressed={d.preset === p.preset}>
+                <button key={p.preset} type="button" className={`preset ${d.preset === p.preset ? "on" : ""}`} onClick={() => pickPreset(p)} aria-pressed={d.preset === p.preset}>
                   <span className="sw" style={{ background: p.bg }}><i style={{ background: p.primary }} /><i style={{ background: p.accent }} /></span>
                   <b>{p.label}</b><small>{p.hint}</small>
                 </button>
@@ -72,6 +74,32 @@ export default function DesignPage() {
                 </div>
               </Field>
               {warn.map((w) => <p key={w} className="notice">☁️ {w}</p>)}
+            </div>
+          </Card>
+          <Card title="Schrift & Lesbarkeit">
+            <div className="stack">
+              <Field label="Schriftgröße">
+                <div className="seg">{FONT_SIZES.map(([k, l]) => <button key={k} type="button" className={(d.font_size ?? "normal") === k ? "on" : ""} onClick={() => setText({ font_size: k })}>{l}</button>)}</div>
+              </Field>
+              <div className="field"><span>Schriftart</span>
+                <div className="font-grid">
+                  {FONTS.map(([k, l, hint, stack]) => (
+                    <button key={k} type="button" className={(d.font ?? "standard") === k ? "on" : ""} style={{ fontFamily: stack }} onClick={() => setText({ font: k })}>
+                      {l} <small>{hint}</small>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="row">
+                <Field label="Überschriften">
+                  <div className="seg">{([["leicht", "leicht"], ["normal", "normal"], ["kraeftig", "kräftig"]] as const).map(([k, l]) => <button key={k} type="button" className={(d.headings ?? "leicht") === k ? "on" : ""} onClick={() => setText({ headings: k })}>{l}</button>)}</div>
+                </Field>
+                <Field label="Zeilenabstand">
+                  <div className="seg">{([["eng", "eng"], ["normal", "normal"], ["weit", "weit"]] as const).map(([k, l]) => <button key={k} type="button" className={(d.line ?? "normal") === k ? "on" : ""} onClick={() => setText({ line: k })}>{l}</button>)}</div>
+                </Field>
+              </div>
+              <label className="inline-check"><input type="checkbox" checked={d.contrast === "hoch"} onChange={(e) => setText({ contrast: e.target.checked ? "hoch" : "normal" })} /> Hoher Kontrast (dunklere Schrift, deutlichere Linien)</label>
+              <p className="muted small">Die Schriftgröße vergrößert die ganze App gleichmäßig – praktisch für Tablet an der Theke oder für die Lesebrille.</p>
             </div>
           </Card>
         </div>

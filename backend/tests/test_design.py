@@ -31,3 +31,11 @@ def test_company_design_for_everyone(world):
     assert planer.put("/api/design/firma", json=SUN).status_code == 403
     admin.delete("/api/design/firma")
     assert anna.get("/api/design").json()["effective"] is None
+
+
+def test_text_options(world):
+    admin = world["admin"]
+    r = admin.put("/api/design/mein", json={**SUN, "font_size": "sehr_gross", "font": "klassisch", "headings": "kraeftig", "line": "weit", "contrast": "hoch"})
+    assert r.status_code == 200 and r.json()["mine"]["font_size"] == "sehr_gross" and r.json()["mine"]["contrast"] == "hoch"
+    assert admin.put("/api/design/mein", json={**SUN, "font_size": "riesig"}).status_code == 422
+    assert admin.put("/api/design/mein", json={**SUN, "font": "Comic Sans"}).status_code == 422

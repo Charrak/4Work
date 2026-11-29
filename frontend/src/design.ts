@@ -2,7 +2,21 @@
 import { useEffect, useState } from "react";
 import { get } from "./api";
 
-export interface Design { preset: string; name?: string; primary: string; accent: string; bg: string; radius: "eckig" | "standard" | "rund" }
+export type FontSize = "klein" | "normal" | "gross" | "sehr_gross";
+export type FontKey = "standard" | "modern" | "freundlich" | "klassisch" | "kompakt";
+export interface Design {
+  preset: string; name?: string; primary: string; accent: string; bg: string; radius: "eckig" | "standard" | "rund";
+  font_size?: FontSize; font?: FontKey; headings?: "leicht" | "normal" | "kraeftig"; line?: "eng" | "normal" | "weit"; contrast?: "normal" | "hoch";
+}
+export const FONT_SIZES: [FontSize, string, number][] = [["klein", "Klein", 0.92], ["normal", "Normal", 1], ["gross", "Groß", 1.1], ["sehr_gross", "Sehr groß", 1.22]];
+/** Nur Schriften, die auf dem Gerät vorhanden sind (keine Downloads – Datenschutz/CSP) */
+export const FONTS: [FontKey, string, string, string][] = [
+  ["standard", "Standard", "Roboto", 'Roboto, "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif'],
+  ["modern", "Modern", "Segoe UI / System", '"Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "SF Pro Text", sans-serif'],
+  ["freundlich", "Freundlich", "rund & weich", '"Nunito", "Varela Round", "Arial Rounded MT Bold", "Trebuchet MS", "Segoe UI", sans-serif'],
+  ["klassisch", "Klassisch", "mit Serifen", 'Georgia, Cambria, "Times New Roman", serif'],
+  ["kompakt", "Kompakt", "schmal, viel Platz", '"Arial Narrow", "Roboto Condensed", "Segoe UI", Arial, sans-serif'],
+];
 
 export const PRESETS: (Design & { label: string; hint: string })[] = [
   { preset: "standard", label: "Standard Petrol", hint: "ruhig, wie bisher", primary: "#2b6a74", accent: "#2b6a74", bg: "#f6f7f8", radius: "standard" },
@@ -39,13 +53,19 @@ export function problems(d: Design): string[] {
 /** Alle CSS-Variablen aus dem Design */
 export function cssVars(d: Design): Record<string, string> {
   const r = d.radius === "eckig" ? ["3px", "2px"] : d.radius === "rund" ? ["16px", "10px"] : ["8px", "5px"];
+  const hi = d.contrast === "hoch";
+  const scale = FONT_SIZES.find((f) => f[0] === (d.font_size ?? "normal"))![2];
+  const font = FONTS.find((f) => f[0] === (d.font ?? "standard"))![3];
   return {
+    "--fs-scale": String(scale), "--font": font,
+    "--h-weight": d.headings === "kraeftig" ? "700" : d.headings === "normal" ? "500" : "300",
+    "--lh": d.line === "eng" ? "1.35" : d.line === "weit" ? "1.7" : "1.5",
     "--teal": d.primary, "--teal-d": mix(d.primary, "#000000", 0.18), "--teal-l": mix(d.primary, "#ffffff", 0.88),
     "--primary": d.primary, "--on-primary": onColor(d.primary),
     "--accent": d.accent, "--on-accent": onColor(d.accent), "--lime": d.accent, "--navy": mix(d.primary, "#000000", 0.35),
     "--bg": d.bg, "--surface": "#ffffff", "--surface2": mix(d.bg, d.primary, 0.05), "--surface3": mix(d.bg, d.primary, 0.1),
-    "--border": mix("#ffffff", d.primary, 0.13), "--border-strong": mix("#ffffff", d.primary, 0.24),
-    "--text": mix("#1e2a30", d.primary, 0.12), "--muted": mix("#5d6a72", d.primary, 0.12),
+    "--border": mix(hi ? "#b4bcc2" : "#ffffff", d.primary, hi ? 0.2 : 0.13), "--border-strong": mix(hi ? "#7c868d" : "#ffffff", d.primary, hi ? 0.25 : 0.24),
+    "--text": hi ? "#0d1418" : mix("#1e2a30", d.primary, 0.12), "--muted": hi ? "#2f3b42" : mix("#5d6a72", d.primary, 0.12),
     "--info": contrast(d.primary, "#ffffff") >= 4.5 ? d.primary : mix(d.primary, "#000000", 0.25),
     "--topbar": mix(d.bg, d.primary, 0.06),
     "--radius": r[0], "--radius-sm": r[1],

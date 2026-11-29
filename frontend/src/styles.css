@@ -402,8 +402,9 @@ button.expander.open span { transform: rotate(90deg); }
 :root[data-theme="dark"] { --primary: #6cc0cb; --on-primary: #0d2226; --accent: #6cc0cb; --on-accent: #0d2226; --teal: #6cc0cb; --teal-l: #173238; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --primary: #6cc0cb; --on-primary: #0d2226; --accent: #6cc0cb; --on-accent: #0d2226; --teal: #6cc0cb; --teal-l: #173238; } }
 
-body { font-family: Roboto, "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif; font-size: 16.5px; }
-h1 { font-size: 2.75rem; font-weight: 300; letter-spacing: -.01em; margin: .2rem 0 1.4rem; }
+html { font-size: calc(16px * var(--fs-scale, 1)); }
+body { font-family: var(--font, Roboto, "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif); font-size: calc(16.5px * var(--fs-scale, 1)); line-height: var(--lh, 1.5); }
+h1 { font-size: 2.75rem; font-weight: var(--h-weight, 300); letter-spacing: -.01em; margin: .2rem 0 1.4rem; }
 h2 { font-weight: 500; }
 .card { border-radius: var(--radius); box-shadow: var(--shadow); }
 .card-head h2::before { display: none; }
@@ -825,7 +826,7 @@ details.forward[open] summary { margin-bottom: .6rem; }
 .dp-nav.on { color: var(--text); font-weight: 600; box-shadow: inset 0 -2px 0 var(--teal); }
 .dp-av { width: 30px; height: 30px; font-size: .72rem; background: var(--teal); color: var(--on-primary); }
 .dp-body { padding: .9rem; }
-.dp-h { font-weight: 300; font-size: 1.6rem; margin: 0 0 .7rem; }
+.dp-h { font-weight: var(--h-weight, 300); font-family: var(--font, inherit); font-size: 1.6rem; margin: 0 0 .7rem; }
 .dp-kpis { grid-template-columns: 1fr 1fr; }
 .dp-kpis .kpi b { font-size: 1.5rem; }
 .dp-card { padding: .9rem; }
@@ -834,3 +835,8 @@ details.forward[open] summary { margin-bottom: .6rem; }
 .dp-cal .lcal-bar { display: inline-block; cursor: default; }
 .dp-acc { padding: .2rem .6rem; border-radius: 999px; font-size: .78rem; font-weight: 700; }
 .design-actions { display: flex; gap: .6rem; flex-wrap: wrap; margin: .3rem 0 .6rem; }
+.design-preview { font-family: var(--font, inherit); font-size: calc(15px * var(--fs-scale, 1)); line-height: var(--lh, 1.5); }
+.font-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: .5rem; }
+.font-grid button { padding: .5rem .6rem; border: 2px solid var(--border); border-radius: 8px; background: var(--surface); cursor: pointer; text-align: left; color: var(--text); font-size: 1rem; }
+.font-grid button.on { border-color: var(--primary); }
+.font-grid small { display: block; color: var(--muted); font-family: inherit; font-size: .75rem; }

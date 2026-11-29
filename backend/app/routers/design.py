@@ -39,6 +39,11 @@ class DesignIn(BaseModel):
     accent: str
     bg: str
     radius: Literal["eckig", "standard", "rund"] = "standard"
+    font_size: Literal["klein", "normal", "gross", "sehr_gross"] = "normal"
+    font: Literal["standard", "modern", "freundlich", "klassisch", "kompakt"] = "standard"
+    headings: Literal["leicht", "normal", "kraeftig"] = "leicht"
+    line: Literal["eng", "normal", "weit"] = "normal"
+    contrast: Literal["normal", "hoch"] = "normal"
 
 
 def check(d: DesignIn) -> dict:
