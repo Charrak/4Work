@@ -31,13 +31,34 @@ export async function openPdf(bytes: Uint8Array): Promise<PDFDocumentProxy> {
 }
 
 /** Vorhandene Formularfelder (AcroForm) eines PDFs auflisten. */
-export async function acroFields(bytes: Uint8Array): Promise<{ name: string; type: "text" | "check" | "other" }[]> {
+export interface AcroBox { page: number; x: number; y: number; w: number; h: number }
+export interface AcroField { name: string; type: "text" | "check" | "other"; boxes: AcroBox[] }
+
+export async function acroFields(bytes: Uint8Array): Promise<AcroField[]> {
   const { PDFDocument, PDFCheckBox, PDFTextField } = await import("pdf-lib");
   try {
     const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
-    return doc.getForm().getFields().map((f) => ({
-      name: f.getName(), type: f instanceof PDFTextField ? "text" : f instanceof PDFCheckBox ? "check" : "other",
-    }));
+    const pages = doc.getPages();
+    // Seite eines Widgets: über /P oder, falls nicht gesetzt, über die Annotationen der Seiten
+    const pageOf = (w: { P(): unknown }, wref: unknown): number => {
+      const p = w.P();
+      if (p) { const i = pages.findIndex((pg) => pg.ref === p || String(pg.ref) === String(p)); if (i >= 0) return i; }
+      for (let i = 0; i < pages.length; i++) {
+        const annots = pages[i].node.Annots();
+        if (annots && annots.asArray().some((a) => String(a) === String(wref))) return i;
+      }
+      return 0;
+    };
+    return doc.getForm().getFields().map((f) => {
+      const widgets = f.acroField.getWidgets();
+      return {
+        name: f.getName(), type: f instanceof PDFTextField ? "text" : f instanceof PDFCheckBox ? "check" : "other",
+        boxes: widgets.map((w, i) => {
+          const r = w.getRectangle();
+          return { page: pageOf(w, doc.context.getObjectRef(w.dict) ?? (i === 0 ? f.ref : undefined)), x: r.x, y: r.y, w: r.width, h: r.height };
+        }),
+      };
+    });
   } catch {
     return [];
   }

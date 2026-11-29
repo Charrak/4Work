@@ -665,3 +665,8 @@ details.card.history summary { cursor: pointer; font-weight: 500; padding: .2rem
 .log-pre { white-space: pre-wrap; font-size: .75rem; max-height: 300px; overflow: auto; background: #f6f7f8; padding: .5rem; border-radius: 4px; }
 .acro-row { border-bottom: 1px solid var(--border); padding: .4rem 0; }
 .acro-row .field span { word-break: break-word; }
+.pdf-draw { position: absolute; border: 2px dashed #e08a00; background: rgba(240,176,74,.18); pointer-events: none; }
+.acro-box { position: absolute; border: 1.5px dashed #8a97a0; background: rgba(140,150,160,.10); cursor: pointer; overflow: hidden;
+  display: flex; align-items: center; font: 10px/1 Helvetica, Arial, sans-serif; color: #44515a; padding: 0 2px; white-space: nowrap; }
+.acro-box.mapped { border: 1.5px solid #2b6a74; background: rgba(43,106,116,.16); color: #174047; }
+.acro-box.sel { border-color: #e08a00; background: rgba(240,176,74,.28); z-index: 2; }

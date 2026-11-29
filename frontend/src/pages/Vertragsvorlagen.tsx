@@ -3,7 +3,7 @@ import { del, get, getBytes, post, put, uploadFile } from "../api";
 import { useToast } from "../context";
 import { useLoad } from "../hooks";
 import { fmtDate } from "../dates";
-import { acroFields, fillPdf, openPdfTab, type TplField } from "../pdf";
+import { acroFields, fillPdf, openPdfTab, type AcroField, type TplField } from "../pdf";
 import { detectForm, presetFields } from "../formPresets";
 import { Badge, Btn, Card, Empty, ErrorBox, Field, Spinner } from "../ui";
 import { PdfPages, toScreen, type PageInfo } from "./PdfPages";
@@ -104,7 +104,8 @@ type Drag = { id: string; mode: "move" | "size"; sx: number; sy: number; scale: 
 function TemplateEditor({ tpl, groups, onClose }: { tpl: Template; groups: SourceGroup[]; onClose: () => void }) {
   const toast = useToast();
   const [bytes, setBytes] = useState<Uint8Array | null>(null);
-  const [acro, setAcro] = useState<{ name: string; type: string }[]>([]);
+  const [acro, setAcro] = useState<AcroField[]>([]);
+  const [selAcro, setSelAcro] = useState<string | null>(null);
   const [fields, setFields] = useState<TplField[]>(tpl.fields);
   const [name, setName] = useState(tpl.name);
   const [kind, setKind] = useState(tpl.kind ?? "");
@@ -149,7 +150,15 @@ function TemplateEditor({ tpl, groups, onClose }: { tpl: Template; groups: Sourc
     const f: TplField = { id: uid(), type: newType, source: newType === "fixed" ? "" : newSrc, page: p.index,
       x: Math.round(x), y: Math.round(y - h), w, h, size: newSize, align: "left",
       ...(check ? { match: "ja" } : {}), ...(newType === "fixed" ? { text: "Text" } : {}) };
-    setFields((fs) => [...fs, f]); setSel(f.id); setDirty(true);
+    setFields((fs) => [...fs, f]); setSel(f.id); setSelAcro(null); setDirty(true);
+  };
+  /** Rahmen aufgezogen: Feld genau in dieser Größe anlegen. */
+  const drawAt = (p: PageInfo, r: { x: number; y: number; w: number; h: number }) => {
+    const f: TplField = { id: uid(), type: newType, source: newType === "fixed" ? "" : newSrc, page: p.index,
+      x: Math.round(r.x), y: Math.round(r.y), w: Math.max(8, Math.round(r.w)), h: Math.max(6, Math.round(r.h)),
+      size: Math.min(newSize, Math.max(6, Math.round(r.h * 0.8))), align: "left",
+      ...(newType === "check" ? { match: "ja" } : {}), ...(newType === "fixed" ? { text: "Text" } : {}) };
+    setFields((fs) => [...fs, f]); setSel(f.id); setSelAcro(null); setDirty(true);
   };
 
   const save = async () => {
@@ -194,17 +203,29 @@ function TemplateEditor({ tpl, groups, onClose }: { tpl: Template; groups: Sourc
       <div className="tpl-editor">
         <div className="tpl-doc">
           {!bytes && !error && <Spinner />}
-          {bytes && <PdfPages bytes={bytes} onPageClick={addAt} overlay={(p) => placed.filter((f) => (f.page ?? 0) === p.index).map((f) => {
+          {bytes && <PdfPages bytes={bytes} onPageClick={addAt} onPageDraw={drawAt} overlay={(p) => [
+            ...acro.flatMap((a) => a.boxes.filter((b) => b.page === p.index).map((b, i) => {
+              const m = fields.find((f) => f.acro === a.name);
+              const r = toScreen(p.viewport, b.x, b.y, b.w, b.h);
+              return (
+                <div key={`a-${a.name}-${i}`} className={`acro-box ${m ? "mapped" : ""} ${selAcro === a.name ? "sel" : ""}`} style={r}
+                  title={`Formularfeld „${a.name}“${m ? ` → ${tag(m)}` : " – noch nicht zugeordnet"}`}
+                  onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); setSelAcro(a.name); setSel(null); }}>
+                  {a.type === "check" ? (m ? "☒" : "") : m ? tag(m) : ""}
+                </div>
+              );
+            })),
+            ...placed.filter((f) => (f.page ?? 0) === p.index).map((f) => {
             const r = toScreen(p.viewport, f.x!, f.y!, f.w!, f.h!);
             return (
               <div key={f.id} className={`tpl-field ${f.type} ${sel === f.id ? "sel" : ""}`} style={r} title={tag(f)}
-                onPointerDown={(e) => { e.stopPropagation(); setSel(f.id); drag.current = { id: f.id, mode: "move", sx: e.clientX, sy: e.clientY, scale: p.viewport.scale, orig: f }; }}
+                onPointerDown={(e) => { e.stopPropagation(); setSel(f.id); setSelAcro(null); drag.current = { id: f.id, mode: "move", sx: e.clientX, sy: e.clientY, scale: p.viewport.scale, orig: f }; }}
                 onClick={(e) => e.stopPropagation()}>
                 <span style={{ fontSize: Math.max(8, (f.size ?? 10) * p.viewport.scale * 0.8) }}>{tag(f)}</span>
                 <i className="tpl-handle" onPointerDown={(e) => { e.stopPropagation(); setSel(f.id); drag.current = { id: f.id, mode: "size", sx: e.clientX, sy: e.clientY, scale: p.viewport.scale, orig: f }; }} />
               </div>
             );
-          })} />}
+          })]} />}
         </div>
         <aside className="tpl-side">
           <Card title="Vorlage">
@@ -214,7 +235,8 @@ function TemplateEditor({ tpl, groups, onClose }: { tpl: Template; groups: Sourc
             <p className="muted small">{fields.length} Felder{dirty ? " · nicht gespeichert" : ""}</p>
           </Card>
           <Card title="Neues Feld">
-            <p className="small">Art und Angabe wählen, dann <b>in den Vertrag klicken</b>, wo der Wert stehen soll. Felder lassen sich verschieben und an der Ecke unten rechts vergrößern.</p>
+            <p className="small">Art und Angabe wählen, dann im Dokument <b>einen Rahmen ziehen</b> (oder einfach klicken), wo der Wert stehen soll. Felder lassen sich verschieben und an der Ecke unten rechts vergrößern.
+              {acro.length > 0 && <> Die <b>gestrichelten Kästen</b> sind Ausfüllfelder, die das PDF schon mitbringt – anklicken und Angabe zuordnen.</>}</p>
             <div className="seg" style={{ marginBottom: ".5rem" }}>
               <button className={newType === "text" ? "on" : ""} onClick={() => setNewType("text")}>Text</button>
               <button className={newType === "check" ? "on" : ""} onClick={() => setNewType("check")}>Kreuz ☒</button>
@@ -223,6 +245,18 @@ function TemplateEditor({ tpl, groups, onClose }: { tpl: Template; groups: Sourc
             {newType !== "fixed" && <Field label="Angabe aus"><SourceSelect value={newSrc} onChange={setNewSrc} groups={groups} /></Field>}
             {newType !== "check" && <Field label="Schriftgröße"><input type="number" min={5} max={30} value={newSize} onChange={(e) => setNewSize(Number(e.target.value) || 10)} /></Field>}
           </Card>
+          {selAcro && (() => {
+            const a = acro.find((x) => x.name === selAcro);
+            const m = fields.find((f) => f.acro === selAcro);
+            if (!a) return null;
+            return (
+              <Card title="Ausgewähltes Formularfeld">
+                <p className="small"><b>{a.name}</b> <span className="muted">({a.type === "check" ? "Kästchen" : "Textfeld"})</span></p>
+                <Field label="Angabe aus"><SourceSelect value={m?.source ?? ""} empty="– nicht füllen (im PDF ausfüllbar) –" onChange={(v) => setAcroSource(a.name, a.type, v)} groups={groups} /></Field>
+                {m && a.type === "check" && <Field label="Kreuz setzen, wenn der Wert lautet"><input value={m.match ?? ""} maxLength={100} onChange={(e) => change(m.id, { match: e.target.value })} /></Field>}
+              </Card>
+            );
+          })()}
           {s && !s.acro && (
             <Card title="Ausgewähltes Feld">
               <div className="stack">
@@ -272,7 +306,7 @@ function TemplateEditor({ tpl, groups, onClose }: { tpl: Template; groups: Sourc
           <Card title="Alle Felder">
             {fields.length === 0 && <Empty>Noch keine Felder.</Empty>}
             {fields.map((f) => (
-              <div key={f.id} className={`list-item clickable ${sel === f.id ? "active" : ""}`} onClick={() => setSel(f.id)}>
+              <div key={f.id} className={`list-item clickable ${sel === f.id || (f.acro && selAcro === f.acro) ? "active" : ""}`} onClick={() => { if (f.acro) { setSelAcro(f.acro); setSel(null); } else { setSel(f.id); setSelAcro(null); } }}>
                 <span className="small">{tag(f)}</span>
                 <span className="muted small">{f.acro ? "Formularfeld" : `S. ${(f.page ?? 0) + 1}`}</span>
               </div>
