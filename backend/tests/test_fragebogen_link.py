@@ -39,7 +39,7 @@ def test_invite_fill_and_take_over(world):
 
 
 def test_invite_requires_https(world, monkeypatch):
-    from app import config
-    monkeypatch.setattr(config.settings, "env", "production")
+    import app.routers.fragebogen_link as F
+    monkeypatch.setattr(F, "https_ok", lambda: False)
     r = world["admin"].post("/api/personnel/einladungen", json={"email": "x@example.de", "name": "X Y"})
     assert r.status_code == 409 and "HTTPS" in r.json()["detail"]
