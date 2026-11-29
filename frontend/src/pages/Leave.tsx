@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { get, mutateOrQueue, post } from "../api";
 import { useAuth, useToast } from "../context";
 import { useLoad } from "../hooks";
@@ -8,7 +8,7 @@ import { KIND_LABEL, type Absence, type Leave as LeaveT, type LeaveBalance } fro
 import { Btn, Card, Empty, ErrorBox, Field, StatusBadge } from "../ui";
 
 export default function Leave() {
-  const { can } = useAuth();
+  const { can, me } = useAuth();
   const toast = useToast();
   const year = new Date().getFullYear();
   const bal = useLoad(() => get<LeaveBalance>(`/leave/balance?year=${year}`), [year]);
@@ -17,8 +17,24 @@ export default function Leave() {
   const abs = useLoad(() => (can("shifts.view") ? get<Absence[]>(`/leave/absences?start=${ymd(new Date())}&end=${ymd(addDays(new Date(), 60))}`) : Promise.resolve([] as Absence[])), []);
   useLive(["leave.changed"], () => { bal.reload(); mine.reload(); pending.reload(); abs.reload(); });
   const today = ymd(new Date());
-  const [start, setStart] = useState(today);
-  const [end, setEnd] = useState(today);
+  // Vorschlag: nächster eigener Arbeitstag (heute kann z. B. Sonntag sein)
+  const firstWorkday = () => {
+    const wd = me?.work_days || "12345";
+    let d = new Date();
+    for (let i = 0; i < 7 && !wd.includes(String(((d.getDay() + 6) % 7) + 1)); i++) d = addDays(d, 1);
+    return ymd(d);
+  };
+  const [start, setStart] = useState(firstWorkday);
+  const [end, setEnd] = useState(firstWorkday);
+  const [preview, setPreview] = useState<{ days: number; message: string } | null>(null);
+  useEffect(() => {
+    setPreview(null);
+    if (!start || !end || end < start) return;
+    const t = setTimeout(() => {
+      get<{ days: number; message: string }>(`/leave/vorschau?start=${start}&end=${end}`).then(setPreview).catch(() => setPreview(null));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [start, end]);
   const [note, setNote] = useState("");
   const [kind, setKind] = useState("vacation");
   const [error, setError] = useState<string | null>(null);
@@ -80,11 +96,15 @@ export default function Leave() {
             {kind === "sick" && <p className="muted small">Krankmeldungen können auch rückwirkend erfasst werden. Bitte keine Diagnose eintragen; die Krankschreibung (AU) laden Sie unter „Dokumente“ hoch.</p>}
             <div className="row">
               <div className="grow"><Field label="Von"><input type="date" value={start} min={kind === "sick" ? undefined : today} onChange={(e) => { setStart(e.target.value); if (e.target.value > end) setEnd(e.target.value); }} /></Field></div>
-              <div className="grow"><Field label="Bis"><input type="date" value={end} min={start} onChange={(e) => setEnd(e.target.value)} /></Field></div>
+              <div className="grow"><Field label="Bis" hint="Für einen einzelnen Tag: Von und Bis gleich"><input type="date" value={end} min={start} onChange={(e) => setEnd(e.target.value)} /></Field></div>
             </div>
+            {preview && (preview.days > 0
+              ? <p className="small">{start === end ? "Ein einzelner Tag" : "Zeitraum"}: <b>{preview.days} {preview.days === 1 ? "Arbeitstag" : "Arbeitstage"}</b>
+                  {kind === "vacation" && bal.data ? ` · danach noch ${bal.data.remaining - preview.days} Urlaubstage übrig` : ""}</p>
+              : <p className="notice">{preview.message}</p>)}
             <Field label="Notiz (optional)"><input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} /></Field>
             <ErrorBox error={error} />
-            <Btn kind="primary" onClick={request}>{kind === "sick" ? "Krankmeldung senden" : "Antrag senden"}</Btn>
+            <Btn kind="primary" disabled={preview?.days === 0} onClick={request}>{kind === "sick" ? "Krankmeldung senden" : "Antrag senden"}</Btn>
           </div>
         </Card>
       )}
