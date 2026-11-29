@@ -64,3 +64,11 @@ def test_print_is_logged(world):
     assert anna.post("/api/print-log", json={"page": "/zeit", "detail": "Stundenzettel"}).status_code == 204
     entries = admin.get("/api/admin/audit?action=print").json()
     assert any("/zeit" in a["detail"] for a in entries)
+
+
+def test_print_log_stores_content_description(world):
+    admin = world["admin"]
+    info = "Stundenzettel · Alle Mitarbeiter · 15.11.2026–14.12.2026 · 2 Person(en): Anna, Ben · 14 Stempelungen"
+    assert admin.post("/api/print-log", json={"page": "/zeit", "detail": info}).status_code == 204
+    e = admin.get("/api/admin/audit?action=print").json()[0]
+    assert e["detail"] == f"/zeit {info}"

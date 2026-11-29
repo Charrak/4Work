@@ -1,3 +1,4 @@
+import { nameList, usePrintInfo } from "../printinfo";
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { del, get, patch, post } from "../api";
@@ -153,7 +154,9 @@ export default function Time() {
     entries.reload();
   };
 
+  const statusText: Record<StatusFilter, string> = { all: "", open: "nur offene", approved: "nur freigegebene", check: "nur Abweichungen > 30 min" };
   const whoLabel = who === "me" ? "Meine Zeiten" : who === "all" ? `Alle Mitarbeiter${dept !== "" ? ` · ${depts.data?.find((d) => d.id === dept)?.name ?? ""}` : ""}` : userById.get(who)?.name ?? "";
+  usePrintInfo(`Stundenzettel · ${whoLabel} · ${fmtPeriod(period)}${statusText[status] ? ` · ${statusText[status]}` : ""} · ${groups.length} Person(en): ${nameList(groups.map((g) => g.name))} · ${groups.reduce((a, g) => a + g.rows.length, 0)} Stempelungen`);
 
   return (
     <>

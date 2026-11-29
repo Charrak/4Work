@@ -17,10 +17,10 @@ router = APIRouter(prefix="/api/print-log", tags=["datenschutz"])
 
 class PrintIn(BaseModel):
     page: str = Field(max_length=100)
-    detail: str = Field(default="", max_length=200)
+    detail: str = Field(default="", max_length=600)
 
 
 @router.post("", status_code=204)
 def log_print(body: PrintIn, request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    audit(db, user, "print", f"{body.page} {body.detail}".strip()[:300], request)
+    audit(db, user, "print", f"{body.page} {body.detail}".strip()[:700], request)
     db.commit()

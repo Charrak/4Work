@@ -1,3 +1,4 @@
+import { usePrintInfo } from "../printinfo";
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { downloadFile, get, put, uploadFile } from "../api";
@@ -48,6 +49,7 @@ export default function Personnel() {
   const [cat, setCat] = useState("vertrag");
   const [title, setTitle] = useState("");
   const [tab, setTab] = useState<Tab>("uebersicht");
+  usePrintInfo(data.data ? `Personalakte ${data.data.profile.name} · Reiter „${TABS.find(([k]) => k === tab)?.[1] ?? tab}“` : "");
 
   useEffect(() => {
     const p = data.data?.profile;
