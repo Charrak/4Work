@@ -991,3 +991,5 @@ pre { background: var(--surface2); border: 1px solid var(--border); border-radiu
 .cal-holiday { font-size: .72rem; font-weight: 700; color: #a0461b; background: #fff1e6; border-radius: 6px; padding: .05rem .4rem; margin-top: .2rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cal-holiday.inline { display: inline-block; vertical-align: middle; margin: 0 .3rem; }
 .welcome-actions { display: grid; gap: .5rem; justify-items: center; border: 1px solid var(--border); border-radius: 12px; padding: .8rem 1rem; width: 100%; background: color-mix(in srgb, var(--primary) 5%, var(--surface)); }
+.first-pw-head { text-align: left; }
+.first-pw-card form > .btn { width: 100%; }
