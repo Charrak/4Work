@@ -112,14 +112,15 @@ export function FragebogenTab({ userId, name }: { userId: number; name: string }
 
 /* ------------------------------------------------------------------ Verträge */
 
-type Kind = "unbefristet" | "befristet" | "minijob" | "aenderung";
+type Kind = "unbefristet" | "befristet" | "minijob" | "aenderung" | "sonstiges";
 interface Terms {
   job_title?: string; duties?: string; workplace?: string; weekly_hours?: number; work_days?: string; pay_type?: "hourly" | "monthly";
   hourly_rate?: number; monthly_salary?: number; vacation_days?: number; probation_months?: number; fixed_term_reason?: string; extra?: string;
 }
 interface ContractRow { id: number; kind: Kind; kind_label: string; status: "entwurf" | "unterschrieben" | "beendet"; start_date: string;
   end_date: string | null; signed_at: string | null; terms: Terms; created_at: string; text?: string;
-  source: "text" | "vorlage" | "pdf"; template_id: number | null; has_pdf: boolean; has_signed_pdf: boolean }
+  source: "text" | "vorlage" | "pdf"; template_id: number | null; has_pdf: boolean; has_signed_pdf: boolean;
+  title: string | null; is_text: boolean }
 type Source = ContractRow["source"];
 
 /** PDF-Vorlage mit den Daten des Vertrags ausfüllen und an den Vertrag hängen. */
@@ -134,7 +135,7 @@ async function generateFromTemplate(userId: number, c: ContractRow): Promise<Con
 interface ContractList { contracts: ContractRow[]; defaults: Terms; employer: { name: string; address: string; representative: string } }
 
 const KIND_LABEL: Record<Kind, string> = {
-  unbefristet: "Unbefristet", befristet: "Befristet", minijob: "Minijob", aenderung: "Änderung (z. B. Stunden, Lohn)",
+  unbefristet: "Unbefristet", befristet: "Befristet", minijob: "Minijob", aenderung: "Änderung (z. B. Stunden, Lohn)", sonstiges: "Sonstiges (z. B. Schlüsselübergabe)",
 };
 const STATUS: Record<ContractRow["status"], [string, "info" | "ok" | "muted"]> = {
   entwurf: ["Entwurf", "info"], unterschrieben: ["unterschrieben", "ok"], beendet: ["beendet", "muted"],
@@ -168,7 +169,7 @@ export function VertraegeTab({ userId }: { userId: number }) {
       {!L.employer.address && (
         <p className="notice no-print">Tipp: Unter Verwaltung → Einstellungen Firmenanschrift und Vertretung (Inhaber/in) eintragen – sie erscheinen im Vertragskopf.</p>
       )}
-      <Card title="Verträge" actions={<Btn kind="primary" onClick={() => setEdit("new")}>＋ Vertrag anlegen</Btn>}>
+      <Card title="Verträge und Vereinbarungen" actions={<Btn kind="primary" onClick={() => setEdit("new")}>＋ Vertrag / Vereinbarung anlegen</Btn>}>
         {L.contracts.length === 0 && <Empty>Noch kein Vertrag angelegt.</Empty>}
         {L.contracts.map((c) => (
           <div className="list-item clickable" key={c.id} onClick={() => open(c)} role="button" tabIndex={0}
@@ -206,12 +207,15 @@ function ContractForm({ userId, row, defaults, onDone }: { userId: number; row: 
   const [tplId, setTplId] = useState<number | null>(row?.template_id ?? null);
   const tpls = useLoad(() => get<Template[]>("/vertragsvorlagen").catch(() => [] as Template[]), []);
   const file = useRef<HTMLInputElement>(null);
-  const fitting = (tpls.data ?? []).filter((x) => !x.kind || x.kind === kind);
+  const fitting = (tpls.data ?? []).filter((x) => (kind === "sonstiges" ? x.kind === "sonstiges" || !x.kind : !x.kind || x.kind === kind));
+  const [title, setTitle] = useState(row?.title ?? "");
+  const other = kind === "sonstiges";
+  useEffect(() => { if (other && source === "text") setSource("vorlage"); }, [other, source]);
   const set = <K extends keyof Terms>(k: K, v: Terms[K]) => setT((x) => ({ ...x, [k]: v }));
   const num = (v: string) => (v === "" ? undefined : Number(v.replace(",", ".")));
   const days = t.work_days ?? "12345";
   const toggleDay = (d: string) => set("work_days", (days.includes(d) ? days.replace(d, "") : days + d).split("").sort().join(""));
-  const isChange = kind === "aenderung";
+  const isChange = kind === "aenderung" || kind === "sonstiges";
 
   const submit = async () => {
     setError(null);
@@ -219,40 +223,42 @@ function ContractForm({ userId, row, defaults, onDone }: { userId: number; row: 
     if (source === "vorlage" && !tplId) { setError("Bitte eine Vorlage auswählen."); return; }
     if (source === "pdf" && !f && !row?.has_pdf) { setError("Bitte die PDF-Datei auswählen."); return; }
     const body = { kind, start_date: start, end_date: kind === "befristet" ? end || null : null, terms: t,
-      source, template_id: source === "vorlage" ? tplId : null };
+      source, template_id: source === "vorlage" ? tplId : null, title: other ? title.trim() || null : null };
     try {
       let c = row ? await put<ContractRow>(`/personnel/${userId}/vertraege/${row.id}`, body)
         : await post<ContractRow>(`/personnel/${userId}/vertraege`, body);
-      if (source === "vorlage") c = await generateFromTemplate(userId, c);
+      if (source === "vorlage" && !c.is_text) c = await generateFromTemplate(userId, c);
       if (source === "pdf" && f) c = await uploadFile<ContractRow>(`/personnel/${userId}/vertraege/${c.id}/pdf?art=vertrag`, f);
       onDone(c);
     } catch (e) { setError((e as Error).message); }
   };
 
   return (
-    <Card title={row ? "Vertragsentwurf bearbeiten" : "Neuer Vertrag"}>
+    <Card title={row ? "Entwurf bearbeiten" : "Neuer Vertrag / neue Vereinbarung"}>
       <div className="stack">
         <ErrorBox error={error} />
+        <div className="field"><span>Vertragsart</span>
+          <div className="seg">{(Object.keys(KIND_LABEL) as Kind[]).map((k) =>
+            <button key={k} type="button" className={kind === k ? "on" : ""} onClick={() => setKind(k)}>{KIND_LABEL[k]}</button>)}</div>
+        </div>
+        {other && <Field label="Bezeichnung" hint="z. B. Schlüsselübergabe, Datenschutz-Verpflichtung, Dienstwagenüberlassung (leer = Name der Vorlage)">
+          <input value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} /></Field>}
         <div className="field"><span>Vertrag erstellen aus</span>
           <div className="seg">
-            <button type="button" className={source === "text" ? "on" : ""} onClick={() => setSource("text")}>Mustervertrag der App</button>
-            <button type="button" className={source === "vorlage" ? "on" : ""} onClick={() => setSource("vorlage")}>Eigene PDF-Vorlage</button>
+            {!other && <button type="button" className={source === "text" ? "on" : ""} onClick={() => setSource("text")}>Mustervertrag der App</button>}
+            <button type="button" className={source === "vorlage" ? "on" : ""} onClick={() => setSource("vorlage")}>Eigene Vorlage</button>
             <button type="button" className={source === "pdf" ? "on" : ""} onClick={() => setSource("pdf")}>Fertiges PDF hochladen</button>
           </div>
         </div>
         {source === "vorlage" && (fitting.length
           ? <Field label="Vorlage" hint="Die Ausfüllfelder werden mit den Angaben aus Personalfragebogen und den Vertragsdaten unten gefüllt.">
               <select value={tplId ?? ""} onChange={(e) => setTplId(Number(e.target.value) || null)}><option value="">– bitte wählen –</option>
-                {fitting.map((x) => <option key={x.id} value={x.id}>{x.name} ({x.fields.length} Felder)</option>)}</select></Field>
-          : <p className="notice">Noch keine passende PDF-Vorlage. Vorlagen lädt hoch, wer das Recht „Vertragsvorlagen“ hat: Verwaltung → Vertragsvorlagen.</p>)}
-        {source === "pdf" && <Field label="PDF-Datei" hint="z. B. ein vom Steuerbüro erstellter Vertrag. Die Daten unten dienen dann nur der Übernahme in die Mitarbeiterdaten.">
+                {fitting.map((x) => <option key={x.id} value={x.id}>{x.name} ({x.type === "text" ? "Text-Vorlage" : `PDF, ${x.fields.length} Felder`})</option>)}</select></Field>
+          : <p className="notice">Noch keine passende Vorlage. Vorlagen legt an, wer das Recht „Vertragsvorlagen“ hat: Verwaltung → Vertragsvorlagen.</p>)}
+        {source === "pdf" && <Field label="PDF-Datei" hint="z. B. ein vom Steuerbüro erstellter Vertrag. Bei Arbeitsverträgen dienen die Daten unten der Übernahme in die Mitarbeiterdaten.">
           <input ref={file} type="file" accept="application/pdf,.pdf" /></Field>}
-        <div className="field"><span>Vertragsart</span>
-          <div className="seg">{(Object.keys(KIND_LABEL) as Kind[]).map((k) =>
-            <button key={k} type="button" className={kind === k ? "on" : ""} onClick={() => setKind(k)}>{KIND_LABEL[k]}</button>)}</div>
-        </div>
         <div className="row">
-          <div className="grow"><Field label={isChange ? "Gültig ab" : "Beginn"}><input type="date" value={start} onChange={(e) => setStart(e.target.value)} /></Field></div>
+          <div className="grow"><Field label={other ? "Datum" : isChange ? "Gültig ab" : "Beginn"}><input type="date" value={start} onChange={(e) => setStart(e.target.value)} /></Field></div>
           {kind === "befristet" && <div className="grow"><Field label="Befristet bis"><input type="date" value={end} onChange={(e) => setEnd(e.target.value)} /></Field></div>}
           {!isChange && <div className="grow"><Field label="Probezeit">
             <select value={t.probation_months ?? 0} onChange={(e) => set("probation_months", Number(e.target.value))}>
@@ -261,6 +267,7 @@ function ContractForm({ userId, row, defaults, onDone }: { userId: number; row: 
         </div>
         {kind === "befristet" && <Field label="Sachgrund (leer = ohne Sachgrund, höchstens 2 Jahre)" hint="z. B. Vertretung während der Elternzeit von Frau X">
           <input value={t.fixed_term_reason ?? ""} maxLength={300} onChange={(e) => set("fixed_term_reason", e.target.value)} /></Field>}
+        {!other && <>
         <div className="row">
           <div className="grow"><Field label="Tätigkeit / Position"><input value={t.job_title ?? ""} maxLength={100} placeholder="z. B. Physiotherapeutin" onChange={(e) => set("job_title", e.target.value)} /></Field></div>
           {!isChange && <div className="grow"><Field label="Arbeitsort (leer = Firmenanschrift)"><input value={t.workplace ?? ""} maxLength={200} onChange={(e) => set("workplace", e.target.value)} /></Field></div>}
@@ -286,6 +293,7 @@ function ContractForm({ userId, row, defaults, onDone }: { userId: number; row: 
         </div>
         <Field label="Besondere Vereinbarungen (optional)" hint="z. B. Fahrtkostenzuschuss, Fortbildungen, Dienstkleidung">
           <textarea rows={3} value={t.extra ?? ""} maxLength={3000} onChange={(e) => set("extra", e.target.value)} /></Field>
+        </>}
         <div className="row">
           <Btn kind="primary" onClick={submit}>{source === "pdf" ? "Speichern" : row ? "Speichern und neu erzeugen" : "Vertrag erzeugen"}</Btn>
           <Btn kind="ghost" onClick={() => onDone()}>Abbrechen</Btn>
@@ -307,7 +315,7 @@ function ContractView({ userId, c, onBack, onEdit, onChanged }: {
   const [error, setError] = useState<string | null>(null);
   const draft = c.status === "entwurf";
   const blocks = useMemo(() => (c.text ?? "").split("\n"), [c.text]);
-  const isPdf = c.source !== "text";
+  const isPdf = !c.is_text;
   const [pdf, setPdf] = useState<Uint8Array | null>(null);
   const [signed, setSigned] = useState<Uint8Array | null>(null);
   const [showSigned, setShowSigned] = useState(false);
@@ -322,7 +330,12 @@ function ContractView({ userId, c, onBack, onEdit, onChanged }: {
   const shown = showSigned && signed ? signed : pdf;
   const regenerate = async () => {
     setError(null); setBusy(true);
-    try { onChanged({ ...(await generateFromTemplate(userId, c)), text: c.text }); toast("Vertrag mit den aktuellen Daten neu ausgefüllt"); }
+    try {
+      if (c.is_text) onChanged(await put<ContractRow>(`/personnel/${userId}/vertraege/${c.id}`, { kind: c.kind, start_date: c.start_date,
+        end_date: c.end_date, terms: c.terms, source: "vorlage", template_id: c.template_id, title: c.title }));
+      else onChanged({ ...(await generateFromTemplate(userId, c)), text: c.text });
+      toast("Mit den aktuellen Daten neu ausgefüllt");
+    }
     catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
   const uploadSigned = async () => {
@@ -340,7 +353,8 @@ function ContractView({ userId, c, onBack, onEdit, onChanged }: {
     setError(null);
     try {
       const r = await put<ContractRow>(`/personnel/${userId}/vertraege/${c.id}`,
-        { kind: c.kind, start_date: c.start_date, end_date: c.end_date, terms: c.terms, text, source: "text" });
+        { kind: c.kind, start_date: c.start_date, end_date: c.end_date, terms: c.terms, text, title: c.title,
+          source: c.template_id ? "vorlage" : "text", template_id: c.template_id });
       setEditText(false); onChanged(r); toast("Vertragstext gespeichert");
     } catch (e) { setError((e as Error).message); }
   };
@@ -383,8 +397,8 @@ function ContractView({ userId, c, onBack, onEdit, onChanged }: {
           <p className="small">Vertrag zweimal ausdrucken, beide Seiten unterschreiben lassen und das unterschriebene Exemplar einscannen und hier hochladen.</p>
           <div className="row" style={{ alignItems: "flex-end" }}>
             <Field label="Unterschrieben am"><input type="date" value={signDate} onChange={(e) => setSignDate(e.target.value)} /></Field>
-            <label className="row small" style={{ gap: ".4rem" }}><input type="checkbox" checked={apply} onChange={(e) => setApply(e.target.checked)} />
-              Stunden, Arbeitstage, Urlaub, Lohn und Vertragsende in die Mitarbeiterdaten übernehmen</label>
+            {c.kind !== "sonstiges" && <label className="row small" style={{ gap: ".4rem" }}><input type="checkbox" checked={apply} onChange={(e) => setApply(e.target.checked)} />
+              Stunden, Arbeitstage, Urlaub, Lohn und Vertragsende in die Mitarbeiterdaten übernehmen</label>}
             <Btn kind="primary" onClick={sign}>Als unterschrieben markieren</Btn>
           </div>
           {c.kind === "befristet" && signDate > c.start_date && <p className="notice">Achtung: Unterschrift nach Arbeitsbeginn – die Befristung wäre unwirksam (§ 14 Abs. 4 TzBfG).</p>}

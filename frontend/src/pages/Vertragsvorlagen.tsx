@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { del, get, getBytes, put, uploadFile } from "../api";
+import { del, get, getBytes, post, put, uploadFile } from "../api";
 import { useToast } from "../context";
 import { useLoad } from "../hooks";
 import { fmtDate } from "../dates";
@@ -7,10 +7,11 @@ import { acroFields, fillPdf, openPdfTab, type TplField } from "../pdf";
 import { Badge, Btn, Card, Empty, ErrorBox, Field, Spinner } from "../ui";
 import { PdfPages, toScreen, type PageInfo } from "./PdfPages";
 
-export interface Template { id: number; name: string; kind: string | null; filename: string; size: number; fields: TplField[]; created_at: string; updated_at: string | null }
+export interface Template { id: number; name: string; kind: string | null; type: "pdf" | "text"; text: string; filename: string | null;
+  size: number; fields: TplField[]; created_at: string; updated_at: string | null }
 export interface SourceGroup { group: string; items: { key: string; label: string }[] }
 
-export const KIND_NAMES: Record<string, string> = { unbefristet: "Unbefristet", befristet: "Befristet", minijob: "Minijob", aenderung: "Änderungsvereinbarung" };
+export const KIND_NAMES: Record<string, string> = { unbefristet: "Unbefristet", befristet: "Befristet", minijob: "Minijob", aenderung: "Änderungsvereinbarung", sonstiges: "Sonstiges (z. B. Schlüsselübergabe)" };
 
 export function SourceSelect({ value, onChange, groups, empty }: { value: string; onChange: (v: string) => void; groups: SourceGroup[]; empty?: string }) {
   return (
@@ -27,6 +28,7 @@ export default function VertragsVorlagen() {
   const list = useLoad(() => get<Template[]>("/vertragsvorlagen"), []);
   const src = useLoad(() => get<{ groups: SourceGroup[] }>("/vertragsvorlagen/quellen"), []);
   const [edit, setEdit] = useState<Template | null>(null);
+  const [writing, setWriting] = useState<Template | "new" | null>(null);
   const [name, setName] = useState("");
   const [kind, setKind] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -34,6 +36,7 @@ export default function VertragsVorlagen() {
 
   if ((list.loading && !list.data) || (src.loading && !src.data)) return <Spinner />;
   if (!list.data || !src.data) return <ErrorBox error={list.error ?? src.error} onRetry={() => { list.reload(); src.reload(); }} />;
+  if (writing) return <TextTemplateEditor tpl={writing === "new" ? null : writing} groups={src.data.groups} onClose={() => { setWriting(null); list.reload(); }} />;
   if (edit) return <TemplateEditor tpl={edit} groups={src.data.groups} onClose={() => { setEdit(null); list.reload(); }} />;
 
   const upload = async () => {
@@ -56,22 +59,22 @@ export default function VertragsVorlagen() {
 
   return (
     <>
-      <Card title="Vertragsvorlagen (PDF)">
+      <Card title="Vorlagen für Verträge und Vereinbarungen" actions={<Btn onClick={() => setWriting("new")}>＋ Eigene Vorlage schreiben</Btn>}>
         <p className="muted small">
-          Laden Sie Ihre leeren Arbeitsverträge als PDF hoch und legen Sie fest, an welcher Stelle welche Angabe eingetragen wird
-          (z. B. Name, Anschrift, Geburtsdatum, Steuer-ID aus dem Personalfragebogen oder Beginn, Stunden und Lohn aus den Vertragsdaten).
-          In der Personalakte wird der Vertrag dann mit einem Klick ausgefüllt. Hat das PDF bereits Formularfelder, können diese direkt zugeordnet werden.
+          Zwei Wege: <b>leeres PDF hochladen</b> (z. B. Ihren bisherigen Arbeitsvertrag) und festlegen, an welcher Stelle welche Angabe eingetragen wird –
+          oder <b>eine eigene Vorlage schreiben</b> (z. B. Schlüsselübergabe, Datenschutz-Verpflichtung, Dienstkleidung) mit Platzhaltern wie Name oder Datum.
+          In der Personalakte wird die Vorlage dann mit einem Klick mit den Angaben aus Personalfragebogen und Vertragsdaten ausgefüllt.
         </p>
         {list.data.length === 0 && <Empty>Noch keine Vorlage hochgeladen.</Empty>}
         {list.data.map((t) => (
           <div className="list-item" key={t.id}>
-            <span><b>{t.name}</b> {t.kind && <Badge kind="info">{KIND_NAMES[t.kind] ?? t.kind}</Badge>}<br />
-              <span className="muted small">{t.filename} · {t.fields.length} Ausfüllfelder · hochgeladen {fmtDate(t.created_at)}</span></span>
-            <span className="row"><Btn onClick={() => setEdit(t)}>Felder bearbeiten</Btn><Btn kind="ghost" onClick={() => remove(t)}>Entfernen</Btn></span>
+            <span><b>{t.name}</b> <Badge kind="muted">{t.type === "pdf" ? "PDF" : "Text"}</Badge> {t.kind && <Badge kind="info">{KIND_NAMES[t.kind] ?? t.kind}</Badge>}<br />
+              <span className="muted small">{t.type === "pdf" ? `${t.filename} · ${t.fields.length} Ausfüllfelder` : "eigene Text-Vorlage"} · angelegt {fmtDate(t.created_at)}</span></span>
+            <span className="row">{t.type === "pdf" ? <Btn onClick={() => setEdit(t)}>Felder bearbeiten</Btn> : <Btn onClick={() => setWriting(t)}>Bearbeiten</Btn>}<Btn kind="ghost" onClick={() => remove(t)}>Entfernen</Btn></span>
           </div>
         ))}
       </Card>
-      <Card title="Neue Vorlage hochladen">
+      <Card title="Leeres PDF hochladen">
         <div className="stack">
           <ErrorBox error={error} />
           <input ref={file} type="file" accept="application/pdf,.pdf" aria-label="PDF-Datei" />
@@ -248,6 +251,103 @@ function TemplateEditor({ tpl, groups, onClose }: { tpl: Template; groups: Sourc
           </Card>
         </aside>
       </div>
+    </>
+  );
+}
+
+const EXAMPLES: Record<string, { name: string; text: string }> = {
+  schluessel: { name: "Schlüsselübergabe", text: `SCHLÜSSELÜBERGABEPROTOKOLL
+
+Arbeitgeber: {{firma.name}}, {{firma.anschrift}}
+Mitarbeiter/in: {{ma.name}}, {{ma.anschrift}}
+
+Der/die Mitarbeiter/in erhält am {{v.beginn}} folgende Schlüssel bzw. Transponder:
+Bezeichnung / Nummer: ______________________   Anzahl: ____
+Bezeichnung / Nummer: ______________________   Anzahl: ____
+
+§ 1 Sorgfalt
+Die Schlüssel sind sorgfältig aufzubewahren. Sie dürfen nicht an Dritte weitergegeben und nicht nachgemacht werden.
+
+§ 2 Verlust
+Ein Verlust ist dem Arbeitgeber unverzüglich zu melden.
+
+§ 3 Rückgabe
+Die Schlüssel sind bei Ende des Arbeitsverhältnisses oder auf Verlangen unverzüglich zurückzugeben.
+
+Ort, Datum: ______________________________
+
+______________________________          ______________________________
+Arbeitgeber ({{firma.name}})          Mitarbeiter/in ({{ma.name}})` },
+  datenschutz: { name: "Verpflichtung auf Vertraulichkeit", text: `VERPFLICHTUNG AUF DIE VERTRAULICHKEIT UND DEN DATENSCHUTZ
+
+Mitarbeiter/in: {{ma.name}}, {{ma.anschrift}}
+
+§ 1 Vertraulichkeit
+Ich verpflichte mich, personenbezogene Daten – insbesondere Gesundheitsdaten von Patienten und Kunden – nur im Rahmen meiner Aufgaben und nach Weisung von {{firma.name}} zu verarbeiten (Art. 29 und Art. 32 Abs. 4 DSGVO).
+
+§ 2 Schweigepflicht
+Über Patienten- und Kundendaten bewahre ich Stillschweigen. Die Verpflichtung gilt auch nach Ende der Tätigkeit fort. Verstöße können arbeitsrechtliche Folgen haben und strafbar sein (z. B. § 203 StGB, § 42 BDSG).
+
+Ort, Datum: ______________________________
+
+______________________________          ______________________________
+Arbeitgeber ({{firma.name}})          Mitarbeiter/in ({{ma.name}})` },
+};
+
+/** Eigene Vorlage als Text mit Platzhaltern {{…}} schreiben. */
+function TextTemplateEditor({ tpl, groups, onClose }: { tpl: Template | null; groups: SourceGroup[]; onClose: () => void }) {
+  const toast = useToast();
+  const [name, setName] = useState(tpl?.name ?? "");
+  const [kind, setKind] = useState(tpl?.kind ?? "sonstiges");
+  const [text, setText] = useState(tpl?.text ?? "");
+  const [ph, setPh] = useState("ma.name");
+  const [error, setError] = useState<string | null>(null);
+  const area = useRef<HTMLTextAreaElement>(null);
+
+  const insert = () => {
+    const el = area.current, token = `{{${ph}}}`;
+    if (!el) { setText((t) => t + token); return; }
+    const a = el.selectionStart ?? text.length, b = el.selectionEnd ?? text.length;
+    setText(text.slice(0, a) + token + text.slice(b));
+    requestAnimationFrame(() => { el.focus(); el.selectionStart = el.selectionEnd = a + token.length; });
+  };
+  const save = async () => {
+    setError(null);
+    if (!name.trim()) { setError("Bitte einen Namen eingeben."); return; }
+    try {
+      const body = { name: name.trim(), kind: kind || null, text, fields: [] };
+      if (tpl) await put(`/vertragsvorlagen/${tpl.id}`, body); else await post("/vertragsvorlagen/text", body);
+      toast("Vorlage gespeichert"); onClose();
+    } catch (e) { setError((e as Error).message); }
+  };
+
+  return (
+    <>
+      <p><button className="link" onClick={onClose}>← Alle Vorlagen</button></p>
+      <Card title={tpl ? "Eigene Vorlage bearbeiten" : "Eigene Vorlage schreiben"}>
+        <div className="stack">
+          <ErrorBox error={error} />
+          {!tpl && <div className="row small">Beispiel übernehmen:
+            {Object.entries(EXAMPLES).map(([k, ex]) => <Btn key={k} kind="ghost" onClick={() => { setName(ex.name); setKind("sonstiges"); setText(ex.text); }}>{ex.name}</Btn>)}
+          </div>}
+          <div className="row">
+            <div className="grow"><Field label="Name"><input value={name} maxLength={200} placeholder="z. B. Schlüsselübergabe" onChange={(e) => setName(e.target.value)} /></Field></div>
+            <div><Field label="Gehört zu"><select value={kind} onChange={(e) => setKind(e.target.value)}><option value="">alle Vertragsarten</option>
+              {Object.entries(KIND_NAMES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field></div>
+          </div>
+          <div className="row" style={{ alignItems: "flex-end" }}>
+            <div className="grow"><Field label="Platzhalter einfügen (an der Cursor-Position)"><SourceSelect value={ph} onChange={setPh} groups={groups} /></Field></div>
+            <Btn onClick={insert}>Einfügen</Btn>
+          </div>
+          <textarea ref={area} className="contract-edit" value={text} onChange={(e) => setText(e.target.value)}
+            placeholder={"ÜBERSCHRIFT\n\nText mit Platzhaltern, z. B. {{ma.name}} oder {{v.beginn}}\n\n§ 1 Abschnitt\n…"} />
+          <p className="muted small">
+            Die erste Zeile wird als Überschrift gedruckt, Zeilen mit „§ 1 …“ als Abschnittsüberschrift. Fehlt eine Angabe, erscheint eine Schreiblinie.
+            Die Vorlage ersetzt keine Rechtsberatung.
+          </p>
+          <div className="row"><Btn kind="primary" onClick={save}>Speichern</Btn><Btn kind="ghost" onClick={onClose}>Abbrechen</Btn></div>
+        </div>
+      </Card>
     </>
   );
 }
