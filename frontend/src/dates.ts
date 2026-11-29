@@ -10,7 +10,7 @@ export const fmtDay = (d: Date): string => d.toLocaleDateString("de-DE", { weekd
 export const fmtSpan = (start: string, end: string): string => {
   const a = new Date(start), b = new Date(end);
   const sameDay = a.toDateString() === b.toDateString();
-  const endDay = b.getFullYear() !== a.getFullYear() ? fmtDay(b) + b.getFullYear() : b.toLocaleDateString("de-DE", { weekday: "short" });
+  const endDay = b.getFullYear() !== a.getFullYear() ? fmtDay(b) + b.getFullYear() : fmtDay(b).split(",")[0];
   return `${fmtDay(a)}, ${fmtTime(start)}${sameDay ? "–" : ` – ${endDay} `}${fmtTime(end)}`;
 };
 export const fmtDate = (s: string | Date): string =>
