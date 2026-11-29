@@ -649,3 +649,7 @@ tr.row-click:hover td { background: var(--teal-l); }
 /* Tauschbörse */
 .list-item.own { background: var(--teal-l); border-radius: 6px; padding-left: .6rem; padding-right: .6rem; }
 details.card.history summary { cursor: pointer; font-weight: 500; padding: .2rem 0; }
+
+/* Listen: lange Wörter umbrechen statt über den Rand laufen; Zeilenumbrüche in Notizen erhalten */
+.list-item > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.list-item .note { white-space: pre-line; }
