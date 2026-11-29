@@ -226,6 +226,12 @@ export default function Schedule() {
         <MiniMonth selected={start} view={view} onPick={(d) => setAnchor(view === "week" ? startOfWeek(d) : d)} />
         {manage && <button className="btn primary cal-plan" onClick={newShift}>＋ Schicht anlegen</button>}
         <div className="cal-filter">
+          <Field label="Abteilung">
+            <select value={dept} onChange={(e) => setDept(e.target.value ? Number(e.target.value) : "")}>
+              <option value="">Alle Abteilungen</option>
+              {(depts.data ?? []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </select>
+          </Field>
           <div className="spread"><b>Mitarbeiter anzeigen</b></div>
           <label className="person-check all">
             <input type="checkbox" checked={hidden.length === 0} onChange={(e) => setHidden(e.target.checked ? [] : people.map((p) => p.id!))} />
@@ -238,12 +244,6 @@ export default function Schedule() {
               <span>{p.name}</span>
             </label>
           ))}
-          <Field label="Abteilung">
-            <select value={dept} onChange={(e) => setDept(e.target.value ? Number(e.target.value) : "")}>
-              <option value="">Alle Abteilungen</option>
-              {(depts.data ?? []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-            </select>
-          </Field>
         </div>
       </aside>
 
