@@ -1025,3 +1025,4 @@ pre { background: var(--surface2); border: 1px solid var(--border); border-radiu
 .cal-times .hover-time { right: 4px; color: var(--primary) !important; font-weight: 800; background: var(--surface); padding: 0 .2rem; border-radius: 4px; z-index: 2; }
 @media (hover: none) { .cal-hover, .cal-times .hover-time { display: none; } }
 @media print { .cal-hover, .cal-times .hover-time { display: none !important; } }
+.wl-bring li input { flex-shrink: 0; width: 18px; height: 18px; } .wl-bring .wl-miss { white-space: nowrap; }
