@@ -91,7 +91,9 @@ export function FragebogenTab({ userId, name }: { userId: number; name: string }
                 <div key={fl.key} className={WIDE.has(fl.type ?? "") ? "q-wide" : ""}>
                   <div className="no-print">
                     <Field label={label} hint={fl.sensitive ? "besondere Kategorie – nur wenn nötig" : undefined}>
-                      {fl.type === "select"
+                      {fl.type === "combo"
+                        ? <ComboSelect value={v} options={fl.options!} placeholder={fl.placeholder} onChange={(x) => set(fl.key, x)} />
+                        : fl.type === "select"
                         ? <select value={v} onChange={(e) => set(fl.key, e.target.value)}><option value="">– bitte wählen –</option>{fl.options!.map((o) => <option key={o}>{o}</option>)}</select>
                         : fl.type === "textarea"
                           ? <textarea rows={3} value={v} maxLength={2000} onChange={(e) => set(fl.key, e.target.value)} />
@@ -136,6 +138,23 @@ function SvInfo({ value }: { value: string }) {
       Bereich {v.slice(0, 2)} · geb. {v.slice(2, 4)}.{v.slice(4, 6)}.{v.slice(6, 8)} · Buchstabe {v[8]} · Serie {v.slice(9, 11)} ·{" "}
       {ok ? "Prüfziffer ✓" : `Prüfziffer falsch (müsste ${svCheck(v)} sein) – Tippfehler?`}
     </p>
+/** Aufklappliste mit festen Einträgen und „andere …“ für freie Eingabe (z. B. Krankenkasse). */
+function ComboSelect({ value, options, placeholder, onChange }: { value: string; options: string[]; placeholder?: string; onChange: (v: string) => void }) {
+  const OTHER = "__andere__";
+  const known = options.includes(value);
+  const [other, setOther] = useState(!known && value !== "");
+  useEffect(() => { if (value && !options.includes(value)) setOther(true); }, [value, options]);
+  return (
+    <div className="stack" style={{ gap: ".35rem" }}>
+      <select value={other ? OTHER : value} onChange={(e) => {
+        if (e.target.value === OTHER) { setOther(true); onChange(""); } else { setOther(false); onChange(e.target.value); }
+      }}>
+        <option value="">– bitte wählen –</option>
+        {options.map((o) => <option key={o} value={o}>{o}</option>)}
+        <option value={OTHER}>andere (selbst eintragen) …</option>
+      </select>
+      {other && <input autoFocus value={value} maxLength={200} placeholder={placeholder ?? "Name eintragen"} onChange={(e) => onChange(e.target.value)} />}
+    </div>
   );
 }
 
