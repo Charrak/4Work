@@ -46,7 +46,7 @@ export default function FragebogenPublic() {
           </div>
         ) : form && (
           <div className="stack">
-            <p>Für deinen Start brauchen wir ein paar Angaben für die Lohnabrechnung (Anmeldung bei Krankenkasse und Finanzamt). Fülle aus, was du zur Hand hast – Fehlendes kannst du später mitbringen.</p>
+            <p>Für deinen Start brauchen wir ein paar Angaben für die Lohnabrechnung (Anmeldung bei Krankenkasse und Finanzamt). Fülle aus, was du zur Hand hast – Fehlendes kannst du später mitbringen. Vertragliches wie Arbeitszeit, Vergütung und Urlaub legen wir gemeinsam im Arbeitsvertrag fest.</p>
             <Fragebogen schema={form.sections} values={vals} onChange={setVals} check={null} self />
             <label className="inline-check consent"><input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
               <span>Ich bin einverstanden, dass {form.company} diese Angaben für mein Beschäftigungsverhältnis (Lohnabrechnung, Meldungen an Sozialversicherung und Finanzamt) verarbeitet. Sie werden verschlüsselt gespeichert und nur von der Personalverwaltung gesehen. Angaben mit „(freiwillig)“ musst du nicht machen.</span></label>

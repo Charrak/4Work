@@ -390,7 +390,8 @@ export function Fragebogen({ schema, values, onChange, check, self }: { schema: 
     (k === "befristet_bis" && values.befristet !== "ja") || (k === "gdb" && values.schwerbehindert !== "ja") ||
     (k === "faktor" && values.steuerklasse !== "4") || (k === "rv_befreiung" && values.art !== "Minijob (geringfügig)") ||
     (k === "kinder_unter_25" && values.elterneigenschaft !== "ja");
-  const missing = IMPORTANT.filter((k) => !String(values[k] ?? "").trim());
+  const present = new Set(schema.flatMap((s) => s.fields.map((f) => f.key)));
+  const missing = IMPORTANT.filter((k) => present.has(k) && !String(values[k] ?? "").trim());
   return (
     <div className="stack">
       {!self && <p className="muted small">Alles für die Lohnabrechnung. Was {missing.length ? "noch fehlt, ist markiert" : "nötig ist, ist da"} – fehlende Angaben sind kein Hindernis:

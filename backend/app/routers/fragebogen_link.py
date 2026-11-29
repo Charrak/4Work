@@ -121,7 +121,8 @@ def take_over(inv_id: int, body: TakeIn, request: Request, user: User = Depends(
     if i.status != "eingereicht":
         raise HTTPException(409, "Es liegen (noch) keine eingereichten Angaben vor")
     t = get_user_or_404(db, user.tenant_id, body.user_id)
-    merged = {**_record(db, t), **(json.loads(i.data) if i.data else {})}
+    sent = {k: v for k, v in (json.loads(i.data) if i.data else {}).items() if k not in personalbogen.EMPLOYER_ONLY}
+    merged = {**_record(db, t), **sent}
     try:
         data = personalbogen.validate(merged)
     except ValueError as e:
@@ -156,12 +157,8 @@ def public_form(token: str, db: Session = Depends(get_db)):
     i = _by_token(db, token)
     parts = i.name.rsplit(" ", 1)
     pre = {"vorname": parts[0], "nachname": parts[1]} if len(parts) == 2 else {"vorname": i.name}
-    if i.user_id:
-        u = db.get(User, i.user_id)
-        if u and u.hire_date:
-            pre["eintrittsdatum"] = u.hire_date.isoformat()
     return {"name": i.name, "company": _company(db, i.tenant_id), "expires_at": i.expires_at,
-            "sections": personalbogen.SECTIONS, "prefill": pre}
+            "sections": personalbogen.self_service_sections(), "prefill": pre}
 
 
 class PublicIn(BaseModel):
@@ -174,8 +171,9 @@ def public_submit(token: str, body: PublicIn, db: Session = Depends(get_db)):
     i = _by_token(db, token)
     if not body.consent:
         raise HTTPException(422, "Bitte bestätige den Datenschutzhinweis")
+    own = {k: v for k, v in (body.data or {}).items() if k not in personalbogen.EMPLOYER_ONLY}   # Vertragsdaten legt die Leitung fest
     try:
-        data = personalbogen.validate(body.data)
+        data = personalbogen.validate(own)
     except ValueError as e:
         raise HTTPException(422, str(e))
     i.data, i.status, i.submitted_at = json.dumps(data, ensure_ascii=False), "eingereicht", utcnow()
@@ -183,4 +181,6 @@ def public_submit(token: str, body: PublicIn, db: Session = Depends(get_db)):
     if i.created_by:
         notify_users(db, i.tenant_id, [i.created_by], "Personalfragebogen eingegangen",
                      f"{i.name} hat den Personalfragebogen ausgefüllt. Bitte prüfen und übernehmen (Verwaltung → Mitarbeiter).")
-    return {"ok": True, **personalbogen.completeness(data)}
+    miss = [m for m in personalbogen.completeness(data)["missing"]
+            if m not in {personalbogen.FIELDS[k]["label"] for k in personalbogen.EMPLOYER_ONLY}]
+    return {"ok": True, "missing": miss, "complete": not miss}

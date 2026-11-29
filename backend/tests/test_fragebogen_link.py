@@ -14,11 +14,14 @@ def test_invite_fill_and_take_over(world):
     pub = TestClient(app)                                     # ohne Anmeldung
     form = pub.get(f"/api/oeffentlich/fragebogen/{token}").json()
     assert form["prefill"]["vorname"] == "Lena" and form["sections"]
+    keys = {f["key"] for sec in form["sections"] for f in sec["fields"]}
+    assert not keys & {"eintrittsdatum", "wochenstunden", "art", "taetigkeit", "befristet"} and "iban" in keys and "schulabschluss" in keys
     assert pub.post(f"/api/oeffentlich/fragebogen/{token}", json={"data": {"iban": "DE00"}, "consent": True}).status_code == 422
     assert pub.post(f"/api/oeffentlich/fragebogen/{token}", json={"data": {}, "consent": False}).status_code == 422
     ok = pub.post(f"/api/oeffentlich/fragebogen/{token}", json={"data": {"vorname": "Lena", "nachname": "Hoffmann", "steuerklasse": "1",
-                                                                        "sv_nummer": "65230701J008", "ort": "Eschweiler"}, "consent": True})
+                                                                        "sv_nummer": "65230701J008", "ort": "Eschweiler", "wochenstunden": "40"}, "consent": True})
     assert ok.status_code == 200, ok.text
+    assert "Eintrittsdatum" not in ok.json()["missing"]
     assert pub.get(f"/api/oeffentlich/fragebogen/{token}").status_code == 404              # nur einmal
     from app.db import SessionLocal
     from app.models import FragebogenInvite
@@ -32,7 +35,7 @@ def test_invite_fill_and_take_over(world):
     t = admin.post(f"/api/personnel/einladungen/{inv['id']}/uebernehmen", json={"user_id": ids["anna"]})
     assert t.status_code == 200
     fb = admin.get(f"/api/personnel/{ids['anna']}/fragebogen").json()["data"]
-    assert fb["sv_nummer"] == "65230701J008" and fb["ort"] == "Eschweiler"
+    assert fb["sv_nummer"] == "65230701J008" and fb["ort"] == "Eschweiler" and fb.get("wochenstunden") != 40
     assert admin.get(f"/api/personnel/einladungen/{inv['id']}").json()["data"] == {}           # Kopie gelöscht
     anna = world["new_client"]("anna@test.de")
     assert anna.get("/api/personnel/einladungen").status_code == 403
