@@ -4,7 +4,7 @@ export interface User {
   id: number; email: string; name: string; role: Role; is_active: boolean; is_locked: boolean;
   hourly_rate: number | null; monthly_salary?: number | null; vacation_days: number; weekly_hours: number | null; is_minor: boolean; is_minijob: boolean; is_casual: boolean; minijob_limit: number | null; work_days: string; department_ids: number[]; supervisor_id?: number | null; version: number;
 }
-export interface Me extends User { permissions: string[] }
+export interface Me extends User { permissions: string[]; must_change_password?: boolean }
 export interface Dept { id: number; name: string }
 export interface Shift {
   id: number; department_id: number; user_id: number | null; user_name: string | null;
@@ -110,3 +110,9 @@ export interface AutoplanResult {
   people: AutoplanPerson[];
 }
 export interface HoursOverview { period_start: string; period_end: string; start_day: number; people: AutoplanPerson[] }
+
+export const BUNDESLAENDER: Record<string, string> = {
+  BW: "Baden-Württemberg", BY: "Bayern", BE: "Berlin", BB: "Brandenburg", HB: "Bremen", HH: "Hamburg", HE: "Hessen",
+  MV: "Mecklenburg-Vorpommern", NI: "Niedersachsen", NW: "Nordrhein-Westfalen", RP: "Rheinland-Pfalz", SL: "Saarland",
+  SN: "Sachsen", ST: "Sachsen-Anhalt", SH: "Schleswig-Holstein", TH: "Thüringen",
+};

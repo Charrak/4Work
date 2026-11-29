@@ -127,6 +127,8 @@ export default function Schedule() {
   const absRange = `start=${ymd(start)}&end=${ymd(addDays(end, -1))}`;
   const abs = useLoad(() => (can("shifts.view") ? get<Absence[]>(`/leave/absences?${absRange}`) : Promise.resolve([] as Absence[])), [absRange]);
   useLive(["leave.changed"], () => { abs.reload(); shifts.reload(); });
+  const hol = useLoad(() => get<{ days: { date: string; name: string }[] }>(`/leave/feiertage?${absRange}`).catch(() => ({ days: [] })), [absRange]);
+  const holidayOn = (d: Date) => (hol.data?.days ?? []).find((h) => h.date === ymd(d))?.name;
   const absentOn = (d: Date, uid: number | null) => (uid === null ? undefined
     : (abs.data ?? []).find((a) => a.user_id === uid && a.start_date <= ymd(d) && a.end_date >= ymd(d)));
   useEffect(() => { try { localStorage.setItem("plan.hidden", JSON.stringify(hidden)); } catch { /* egal */ } }, [hidden]);
@@ -286,7 +288,7 @@ export default function Schedule() {
         {columns.length === 0 && !shifts.loading && <p className="muted pad">Keine Mitarbeiter ausgewählt.</p>}
 
         {asList && <PlanList days={days} shifts={list.filter((x) => x.user_id === null || shown.some((p) => p.id === x.user_id))} absences={abs.data ?? []}
-          people={shown} deptName={deptName} onOpen={(x) => (marking ? toggleMark(x) : setEdit({ shift: x }))} />}
+          people={shown} deptName={deptName} holidays={Object.fromEntries((hol.data?.days ?? []).map((h) => [h.date, h.name]))} onOpen={(x) => (marking ? toggleMark(x) : setEdit({ shift: x }))} />}
         {columns.length > 0 && !asList && (
           <div className="cal-scroll">
             <div className="cal-grid" style={{ gridTemplateColumns: `56px repeat(${days.length * columns.length}, minmax(${view === "day" ? 150 : 104}px, 1fr))` }}>
@@ -295,6 +297,7 @@ export default function Schedule() {
               {days.map((d, di) => (
                 <div key={ymd(d)} className={`cal-dayhead ${ymd(d) === today ? "today" : ""}`} style={{ gridColumn: `${2 + di * columns.length} / span ${columns.length}` }}>
                   <div className="cal-dayhead-in"><span>{DAY_NAMES[(d.getDay() + 6) % 7]}</span><b>{String(d.getDate()).padStart(2, "0")}</b></div>
+                  {holidayOn(d) && <div className="cal-holiday" title="Gesetzlicher Feiertag">🎉 {holidayOn(d)}</div>}
                 </div>
               ))}
               {/* Kopf: Mitarbeiter */}
@@ -679,8 +682,8 @@ function ShiftModal({ shift, day, blank, preset, depts, users, manage, defaultDe
 
 
 /** Liste nach Uhrzeit (Bildschirm und Druck): je Tag alle Schichten mit Dauer, Pause, Abteilung, Notiz – plus Abwesenheiten und Wochenstunden. */
-function PlanList({ days, shifts, absences, people, deptName, onOpen }: {
-  days: Date[]; shifts: Shift[]; absences: Absence[]; people: Person[]; deptName: (id: number) => string; onOpen: (s: Shift) => void;
+function PlanList({ days, shifts, absences, people, deptName, onOpen, holidays }: {
+  holidays?: Record<string, string>; days: Date[]; shifts: Shift[]; absences: Absence[]; people: Person[]; deptName: (id: number) => string; onOpen: (s: Shift) => void;
 }) {
   const net = (x: Shift) => Math.max(0, (new Date(x.end).getTime() - new Date(x.start).getTime()) / 60000 - x.break_minutes);
   const hh = (m: number) => `${Math.floor(m / 60)}:${String(Math.round(m % 60)).padStart(2, "0")}`;
@@ -697,7 +700,7 @@ function PlanList({ days, shifts, absences, people, deptName, onOpen }: {
         const sum = items.filter((x) => x.user_id).reduce((m, x) => m + net(x), 0);
         return (
           <section key={ymd(d)} className="pl-day">
-            <h3>{DAY_NAMES[(d.getDay() + 6) % 7]}, {fmtDate(d)} <span className="muted small">· {items.length} {items.length === 1 ? "Schicht" : "Schichten"}{sum ? ` · ${hh(sum)} h` : ""}</span></h3>
+            <h3>{DAY_NAMES[(d.getDay() + 6) % 7]}, {fmtDate(d)} {holidays?.[ymd(d)] && <span className="cal-holiday inline">🎉 {holidays[ymd(d)]}</span>} <span className="muted small">· {items.length} {items.length === 1 ? "Schicht" : "Schichten"}{sum ? ` · ${hh(sum)} h` : ""}</span></h3>
             {away.length > 0 && <p className="pl-away">🌴 Abwesend: {away.map((a) => `${a.user_name} (${a.kind === "absent" ? "abwesend" : KIND_LABEL[a.kind] ?? a.kind})`).join(", ")}</p>}
             {items.length === 0 ? <p className="muted small">Keine Schichten.</p> : (
               <table className="pl-table">

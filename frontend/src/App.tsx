@@ -8,6 +8,7 @@ import { useOnline } from "./hooks";
 import { useDesign } from "./design";
 import DesignPage from "./pages/DesignPage";
 import HelpBuddy from "./HelpBuddy";
+import FirstPassword from "./pages/FirstPassword";
 import TerminalPage from "./pages/TerminalPage";
 import { ROLE_LABEL } from "./types";
 import { Spinner } from "./ui";
@@ -51,6 +52,7 @@ function Protected() {
   const loc = useLocation();
   if (me === undefined) return <Spinner text="Anmeldung wird geprüft…" />;
   if (me === null) return <Navigate to="/login" state={{ from: loc.pathname }} replace />;
+  if (me.must_change_password) return <FirstPassword />;
   return <Layout />;
 }
 
@@ -100,6 +102,7 @@ function Layout() {
                   onClick: () => { setViewAs(r).catch(() => undefined); },
                   label: <span className="dd-role">{ROLE_LABEL[r]}{(viewAs ?? "admin") === r && <span className="chk">✓</span>}</span>,
                 })),
+                { to: localStorage.getItem("terminal_token") ? "/terminal" : "/terminal?vorschau=1", label: <span className="dd-role">Studio-Terminal <span className="muted small">↗</span></span> },
                 { custom: <div className="dd-sub">Konto</div> },
               ] : []),
               { to: "/profil", label: "Profil & Passwort" },

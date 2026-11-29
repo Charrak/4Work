@@ -96,6 +96,12 @@ export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCr
     } catch (e) { setError((e as Error).message); }
     setBusy(false);
   };
+  const [letter, setLetter] = useState(false);
+  const [mailRes, setMailRes] = useState<{ ok: boolean; message: string } | null>(null);
+  const sendWelcome = async (id: number) => {
+    try { setMailRes(await post<{ ok: boolean; message: string }>(`/users/${id}/willkommen`, { start_password: pw, pin: tpin || null })); }
+    catch (e) { setMailRes({ ok: false, message: (e as Error).message }); }
+  };
   const reset = () => { setDone(null); setStep(0); setName(""); setEmail(""); setPw(genPw()); setOv({}); setUid(""); setBandLabel(""); };
   const first = name.trim().split(" ")[0] || "die neue Person";
 
@@ -113,6 +119,14 @@ export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCr
           </div>
           <p className="muted small">Bitte persönlich übergeben – {first} sollte das Passwort nach der ersten Anmeldung unter „Profil & Passwort“ ändern.</p>
           {done.notes.map((n) => <p key={n} className="small">✓ {n}</p>)}
+          <div className="welcome-actions">
+            <b>Willkommensschreiben mit Zugangsdaten</b>
+            <div className="row" style={{ justifyContent: "center" }}>
+              <Btn kind="primary" onClick={() => setLetter(true)}>📄 Ansehen & drucken</Btn>
+              <Btn onClick={() => sendWelcome(done.id)}>✉️ Per E-Mail an {email} senden</Btn>
+            </div>
+            {mailRes && <p className={mailRes.ok ? "small" : "notice"}>{mailRes.ok ? "✅ " : "⚠️ "}{mailRes.message}</p>}
+          </div>
           <div className="row" style={{ justifyContent: "center" }}>
             <Btn onClick={() => navigator.clipboard?.writeText(`Anmeldung: ${location.origin}\nE-Mail: ${email}\nStartpasswort: ${pw}`)}>Zugangsdaten kopieren</Btn>
             <Link className="btn primary" to={`/personal/${done.id}`}>Personalakte & Vertrag →</Link>
@@ -120,6 +134,7 @@ export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCr
             <Btn onClick={onClose}>Schließen</Btn>
           </div>
         </div>
+        {letter && <WelcomeLetter name={name} email={email} pw={pw} pin={tpin} onClose={() => setLetter(false)} />}
       </Modal>
     );
   }
@@ -210,6 +225,59 @@ export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCr
             ? <Btn kind="primary" disabled={busy} onClick={create}>{busy ? "Lege an …" : "✓ Mitarbeiter/in anlegen"}</Btn>
             : <Btn kind="primary" onClick={next}>{step === 4 && !uid && !tpin ? "Überspringen ›" : "Weiter ›"}</Btn>}
         </div>
+      </div>
+    </Modal>
+  );
+}
+
+
+/** Willkommensschreiben zum Ausdrucken (öffnet ein eigenes Druckfenster). */
+export function WelcomeLetter({ name, email, pw, pin, onClose }: { name: string; email: string; pw: string; pin?: string; onClose: () => void }) {
+  const { me } = useAuth();
+  const company = useLoad(() => get<Record<string, string>>("/admin/settings").then((s) => s.company_name || "").catch(() => ""), []);
+  const first = name.split(" ")[0];
+  const firm = company.data || "unserem Studio";
+  const today = new Date().toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" });
+  const body = (
+    <>
+      <img className="wl-logo" src="/api/branding/logo" alt="" onError={(e) => ((e.target as HTMLImageElement).style.display = "none")} />
+      <p style={{ textAlign: "right" }}>{today}</p>
+      <p><b>Willkommen bei {firm}, {first}!</b></p>
+      <p>Schön, dass du da bist! In unserer App findest du ab sofort deinen Dienstplan, deine Arbeitszeiten, Urlaubsanträge und Aufgaben – am Handy, Tablet oder PC.</p>
+      <p><b>So meldest du dich an</b></p>
+      <div className="wl-creds">
+        <span>Adresse</span><b>{location.origin}</b>
+        <span>E-Mail</span><b>{email}</b>
+        <span>Startpasswort</span><b>{pw}</b>
+        {pin && <><span>Terminal-PIN</span><b>{pin}</b></>}
+      </div>
+      <ol>
+        <li>Adresse im Browser öffnen – am Handy über „Zum Startbildschirm hinzufügen“ wie eine App installieren.</li>
+        <li>Mit E-Mail und Startpasswort anmelden.</li>
+        <li>Beim ersten Anmelden legst du ein eigenes Passwort fest – das Startpasswort gilt danach nicht mehr.</li>
+      </ol>
+      <p><b>Stempeln im Studio:</b> NFC-Band an das Terminal am Empfang halten{pin ? " – oder ohne Band: Namen antippen und deine PIN eingeben" : ""}. 1× Kommen, 2× Pause, 3× Pause zurück. Unterwegs geht es auch in der App.</p>
+      <p>Bei Fragen melde dich gern bei mir.</p>
+      <p>Viele Grüße<br />{me?.name}<br />{firm}</p>
+      <p style={{ fontSize: ".8rem", color: "#666" }}>Bitte dieses Blatt nach dem ersten Anmelden vernichten – es enthält dein Startpasswort.</p>
+    </>
+  );
+  const print = () => {
+    const el = document.getElementById("welcome-letter");
+    const w = window.open("", "_blank", "width=800,height=1000");
+    if (!el || !w) return;
+    w.document.write(`<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Willkommen ${first}</title><style>
+      body{font-family:Roboto,"Segoe UI",Arial,sans-serif;color:#1e2a30;margin:22mm 20mm;font-size:11.5pt;line-height:1.55}
+      .wl-logo{max-height:56px;margin-bottom:12px}.wl-creds{border:2px dashed #9aa7ae;border-radius:10px;padding:10px 14px;margin:10px 0;display:grid;grid-template-columns:max-content 1fr;gap:4px 16px}
+      .wl-creds b{font-family:Consolas,monospace}</style></head><body>${el.innerHTML}</body></html>`);
+    w.document.close();
+    setTimeout(() => { w.focus(); w.print(); }, 400);   // kurz warten, bis das Logo geladen ist
+  };
+  return (
+    <Modal title={`Willkommensschreiben für ${first}`} onClose={onClose} wide>
+      <div className="stack">
+        <div id="welcome-letter" className="welcome-letter">{body}</div>
+        <div className="row"><Btn kind="primary" onClick={print}>🖨 Drucken</Btn><Btn onClick={onClose}>Schließen</Btn></div>
       </div>
     </Modal>
   );

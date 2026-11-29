@@ -201,3 +201,58 @@ export function TerminalCard() {
     </Card>
   );
 }
+
+
+/* ---------------- Feiertage ---------------- */
+export function FeiertagListe({ land, saved }: { land: string; saved: boolean }) {
+  const y = new Date().getFullYear();
+  const f = useLoad(() => get<{ state: string; days: { date: string; name: string }[] }>(`/leave/feiertage?start=${y}-01-01&end=${y}-12-31`), [saved, land]);
+  if (!saved) return <p className="muted small">Nach dem Speichern werden die Feiertage für das neue Bundesland angezeigt.</p>;
+  return (
+    <details className="feiertage">
+      <summary>{(f.data?.days ?? []).length} Feiertage {y} anzeigen</summary>
+      <ul>{(f.data?.days ?? []).map((d) => <li key={d.date}><span>{fmtDate(d.date)}</span> {d.name}</li>)}</ul>
+    </details>
+  );
+}
+
+/* ---------------- E-Mail-Versand ---------------- */
+interface MailInfo { configured: boolean; host: string; port: number; from: string; user: string; app_url: string }
+export function MailCard() {
+  const toast = useToast();
+  const m = useLoad(() => get<MailInfo>("/admin/mail"), []);
+  const [res, setRes] = useState<{ ok: boolean; message: string } | null>(null);
+  const test = async () => {
+    try { const r = await post<{ ok: boolean; message: string }>("/admin/mail/test"); setRes(r); if (r.ok) toast("Test-E-Mail gesendet"); }
+    catch (e) { setRes({ ok: false, message: (e as Error).message }); }
+  };
+  const d = m.data;
+  return (
+    <Card title="E-Mail-Versand">
+      <div className="stack">
+        {d && (d.configured
+          ? <p>✅ Eingerichtet: <b>{d.host}:{d.port}</b> · Absender <b>{d.from}</b>{d.user ? ` · Konto ${d.user}` : ""}</p>
+          : <p className="notice">⚠️ Noch nicht eingerichtet – die App verschickt deshalb keine E-Mails (Willkommen, Passwort vergessen, Benachrichtigungen).</p>)}
+        {d && d.app_url.includes("localhost") && <p className="notice">⚠️ APP_URL steht noch auf „{d.app_url}“ – Links in E-Mails würden nicht funktionieren. Auf dem Server in der .env die echte Adresse eintragen.</p>}
+        <div className="row"><Btn onClick={test}>Test-E-Mail an mich senden</Btn></div>
+        {res && <p className={res.ok ? "small" : "notice"}>{res.ok ? "✅ " : "⚠️ "}{res.message}</p>}
+        <details>
+          <summary>So richten Sie den E-Mail-Versand ein</summary>
+          <ol className="small">
+            <li>Ein E-Mail-Konto für den Versand nehmen, z. B. <i>dienstplan@ihre-domain.de</i> bei Ihrem Anbieter (GoDaddy, IONOS, Strato, Google Workspace, Microsoft 365).</li>
+            <li>Auf dem Server die Datei <code>~/dienstplan/.env</code> öffnen (<code>nano ~/dienstplan/.env</code>) und eintragen:
+              <pre>{`SMTP_HOST=smtpout.secureserver.net   # GoDaddy; IONOS: smtp.ionos.de; Gmail: smtp.gmail.com
+SMTP_PORT=465                        # oder 587
+SMTP_USER=dienstplan@ihre-domain.de
+SMTP_PASSWORD=das-passwort            # Gmail/Outlook: App-Passwort
+SMTP_FROM=dienstplan@ihre-domain.de
+APP_URL=https://ihre-domain.de        # Adresse der App für Links`}</pre></li>
+            <li>Speichern und neu starten: <code>cd ~/dienstplan && sudo docker compose up -d</code></li>
+            <li>Hier „Test-E-Mail an mich senden“ drücken.</li>
+          </ol>
+          <p className="muted small">Hinweis: Oracle Cloud sperrt ausgehend Port 25 – deshalb Port 465 oder 587 verwenden. Passwörter gehören nur in die .env auf dem Server, nicht in die App.</p>
+        </details>
+      </div>
+    </Card>
+  );
+}

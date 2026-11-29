@@ -973,3 +973,21 @@ details.forward[open] summary { margin-bottom: .6rem; }
 .pinpad button.ok { background: var(--primary); color: var(--on-primary); border-color: var(--primary); font-size: 1.4rem; }
 .pinpad button:disabled { opacity: .4; }
 .term-err { color: var(--bad); font-weight: 600; font-size: 1.15rem; }
+.feiertage summary { cursor: pointer; color: var(--info); font-weight: 600; font-size: .9rem; }
+.feiertage ul { columns: 2; padding-left: 1rem; font-size: .88rem; margin: .4rem 0; }
+.feiertage li span { display: inline-block; min-width: 5.6rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+pre { background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: .6rem .8rem; overflow: auto; font-size: .8rem; }
+.first-pw { min-height: 100vh; display: grid; place-items: center; padding: 1.2rem; background: radial-gradient(circle at 50% 20%, color-mix(in srgb, var(--accent) 18%, #fff), var(--bg) 65%); }
+.first-pw-card { width: min(480px, 100%); padding: 1.4rem 1.5rem; }
+.first-pw-head { display: flex; gap: .9rem; align-items: center; margin-bottom: 1rem; }
+.first-pw-head h1 { font-size: 1.7rem; margin: 0 0 .2rem; font-weight: 600; }
+.pw-checks { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: .2rem .8rem; font-size: .85rem; color: var(--muted); }
+.pw-checks li.ok { color: var(--ok); font-weight: 600; }
+/* Willkommensschreiben */
+.welcome-letter { background: #fff; color: #1e2a30; border: 1px solid var(--border); border-radius: 8px; padding: 1.6rem 1.8rem; font-size: .98rem; line-height: 1.55; }
+.welcome-letter .wl-logo { max-height: 56px; margin-bottom: 1rem; }
+.welcome-letter .wl-creds { border: 2px dashed #9aa7ae; border-radius: 10px; padding: .8rem 1rem; margin: .8rem 0; display: grid; grid-template-columns: max-content 1fr; gap: .3rem 1rem; }
+.welcome-letter .wl-creds b { font-family: ui-monospace, Consolas, monospace; }
+.cal-holiday { font-size: .72rem; font-weight: 700; color: #a0461b; background: #fff1e6; border-radius: 6px; padding: .05rem .4rem; margin-top: .2rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cal-holiday.inline { display: inline-block; vertical-align: middle; margin: 0 .3rem; }
+.welcome-actions { display: grid; gap: .5rem; justify-items: center; border: 1px solid var(--border); border-radius: 12px; padding: .8rem 1rem; width: 100%; background: color-mix(in srgb, var(--primary) 5%, var(--surface)); }
