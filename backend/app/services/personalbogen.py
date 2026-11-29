@@ -140,7 +140,7 @@ SECTIONS = [
         {"key": "hauptarbeitgeber", "label": "Ist dies der Hauptarbeitgeber?", "type": SELECT, "options": ["ja", "nein"]},
     ]},
     {"id": "sv", "title": "Sozialversicherung", "fields": [
-        {"key": "sv_nummer", "label": "Sozialversicherungsnummer", "check": "sv_nummer", "placeholder": "z. B. 12 150382 C 123"},
+        {"key": "sv_nummer", "label": "Sozialversicherungsnummer", "check": "sv_nummer", "placeholder": "z. B. 65 230701 J 008"},
         {"key": "krankenkasse", "label": "Krankenkasse", "type": COMBO, "options": KRANKENKASSEN,
          "placeholder": "Name der Krankenkasse"},
         {"key": "kv_status", "label": "Krankenversicherung", "type": SELECT,
@@ -187,9 +187,51 @@ def _iban_ok(v: str) -> bool:
     return int(num) % 97 == 1
 
 
+SV_WEIGHTS = (2, 1, 2, 5, 7, 1, 2, 1, 2, 1, 2, 1)
+
+
+def sv_pruefziffer(v: str) -> int:
+    """Prüfziffer nach § 2 Abs. 6 VKVV: Buchstabe → Position im Alphabet (zweistellig), die zwölf Ziffern mit
+    2,1,2,5,7,1,2,1,2,1,2,1 multiplizieren, Quersummen der Produkte addieren, Rest der Division durch 10."""
+    digits = v[:8] + f"{ord(v[8]) - 64:02d}" + v[9:11]
+    return sum(sum(int(c) for c in str(int(d) * w)) for d, w in zip(digits, SV_WEIGHTS)) % 10
+
+
 def _sv_ok(v: str) -> bool:
-    """Format: Bereichsnummer (2) + Geburtsdatum TTMMJJ (6) + Anfangsbuchstabe Geburtsname + Seriennummer (2) + Prüfziffer."""
-    return bool(re.fullmatch(r"\d{2}(0[1-9]|[12]\d|3[01])(0[1-9]|1[0-2])\d{2}[A-Z]\d{3}", v))
+    """Aufbau: Bereichsnummer (2) + Geburtsdatum TTMMJJ (6) + Anfangsbuchstabe Geburtsname + Seriennummer (2) + Prüfziffer."""
+    if not re.fullmatch(r"\d{8}[A-Z]\d{3}", v):
+        return False
+    return sv_pruefziffer(v) == int(v[11])
+
+
+def _initial(name: str) -> str:
+    """Anfangsbuchstabe wie bei der Versicherungsnummer: Umlaute aufgelöst, Akzente entfernt, Großbuchstabe."""
+    import unicodedata
+    n = (name or "").strip()
+    if not n:
+        return ""
+    c = unicodedata.normalize("NFD", n[0])[0].upper()
+    return c if "A" <= c <= "Z" else ""
+
+
+def hints(data: dict) -> list[str]:
+    """Hinweise, die das Speichern nicht verhindern (z. B. SV-Nummer passt nicht zum Geburtsdatum)."""
+    out = []
+    v = data.get("sv_nummer")
+    if v and re.fullmatch(r"\d{8}[A-Z]\d{3}", v):
+        gd = data.get("geburtsdatum")
+        if gd:
+            y, m, d = gd.split("-")
+            if v[2:8] != f"{d}{m}{y[2:]}":
+                out.append(f"Sozialversicherungsnummer: Stellen 3–8 ({v[2:4]}.{v[4:6]}.{v[6:8]}) passen nicht zum Geburtsdatum "
+                           f"{d}.{m}.{y} – bitte prüfen (Ausnahmen gibt es nur bei unbekanntem Geburtsdatum).")
+        name = data.get("geburtsname") or data.get("nachname")
+        ini = _initial(name)
+        if ini and v[8] != ini:
+            out.append(f"Sozialversicherungsnummer: Der Buchstabe {v[8]} passt nicht zum Anfangsbuchstaben des "
+                       f"{'Geburtsnamens' if data.get('geburtsname') else 'Familiennamens'} ({ini}). "
+                       "Das ist richtig, wenn die Person bei der Vergabe anders hieß (Geburtsname eintragen) – sonst bitte prüfen.")
+    return out
 
 
 def normalize(key: str, value):
@@ -223,6 +265,8 @@ def normalize(key: str, value):
     if check == "iban" and not _iban_ok(v):
         raise ValueError("IBAN ungültig (Prüfsumme oder Länge stimmt nicht)")
     if check == "sv_nummer" and not _sv_ok(v):
+        if re.fullmatch(r"\d{8}[A-Z]\d{3}", v):
+            raise ValueError("Sozialversicherungsnummer: Die Prüfziffer (letzte Stelle) stimmt nicht – bitte auf Tippfehler prüfen")
         raise ValueError("Sozialversicherungsnummer ungültig (Format: 2 Ziffern, Geburtsdatum TTMMJJ, Buchstabe, 3 Ziffern)")
     if f.get("pattern") and not re.fullmatch(f["pattern"], v):
         raise ValueError(f"{f['label']}: {f.get('pattern_msg', 'ungültiges Format')}")

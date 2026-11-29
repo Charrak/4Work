@@ -10,7 +10,10 @@ def test_validators():
     assert not personalbogen._steuer_id_ok("12345678901")
     assert personalbogen._iban_ok("DE89370400440532013000")
     assert not personalbogen._iban_ok("DE89370400440532013001")
-    assert personalbogen._sv_ok("12150382C123")
+    assert personalbogen._sv_ok("12150382C122")
+    assert personalbogen._sv_ok("65230701J008")          # Beispiel der AOK
+    assert not personalbogen._sv_ok("12150382C123")      # falsche Prüfziffer
+    assert personalbogen.sv_pruefziffer("65230701J00?") == 8
     with pytest.raises(ValueError):
         personalbogen.validate({"befristet": "ja"})
     out = personalbogen.validate({"iban": "de89 3704 0044 0532 0130 00", "unbekannt": "x", "vorname": " Anna "})
@@ -28,12 +31,12 @@ def test_fragebogen_roundtrip_encrypted_and_audited(world):
     ok = admin.put(f"/api/personnel/{uid}/fragebogen", json={"data": {
         "vorname": "Anna", "nachname": "Muster", "geburtsdatum": "1990-05-01", "strasse": "Hauptstr. 1",
         "ort": "Eschweiler", "plz": "52249", "steuer_id": "86095742719", "steuerklasse": "1",
-        "sv_nummer": "12 010590 M 123", "krankenkasse": "AOK", "iban": "DE89370400440532013000",
+        "sv_nummer": "12 010590 M 122", "krankenkasse": "AOK", "iban": "DE89370400440532013000",
         "eintrittsdatum": "2026-01-01", "taetigkeit": "Physiotherapeutin"}})
     assert ok.status_code == 200, ok.text
     assert ok.json()["complete"] is True
     r = admin.get(f"/api/personnel/{uid}/fragebogen").json()
-    assert r["data"]["sv_nummer"] == "12010590M123" and r["saved"]
+    assert r["data"]["sv_nummer"] == "12010590M122" and r["saved"]
     assert admin.get(f"/api/personnel/{uid}").json()["profile"]["job_title"] == "Physiotherapeutin"
     # verschlüsselt in der Datenbank, im Protokoll nur Feldnamen
     from app.db import SessionLocal
@@ -104,6 +107,20 @@ def test_delete_user_removes_personnel_data(world):
     with SessionLocal() as db:
         assert db.execute(text("select count(*) from personnel_records")).scalar() == 0
         assert db.execute(text("select count(*) from contracts")).scalar() == 0
+
+
+def test_sv_nummer_pruefziffer_und_hinweise(world):
+    admin, uid = world["admin"], world["ids"]["anna"]
+    bad = admin.put(f"/api/personnel/{uid}/fragebogen", json={"data": {"sv_nummer": "12 010590 M 123"}})
+    assert bad.status_code == 422 and "Prüfziffer" in bad.json()["detail"]
+    r = admin.put(f"/api/personnel/{uid}/fragebogen", json={"data": {"sv_nummer": "12 010590 M 122",
+                                                                     "geburtsdatum": "1990-05-02", "nachname": "Schulz"}})
+    assert r.status_code == 200
+    h = r.json()["hints"]
+    assert any("Geburtsdatum" in x for x in h) and any("Buchstabe M" in x for x in h)
+    ok = admin.put(f"/api/personnel/{uid}/fragebogen", json={"data": {"sv_nummer": "12 010590 M 122",
+                                                                      "geburtsdatum": "1990-05-01", "nachname": "Müller"}})
+    assert ok.json()["hints"] == []
 
 
 def test_krankenkasse_liste_und_freie_eingabe(world):

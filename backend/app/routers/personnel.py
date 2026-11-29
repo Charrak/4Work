@@ -156,6 +156,7 @@ def get_fragebogen(user_id: int, request: Request, user: User = Depends(require(
     audit(db, user, "personnel.fragebogen_view", f"user={t.id}", request)
     db.commit()
     return {"data": data, "saved": bool(r), "updated_at": r.updated_at.isoformat() + "Z" if r else None,
+            "hints": personalbogen.hints(data),
             **personalbogen.completeness(data)}
 
 
@@ -190,7 +191,7 @@ def put_fragebogen(user_id: int, body: FragebogenIn, request: Request, user: Use
     audit(db, user, "personnel.fragebogen_update", f"user={t.id} felder={','.join(keys) or '-'}", request)
     db.commit()
     changed(user.tenant_id, "users")
-    return {"ok": True, **personalbogen.completeness(data)}
+    return {"ok": True, "hints": personalbogen.hints(data), **personalbogen.completeness(data)}
 
 
 # ---------------------------------------------------------------- Verträge
