@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { get, mutateOrQueue, post } from "../api";
 import { useAuth, useToast } from "../context";
 import { useLoad } from "../hooks";
@@ -56,6 +57,16 @@ function Verwaltung() {
   const depts = useLoad(() => get<Dept[]>("/departments"), []);
   const reqs = useLoad(() => get<LeaveT[]>(`/leave?all=true&start=${year}-01-01&end=${year}-12-31`), [year]);
   useLive(["leave.changed"], () => { konten.reload(); reqs.reload(); });
+  // Link aus dem Dienstplan: /urlaub?antrag=ID öffnet den Antrag und springt in den Monat
+  const [params, setParams] = useSearchParams();
+  const linkId = Number(params.get("antrag")) || 0;
+  useEffect(() => {
+    if (!linkId || !reqs.data) return;
+    const hit = reqs.data.find((l) => l.id === linkId);
+    const show = (l: LeaveT) => { setOpen(l); setView("month"); setMonthRaw(new Date(Number(l.start_date.slice(0, 4)), Number(l.start_date.slice(5, 7)) - 1, 1)); setParams({}, { replace: true }); };
+    if (hit) show(hit);
+    else get<LeaveT[]>("/leave?all=true").then((all) => { const l = all.find((x) => x.id === linkId); if (l) show(l); else setParams({}, { replace: true }); }).catch(() => undefined);
+  }, [linkId, reqs.data]);
 
   const deptOf = useMemo(() => new Map((konten.data ?? []).map((k) => [k.user_id, k.department_ids])), [konten.data]);
   const people = (konten.data ?? []).filter((k) => (!fUser || k.user_id === fUser) && (!fDept || k.department_ids.includes(fDept)));
@@ -76,7 +87,12 @@ function Verwaltung() {
       if (c === null) return;
       comment = c;
     }
-    try { await post(`/leave/${l.id}/decide`, { approve, comment }); toast(approve ? "Genehmigt" : "Abgelehnt"); setOpen(null); reload(); }
+    try {
+      const r = await post<LeaveT>(`/leave/${l.id}/decide`, { approve, comment });
+      const n = r.released_shifts ?? 0;
+      toast(approve ? (n ? `Genehmigt · ${n} ${n === 1 ? "Schicht ist" : "Schichten sind"} im Dienstplan jetzt offen` : "Genehmigt · im Dienstplan eingetragen") : "Abgelehnt");
+      setOpen(null); reload();
+    }
     catch (e) { toast((e as Error).message, "error"); }
   };
   const years = [now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1];
@@ -172,6 +188,8 @@ function Verwaltung() {
             <p><b>{fmtRange(open.start_date, open.end_date)}</b> · {tage(open.days)} <StatusBadge status={open.status} /></p>
             {open.note && <p><span className="muted">Notiz:</span> {open.note}</p>}
             {open.decision_comment && <p><span className="muted">Kommentar:</span> {open.decision_comment}</p>}
+            {open.status === "approved" && <p className="small">Im Dienstplan eingetragen. <Link to={`/plan?datum=${open.start_date}`}>Im Dienstplan ansehen →</Link></p>}
+            {open.status === "pending" && <p className="muted small">Beim Genehmigen wird die Abwesenheit in den Dienstplan übertragen; Schichten der Person in diesem Zeitraum werden zu offenen Schichten, damit sich Ersatz melden kann.</p>}
             {open.status === "pending" && (open.user_id === me?.id
               ? <p className="muted small">Eigene Anträge entscheidet eine andere berechtigte Person.</p>
               : <span className="row"><Btn kind="primary" onClick={() => decide(open, true)}>Genehmigen</Btn><Btn onClick={() => decide(open, false)}>Ablehnen</Btn></span>)}
@@ -272,6 +290,14 @@ function MeinUrlaub() {
   const mEnd = ymd(addDays(new Date(month.getFullYear(), month.getMonth() + 1, 0), 6));
   const abs = useLoad(() => (can("shifts.view") ? get<Absence[]>(`/leave/absences?start=${ymd(addDays(new Date(mStart), -7))}&end=${mEnd}`) : Promise.resolve([] as Absence[])), [mStart]);
   useLive(["leave.changed"], () => { bal.reload(); mine.reload(); abs.reload(); });
+  const [params, setParams] = useSearchParams();
+  useEffect(() => {
+    const id = Number(params.get("antrag"));
+    const l = id && (mine.data ?? []).find((x) => x.id === id);
+    if (!l) return;
+    setMonth(new Date(Number(l.start_date.slice(0, 4)), Number(l.start_date.slice(5, 7)) - 1, 1));
+    setParams({}, { replace: true });
+  }, [params, mine.data]);
   const today = ymd(now);
   const items: CalItem[] = [
     ...(mine.data ?? []).filter((l) => l.status !== "cancelled").map(toCal),
@@ -317,6 +343,7 @@ function MeinUrlaub() {
                 <span className="row nowrap"><StatusBadge status={l.status} />
                   {(l.status === "pending" || l.status === "approved") && l.start_date > today && <Btn onClick={() => cancel(l.id)}>Stornieren</Btn>}
                 </span>
+                {l.status === "approved" && can("shifts.view") && <Link className="small" to={`/plan?datum=${l.start_date}`}>Im Dienstplan →</Link>}
               </div>
             ))}
           </Card>
