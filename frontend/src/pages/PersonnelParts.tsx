@@ -138,6 +138,9 @@ function SvInfo({ value }: { value: string }) {
       Bereich {v.slice(0, 2)} · geb. {v.slice(2, 4)}.{v.slice(4, 6)}.{v.slice(6, 8)} · Buchstabe {v[8]} · Serie {v.slice(9, 11)} ·{" "}
       {ok ? "Prüfziffer ✓" : `Prüfziffer falsch (müsste ${svCheck(v)} sein) – Tippfehler?`}
     </p>
+  );
+}
+
 /** Aufklappliste mit festen Einträgen und „andere …“ für freie Eingabe (z. B. Krankenkasse). */
 function ComboSelect({ value, options, placeholder, onChange }: { value: string; options: string[]; placeholder?: string; onChange: (v: string) => void }) {
   const OTHER = "__andere__";
