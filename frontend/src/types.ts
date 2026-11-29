@@ -9,7 +9,7 @@ export interface Dept { id: number; name: string }
 export interface Shift {
   id: number; department_id: number; user_id: number | null; user_name: string | null;
   start: string; end: string; note: string; published: boolean;
-  claim_requires_approval: boolean; break_minutes: number; pending_claims: number; version: number;
+  claim_requires_approval: boolean; break_minutes: number; pending_claims: number; change_pending?: boolean; version: number;
 }
 export interface Claim { id: number; shift_id: number; user_id: number; user_name: string; status: string }
 export interface Swap {
