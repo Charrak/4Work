@@ -141,8 +141,6 @@ SECTIONS = [
     ]},
     {"id": "sv", "title": "Sozialversicherung", "fields": [
         {"key": "sv_nummer", "label": "Sozialversicherungsnummer", "check": "sv_nummer", "placeholder": "z. B. 65 230701 J 008"},
-        {"key": "krankenkasse", "label": "Krankenkasse"},
-        {"key": "sv_nummer", "label": "Sozialversicherungsnummer", "check": "sv_nummer", "placeholder": "z. B. 12 150382 C 123"},
         {"key": "krankenkasse", "label": "Krankenkasse", "type": COMBO, "options": KRANKENKASSEN,
          "placeholder": "Name der Krankenkasse"},
         {"key": "kv_status", "label": "Krankenversicherung", "type": SELECT,
