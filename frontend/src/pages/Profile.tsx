@@ -41,7 +41,7 @@ export function More() {
 }
 
 export function Profile() {
-  const { me, logout, refresh } = useAuth();
+  const { me, can, logout, refresh } = useAuth();
   const toast = useToast();
   const [theme, nextTheme] = useTheme();
   const [cur, setCur] = useState("");
@@ -76,6 +76,7 @@ export function Profile() {
           <InstallButton />
           <div><Btn onClick={enablePush}>Benachrichtigungen aktivieren</Btn></div>
           <div><Btn onClick={nextTheme}>Darstellung: {theme === "auto" ? "automatisch" : theme === "light" ? "hell" : "dunkel"}</Btn></div>
+          {can("design.expert") && <div><Link className="btn" to="/design">🎨 Expert-Design</Link></div>}
         </div>
       </Card>
       <AvailabilityCard />

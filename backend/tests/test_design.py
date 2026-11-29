@@ -2,11 +2,6 @@
 SUN = {"preset": "sonnenaufgang", "primary": "#C2410C", "accent": "#f59e0b", "bg": "#fff8ef", "radius": "rund"}
 
 
-def _grant(admin, role, perm):
-    roles = admin.get("/api/roles").json()
-    return roles
-
-
 def test_only_with_permission(world):
     anna = world["new_client"]("anna@test.de")
     d = anna.get("/api/design").json()

@@ -5,6 +5,8 @@ import { post, queueLength } from "./api";
 import { useLogo } from "./branding";
 import { AuthProvider, ToastProvider, useAuth, useTheme } from "./context";
 import { useOnline } from "./hooks";
+import { useDesign } from "./design";
+import DesignPage from "./pages/DesignPage";
 import { Spinner } from "./ui";
 import { Login, ResetConfirm, ResetRequest } from "./pages/Login";
 import Dashboard from "./pages/Dashboard";
@@ -52,6 +54,7 @@ function Protected() {
 function Layout() {
   const { me, can, logout } = useAuth();
   const [theme, nextTheme] = useTheme();
+  const design = useDesign(!!me);
   const manage = can("users.manage") || can("settings.manage") || can("admin.audit") || can("admin.backup") || can("roles.manage") || can("contracts.templates");
   const items: { to: string; label: string; icon: string; show: boolean; mobile: boolean }[] = [
     { to: "/", label: "Start", icon: "🏠", show: true, mobile: true },
@@ -90,7 +93,8 @@ function Layout() {
               { header: me!.name },
               { to: "/profil", label: "Profil & Passwort" },
               { to: "/datenschutz", label: "Datenschutz" },
-              { onClick: nextTheme, label: `${themeIcon} Darstellung: ${themeLabel}` },
+              ...(can("design.expert") ? [{ to: "/design", label: "🎨 Expert-Design" }] : []),
+              design ? { onClick: () => undefined, label: "☀️ Darstellung: sonnig (Design)" } : { onClick: nextTheme, label: `${themeIcon} Darstellung: ${themeLabel}` },
               { onClick: () => { if (window.confirm("Wirklich abmelden?")) logout(); }, label: "Abmelden" },
             ]} />
         </div>
@@ -98,7 +102,7 @@ function Layout() {
       <header className="mobilebar">
         <img src="/icons/icon-192.png" alt="" />
         <b className="grow">Dienstplan</b>
-        <button className="icon" onClick={nextTheme} aria-label={`Darstellung: ${themeLabel}`} style={{ color: "#fff" }}>{themeIcon}</button>
+        {!design && <button className="icon" onClick={nextTheme} aria-label={`Darstellung: ${themeLabel}`} style={{ color: "#fff" }}>{themeIcon}</button>}
         <NavLink to="/profil" className="avatar" aria-label="Profil">{initials}</NavLink>
       </header>
       <main className="content"><Outlet /></main>
@@ -204,6 +208,7 @@ export default function App() {
             <Route path="/datenschutz" element={<Privacy />} />
             <Route path="/mehr" element={<More />} />
             <Route path="/profil" element={<Profile />} />
+            <Route path="/design" element={<Guard perm={["design.expert"]}><DesignPage /></Guard>} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

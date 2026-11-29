@@ -92,7 +92,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 export function useTheme(): [string, () => void] {
   const [theme, setTheme] = useState<string>(() => localStorage.getItem("theme") || "auto");
   useEffect(() => {
-    if (theme === "auto") document.documentElement.removeAttribute("data-theme");
+    // Mit Expert-Design ist die App immer hell (sonnig)
+    if (document.documentElement.hasAttribute("data-design")) document.documentElement.setAttribute("data-theme", "light");
+    else if (theme === "auto") document.documentElement.removeAttribute("data-theme");
     else document.documentElement.setAttribute("data-theme", theme);
     localStorage.setItem("theme", theme);
   }, [theme]);
