@@ -333,7 +333,8 @@ class Contract(Base):
     terms: Mapped[str] = mapped_column(EncryptedText, default="{}")      # Vertragsdaten (JSON)
     text: Mapped[str] = mapped_column(EncryptedText, default="")         # erzeugter Vertragstext
     signed_at: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
-    template_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)          # PDF-Vorlage, falls verwendet
+    title: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)            # z. B. „Schlüsselübergabe“
+    template_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)          # Vorlage, falls verwendet
     document_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)          # erzeugtes / hochgeladenes PDF
     signed_document_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)   # eingescanntes, unterschriebenes PDF
     created_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
@@ -342,16 +343,17 @@ class Contract(Base):
 
 
 class ContractTemplate(Base):
-    """Leerer Arbeitsvertrag als PDF mit Ausfüllfeldern (Position + Datenquelle aus Personalfragebogen/Vertrag)."""
+    """Vorlage für Verträge/Vereinbarungen: leeres PDF mit Ausfüllfeldern oder Text mit {{platzhaltern}}."""
     __tablename__ = "contract_templates"
     id: Mapped[int] = mapped_column(primary_key=True)
     tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
     name: Mapped[str] = mapped_column(String(200))
     kind: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
-    filename: Mapped[str] = mapped_column(String(255))
-    stored_name: Mapped[str] = mapped_column(String(64), unique=True)
-    size: Mapped[int] = mapped_column(Integer)
+    filename: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)          # nur bei PDF-Vorlagen
+    stored_name: Mapped[Optional[str]] = mapped_column(String(64), unique=True, nullable=True)
+    size: Mapped[int] = mapped_column(Integer, default=0)
     fields: Mapped[str] = mapped_column(Text, default="[]")
+    text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)                    # Text-Vorlage mit {{platzhaltern}}
     created_by: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)

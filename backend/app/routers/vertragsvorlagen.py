@@ -1,4 +1,4 @@
-"""PDF-Vertragsvorlagen: leere Arbeitsverträge hochladen und Ausfüllfelder festlegen.
+"""Vertragsvorlagen: leere Verträge als PDF (mit Ausfüllfeldern) oder eigene Text-Vorlagen (mit Platzhaltern).
 
 Hochladen und Felder bearbeiten nur mit Recht „contracts.templates“. Lesen (zum Ausfüllen in der
 Personalakte) zusätzlich mit „users.manage“. Die PDF-Datei liegt verschlüsselt im Dokumentenordner.
@@ -28,7 +28,7 @@ from ..utils import utcnow
 from .documents import storage_dir
 
 router = APIRouter(prefix="/api/vertragsvorlagen", tags=["vertragsvorlagen"])
-KINDS = {"unbefristet", "befristet", "minijob", "aenderung"}
+KINDS = {"unbefristet", "befristet", "minijob", "aenderung", "sonstiges"}
 
 
 def can_read(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> User:
@@ -61,7 +61,8 @@ def _get(db: Session, user: User, tid: int) -> ContractTemplate:
 
 
 def _out(t: ContractTemplate) -> dict:
-    return {"id": t.id, "name": t.name, "kind": t.kind, "filename": t.filename, "size": t.size,
+    return {"id": t.id, "name": t.name, "kind": t.kind, "type": "pdf" if t.stored_name else "text",
+            "filename": t.filename, "size": t.size or 0, "text": t.text or "",
             "fields": json.loads(t.fields or "[]"), "created_at": t.created_at.isoformat() + "Z",
             "updated_at": t.updated_at.isoformat() + "Z" if t.updated_at else None}
 
@@ -104,6 +105,8 @@ async def upload_template(request: Request, filename: str = Query(..., min_lengt
 @router.get("/{tid}/pdf")
 def template_pdf(tid: int, user: User = Depends(can_read), db: Session = Depends(get_db)):
     t = _get(db, user, tid)
+    if not t.stored_name:
+        raise HTTPException(404, "Diese Vorlage ist eine Text-Vorlage ohne PDF")
     path = Path(settings.documents_dir) / t.stored_name
     if not path.is_file():
         raise HTTPException(404, "Die Datei fehlt auf dem Server")
@@ -120,6 +123,32 @@ class TemplateIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     kind: Optional[str] = None
     fields: list = []
+    text: Optional[str] = Field(default=None, max_length=60000)
+
+
+@router.post("/text", status_code=201)
+def create_text_template(body: TemplateIn, request: Request, user: User = Depends(require("contracts.templates")),
+                         db: Session = Depends(get_db)):
+    """Eigene Vorlage als Text, z. B. Schlüsselübergabe, mit Platzhaltern wie {{ma.name}}."""
+    if body.kind and body.kind not in KINDS:
+        raise HTTPException(422, "Unbekannte Vertragsart")
+    if not (body.text or "").strip():
+        raise HTTPException(422, "Bitte einen Text eingeben")
+    _check_placeholders(body.text)
+    t = ContractTemplate(tenant_id=user.tenant_id, name=body.name.strip(), kind=body.kind or None, size=0,
+                         fields="[]", text=body.text, created_by=user.id)
+    db.add(t)
+    db.flush()
+    audit(db, user, "contract_template.create", f"vorlage={t.id} text", request)
+    db.commit()
+    return _out(t)
+
+
+def _check_placeholders(text: str) -> None:
+    from ..services.vertraege import PLACEHOLDER
+    unknown = sorted({m for m in PLACEHOLDER.findall(text or "") if m not in vorlagenfelder.QUELLEN})
+    if unknown:
+        raise HTTPException(422, f"Unbekannte Platzhalter: {', '.join('{{' + u + '}}' for u in unknown)}")
 
 
 @router.put("/{tid}")
@@ -132,6 +161,11 @@ def update_template(tid: int, body: TemplateIn, request: Request, user: User = D
         fields = vorlagenfelder.check_fields(body.fields)
     except ValueError as e:
         raise HTTPException(422, str(e))
+    if not t.stored_name:
+        if not (body.text or "").strip():
+            raise HTTPException(422, "Bitte einen Text eingeben")
+        _check_placeholders(body.text)
+        t.text, fields = body.text, []
     t.name, t.kind, t.fields = body.name.strip(), body.kind or None, json.dumps(fields, ensure_ascii=False)
     audit(db, user, "contract_template.update", f"vorlage={t.id} felder={len(fields)}", request)
     db.commit()

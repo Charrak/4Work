@@ -7,6 +7,7 @@ Tarifverträge. Sie sind ein Muster und ersetzen keine Rechtsberatung – vor de
 anwaltlich prüfen lassen. Befristungen brauchen die eigenhändige Unterschrift beider Seiten
 VOR Arbeitsbeginn (§ 14 Abs. 4 TzBfG), sonst gilt der Vertrag als unbefristet.
 """
+import re
 from datetime import date
 from typing import Optional
 
@@ -15,7 +16,15 @@ KINDS = {
     "befristet": "Befristeter Arbeitsvertrag",
     "minijob": "Arbeitsvertrag für eine geringfügige Beschäftigung (Minijob)",
     "aenderung": "Änderungsvereinbarung zum Arbeitsvertrag",
+    "sonstiges": "Sonstige Vereinbarung",
 }
+MAIN_KINDS = ("unbefristet", "befristet", "minijob")      # Hauptverträge (Eintritt, Vertragsende, Minijob)
+PLACEHOLDER = re.compile(r"\{\{\s*([\w.]+)\s*\}\}")
+
+
+def fill_placeholders(text: str, values: dict) -> str:
+    """{{ma.name}} usw. durch Werte ersetzen; fehlende Angaben werden zur Schreiblinie."""
+    return PLACEHOLDER.sub(lambda m: values.get(m.group(1)) or "________________", text or "")
 WEEKDAY_NAMES = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
 
 

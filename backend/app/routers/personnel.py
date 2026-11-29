@@ -201,8 +201,9 @@ class ContractIn(BaseModel):
     start_date: date
     end_date: Optional[date] = None
     terms: dict = {}
-    source: str = "text"            # text = Vorlage aus dem Programm, vorlage = eigene PDF-Vorlage, pdf = fertiges PDF
+    source: str = "text"            # text = Mustervertrag der App, vorlage = eigene Vorlage (PDF oder Text), pdf = fertiges PDF
     template_id: Optional[int] = None
+    title: Optional[str] = Field(default=None, max_length=200)
 
 
 def _setting(db: Session, tenant_id: int, key: str) -> str:
@@ -252,15 +253,38 @@ def _terms(raw: dict) -> dict:
     return out
 
 
-def _check_source(db: Session, user: User, body: ContractIn) -> Optional[int]:
+def _check_source(db: Session, user: User, body: ContractIn) -> Optional[ContractTemplate]:
     if body.source not in ("text", "vorlage", "pdf"):
         raise HTTPException(422, "Unbekannte Vertragsquelle")
+    if body.kind == "sonstiges":
+        if not (body.title or "").strip() and body.source != "vorlage":
+            raise HTTPException(422, "Bitte eine Bezeichnung angeben (z. B. Schlüsselübergabe)")
+        if body.source == "text":
+            raise HTTPException(422, "Für sonstige Vereinbarungen bitte eine eigene Vorlage wählen oder ein PDF hochladen")
     if body.source != "vorlage":
         return None
     t = db.get(ContractTemplate, body.template_id or 0)
     if not t or t.tenant_id != user.tenant_id or t.deleted_at:
-        raise HTTPException(422, "Bitte eine Vertragsvorlage auswählen")
-    return t.id
+        raise HTTPException(422, "Bitte eine Vorlage auswählen")
+    return t
+
+
+def _contract_text(db: Session, user: User, t: User, c: Contract, tpl: Optional[ContractTemplate], source: str,
+                   terms: dict, custom: Optional[str] = None) -> str:
+    """Text des Vertrags: frei bearbeitet, Text-Vorlage mit Platzhaltern oder Mustervertrag der App. PDF-Verträge: leer."""
+    if custom:
+        return custom
+    if source == "vorlage" and tpl is not None and not tpl.stored_name:
+        values = vorlagenfelder.werte(_record(db, t), t.name, t.email, c.kind, c.start_date, c.end_date,
+                                      terms, _employer(db, user.tenant_id))
+        return vertraege.fill_placeholders(tpl.text or "", values)
+    if source == "text":
+        return vertraege.render(c.kind, terms, _employer(db, user.tenant_id), _employee(db, t), c.start_date, c.end_date)
+    return ""
+
+
+def _label(c: Contract) -> str:
+    return c.title or vertraege.KINDS.get(c.kind, c.kind)
 
 
 def _check_contract(body: ContractIn) -> dict:
@@ -277,11 +301,12 @@ def _check_contract(body: ContractIn) -> dict:
 
 
 def _contract_out(c: Contract, with_text: bool = False) -> dict:
-    out = {"id": c.id, "kind": c.kind, "kind_label": vertraege.KINDS.get(c.kind, c.kind), "status": c.status,
+    out = {"id": c.id, "kind": c.kind, "kind_label": _label(c), "title": c.title, "status": c.status,
            "start_date": c.start_date.isoformat(), "end_date": c.end_date.isoformat() if c.end_date else None,
            "signed_at": c.signed_at.isoformat() if c.signed_at else None,
            "terms": json.loads(c.terms or "{}"), "created_at": c.created_at.isoformat() + "Z",
            "source": "vorlage" if c.template_id else ("pdf" if not c.text else "text"), "template_id": c.template_id,
+           "is_text": bool(c.text),
            "has_pdf": bool(c.document_id), "has_signed_pdf": bool(c.signed_document_id)}
     if with_text:
         out["text"] = c.text
@@ -328,10 +353,10 @@ def create_contract(user_id: int, body: ContractIn, request: Request, user: User
     terms = _check_contract(body)
     tpl = _check_source(db, user, body)
     c = Contract(tenant_id=user.tenant_id, user_id=t.id, kind=body.kind, status="entwurf",
-                 start_date=body.start_date, end_date=body.end_date if body.kind != "aenderung" else None,
-                 terms=json.dumps(terms, ensure_ascii=False), created_by=user.id, template_id=tpl,
-                 text=vertraege.render(body.kind, terms, _employer(db, user.tenant_id), _employee(db, t),
-                                       body.start_date, body.end_date) if body.source == "text" else "")
+                 start_date=body.start_date, end_date=body.end_date if body.kind not in ("aenderung", "sonstiges") else None,
+                 terms=json.dumps(terms, ensure_ascii=False), created_by=user.id, template_id=tpl.id if tpl else None,
+                 title=((body.title or "").strip() or (tpl.name if tpl and body.kind == "sonstiges" else None)))
+    c.text = _contract_text(db, user, t, c, tpl, body.source, terms)
     db.add(c)
     db.flush()
     audit(db, user, "contract.create", f"user={t.id} vertrag={c.id} art={c.kind}", request)
@@ -353,15 +378,13 @@ def update_contract(user_id: int, cid: int, body: ContractUpdate, request: Reque
     if c.status != "entwurf":
         raise HTTPException(409, "Unterschriebene Verträge können nicht mehr geändert werden – bitte eine Änderungsvereinbarung anlegen")
     terms = _check_contract(body)
-    c.template_id = _check_source(db, user, body)
+    tpl = _check_source(db, user, body)
+    c.template_id = tpl.id if tpl else None
     c.kind, c.start_date = body.kind, body.start_date
-    c.end_date = body.end_date if body.kind != "aenderung" else None
+    c.end_date = body.end_date if body.kind not in ("aenderung", "sonstiges") else None
+    c.title = (body.title or "").strip() or (tpl.name if tpl and body.kind == "sonstiges" else None)
     c.terms = json.dumps(terms, ensure_ascii=False)
-    if body.source != "text":
-        c.text = ""
-    else:
-        c.text = body.text if body.text else vertraege.render(body.kind, terms, _employer(db, user.tenant_id),
-                                                              _employee(db, t), body.start_date, body.end_date)
+    c.text = _contract_text(db, user, t, c, tpl, body.source, terms, body.text)
     audit(db, user, "contract.update", f"user={t.id} vertrag={c.id}", request)
     db.commit()
     return _contract_out(c, with_text=True)
@@ -402,7 +425,7 @@ def sign_contract(user_id: int, cid: int, body: SignIn, request: Request, user: 
                    "gilt der Vertrag dann als unbefristet – bitte rechtlich prüfen lassen.")
     c.status, c.signed_at = "unterschrieben", body.signed_at
     applied = []
-    if body.apply:
+    if body.apply and c.kind != "sonstiges":
         terms = json.loads(c.terms or "{}")
         if terms.get("job_title"):
             t.job_title = terms["job_title"][:100]; applied.append("funktion")
@@ -412,7 +435,7 @@ def sign_contract(user_id: int, cid: int, body: SignIn, request: Request, user: 
             t.work_days = terms["work_days"]; applied.append("arbeitstage")
         if terms.get("vacation_days"):
             t.vacation_days = terms["vacation_days"]; applied.append("urlaub")
-        if c.kind != "aenderung":
+        if c.kind in vertraege.MAIN_KINDS:
             t.hire_date = t.hire_date or c.start_date
             t.contract_end = c.end_date
             t.is_minijob = c.kind == "minijob"
@@ -432,10 +455,10 @@ def sign_contract(user_id: int, cid: int, body: SignIn, request: Request, user: 
                                    valid_from=c.start_date, created_by=user.id))
             applied.append("lohn")
     # Vorherige unterschriebene Hauptverträge gelten als beendet, wenn ein neuer Hauptvertrag beginnt
-    if c.kind != "aenderung":
+    if c.kind in vertraege.MAIN_KINDS:
         for old in db.scalars(select(Contract).where(Contract.user_id == t.id, Contract.id != c.id,
                                                      Contract.status == "unterschrieben",
-                                                     Contract.kind != "aenderung")).all():
+                                                     Contract.kind.in_(vertraege.MAIN_KINDS))).all():
             old.status = "beendet"
     audit(db, user, "contract.sign", f"user={t.id} vertrag={c.id} übernommen={','.join(applied) or '-'}", request)
     db.commit()
@@ -490,9 +513,9 @@ async def upload_contract_pdf(user_id: int, cid: int, request: Request, art: str
     data = await read_pdf(request)
     stored = uuid.uuid4().hex
     await run_in_threadpool((storage_dir() / stored).write_bytes, crypto.encrypt_doc(data))
-    label = vertraege.KINDS.get(c.kind, "Vertrag") + (" (unterschrieben)" if art == "unterschrieben" else "")
+    label = _label(c) + (" (unterschrieben)" if art == "unterschrieben" else "")
     doc = Document(tenant_id=user.tenant_id, user_id=t.id, category="vertrag",
-                   title=f"{label} ab {vertraege.de_date(c.start_date)}"[:200],
+                   title=f"{label} vom {vertraege.de_date(c.start_date)}"[:200],
                    filename=f"vertrag-{c.id}{'-unterschrieben' if art == 'unterschrieben' else ''}.pdf",
                    content_type="application/pdf", size=len(data), stored_name=stored, uploaded_by=user.id)
     db.add(doc)

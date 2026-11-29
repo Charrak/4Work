@@ -62,3 +62,32 @@ def test_contract_from_template_and_pdfs(world):
     admin.post(f"{base}/{p['id']}/pdf", content=PDF)
     assert admin.delete(f"{base}/{p['id']}").status_code == 204
     assert len(admin.get(f"/api/documents?user_id={uid}").json()) == 2
+
+
+def test_text_template_and_custom_agreement(world):
+    """Eigene Vereinbarung, z. B. Schlüsselübergabe, als Text-Vorlage mit Platzhaltern."""
+    admin, uid = world["admin"], world["ids"]["anna"]
+    assert admin.post("/api/vertragsvorlagen/text", json={"name": "X", "text": "Hallo {{gibts.nicht}}"}).status_code == 422
+    r = admin.post("/api/vertragsvorlagen/text", json={"name": "Schlüsselübergabe", "kind": "sonstiges",
+        "text": "SCHLÜSSELÜBERGABE\n{{ma.name}}, geboren am {{fb.geburtsdatum}}, erhält am {{v.beginn}} einen Schlüssel."})
+    assert r.status_code == 201, r.text
+    t = r.json()
+    assert t["type"] == "text"
+    assert admin.get(f"/api/vertragsvorlagen/{t['id']}/pdf").status_code == 404
+    base = f"/api/personnel/{uid}/vertraege"
+    assert admin.post(base, json={"kind": "sonstiges", "start_date": "2027-01-04", "source": "text",
+                                  "title": "Schlüssel"}).status_code == 422
+    assert admin.post(base, json={"kind": "sonstiges", "start_date": "2027-01-04", "source": "pdf"}).status_code == 422
+    c = admin.post(base, json={"kind": "sonstiges", "start_date": "2027-01-04", "source": "vorlage", "template_id": t["id"]}).json()
+    assert c["kind_label"] == "Schlüsselübergabe" and c["is_text"]
+    assert "Anna, geboren am ________________, erhält am 04.01.2027" in c["text"]
+    admin.put(f"/api/personnel/{uid}/fragebogen", json={"data": {"vorname": "Anna", "nachname": "Muster", "geburtsdatum": "1990-05-01"}})
+    c2 = admin.put(f"{base}/{c['id']}", json={"kind": "sonstiges", "start_date": "2027-01-04", "source": "vorlage",
+                                              "template_id": t["id"]}).json()
+    assert "Anna Muster, geboren am 01.05.1990" in c2["text"]
+    s = admin.post(f"{base}/{c['id']}/unterschrieben", json={"signed_at": "2027-01-04", "apply": True}).json()
+    assert s["applied"] == []
+    assert admin.get(f"/api/personnel/{uid}").json()["profile"]["hire_date"] is None    # keine Übernahme in Stammdaten
+    # eigenes PDF mit Bezeichnung
+    p = admin.post(base, json={"kind": "sonstiges", "start_date": "2027-01-04", "source": "pdf", "title": "Dienstwagen"}).json()
+    assert p["kind_label"] == "Dienstwagen"

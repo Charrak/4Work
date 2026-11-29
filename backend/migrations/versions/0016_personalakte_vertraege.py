@@ -33,6 +33,7 @@ def upgrade():
             sa.Column("terms", sa.Text, nullable=True),
             sa.Column("text", sa.Text, nullable=True),
             sa.Column("signed_at", sa.Date, nullable=True),
+            sa.Column("title", sa.String(200), nullable=True),
             sa.Column("template_id", sa.Integer, nullable=True),
             sa.Column("document_id", sa.Integer, nullable=True),
             sa.Column("signed_document_id", sa.Integer, nullable=True),
@@ -45,6 +46,8 @@ def upgrade():
         for c in ("template_id", "document_id", "signed_document_id"):
             if c not in cols:
                 op.add_column("contracts", sa.Column(c, sa.Integer, nullable=True))
+        if "title" not in cols:
+            op.add_column("contracts", sa.Column("title", sa.String(200), nullable=True))
     if "contract_templates" not in tables:
         op.create_table(
             "contract_templates",
@@ -52,10 +55,11 @@ def upgrade():
             sa.Column("tenant_id", sa.Integer, sa.ForeignKey("tenants.id"), index=True),
             sa.Column("name", sa.String(200)),
             sa.Column("kind", sa.String(30), nullable=True),
-            sa.Column("filename", sa.String(255)),
-            sa.Column("stored_name", sa.String(64), unique=True),
+            sa.Column("filename", sa.String(255), nullable=True),
+            sa.Column("stored_name", sa.String(64), unique=True, nullable=True),
             sa.Column("size", sa.Integer),
             sa.Column("fields", sa.Text, nullable=True),
+            sa.Column("text", sa.Text, nullable=True),
             sa.Column("created_by", sa.Integer, nullable=True),
             sa.Column("created_at", sa.DateTime),
             sa.Column("updated_at", sa.DateTime),
