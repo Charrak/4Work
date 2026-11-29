@@ -41,6 +41,25 @@ def test_mail_status_and_test(world):
     assert st["configured"] is False
     r = admin.post("/api/admin/mail/test")
     assert r.status_code == 200 and r.json()["ok"] is False and "nicht eingerichtet" in r.json()["message"]
+    # In der App eintragen: Passwort wird verschlüsselt gespeichert und nie ausgeliefert
+    assert admin.put("/api/admin/mail", json={"host": "http://x", "port": 465}).status_code == 422
+    assert admin.put("/api/admin/mail", json={"host": "smtp.example.de", "port": 25}).status_code == 422
+    r = admin.put("/api/admin/mail", json={"host": "smtp.example.de", "port": 465, "user": "dp@example.de", "password": "geheim-123",
+                                           "sender": "dp@example.de", "sender_name": "physio & fit"})
+    assert r.status_code == 200 and r.json()["configured"] is True and r.json()["source"] == "app" and r.json()["password_set"] is True
+    assert "geheim-123" not in r.text and "geheim" not in admin.get("/api/admin/settings").text
+    from app.db import SessionLocal
+    from app.models import Setting
+    with SessionLocal() as db:
+        raw = db.query(Setting).filter(Setting.key == "smtp_password").one().value
+    assert raw and "geheim-123" not in raw
+    from app.services.mailer import load_config
+    c = load_config()
+    assert c.host == "smtp.example.de" and c.password == "geheim-123" and c.port == 465
+    r = admin.put("/api/admin/mail", json={"host": "smtp.example.de", "port": 587, "user": "dp@example.de", "sender": "dp@example.de"})
+    assert load_config().password == "geheim-123"            # ohne Passwortfeld bleibt es erhalten
+    planer = world["new_client"]("planer@test.de")
+    assert planer.put("/api/admin/mail", json={"host": "x.de"}).status_code == 403
 
 
 def test_welcome_mail_without_smtp(world):

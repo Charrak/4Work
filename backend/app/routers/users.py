@@ -520,10 +520,10 @@ def welcome_text(db: Session, sender: User, target: User, pw: Optional[str], pin
 def send_welcome(user_id: int, body: WelcomeIn, request: Request, user: User = Depends(require("users.manage")),
                  db: Session = Depends(get_db)):
     """Willkommens-E-Mail mit Zugangsdaten. Startpasswort/PIN kommen vom Assistenten (sie werden nicht gespeichert)."""
-    from ..services.mailer import send_mail_detail
+    from ..services.mailer import load_config, send_mail_detail
     target = get_user_or_404(db, user.tenant_id, user_id)
     subject, text = welcome_text(db, user, target, body.start_password, body.pin)
-    ok, msg = send_mail_detail(target.email, subject, text)
+    ok, msg = send_mail_detail(target.email, subject, text, load_config(user.tenant_id))
     audit(db, user, "user.welcome_mail", f"user={target.id} {'gesendet' if ok else 'fehlgeschlagen'}", request)
     db.commit()
     return {"ok": ok, "message": f"Willkommens-E-Mail an {target.email} gesendet." if ok else msg}
