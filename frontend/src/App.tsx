@@ -100,17 +100,18 @@ function Layout() {
                 { custom: <div className="dd-sub">Ansicht als</div> },
                 ...(["admin", "mitarbeiter", "benutzer"] as const).map((r) => ({
                   onClick: () => { setViewAs(r).catch(() => undefined); },
-                  label: <span className="dd-role">{ROLE_LABEL[r]}{(viewAs ?? "admin") === r && <span className="chk">✓</span>}</span>,
+                  label: <MI icon={(viewAs ?? "admin") === r ? "●" : "○"} on={(viewAs ?? "admin") === r}>{ROLE_LABEL[r]}</MI>,
                 })),
-                { to: localStorage.getItem("terminal_token") ? "/terminal" : "/terminal?vorschau=1", label: <span className="dd-role">Studio-Terminal <span className="muted small">↗</span></span> },
+                { to: localStorage.getItem("terminal_token") ? "/terminal" : "/terminal?vorschau=1", label: <MI icon="🖥️">Studio-Terminal</MI> },
                 { custom: <div className="dd-sub">Konto</div> },
               ] : []),
-              { to: "/profil", label: "Profil & Passwort" },
-              { to: "/datenschutz", label: "Datenschutz" },
-              ...(can("design.expert") ? [{ to: "/design", label: "🎨 Expert-Design" }] : []),
-              design ? { onClick: () => undefined, label: "☀️ Darstellung: sonnig (Design)" } : { onClick: nextTheme, label: `${themeIcon} Darstellung: ${themeLabel}` },
-              { onClick: () => window.dispatchEvent(new Event("hanti-open")), label: "❓ Hilfe (Hanti)" },
-              { onClick: () => { if (window.confirm("Wirklich abmelden?")) logout(); }, label: "Abmelden" },
+              { to: "/profil", label: <MI icon="👤">Profil & Passwort</MI> },
+              { to: "/datenschutz", label: <MI icon="🔒">Datenschutz</MI> },
+              ...(can("design.expert") ? [{ to: "/design", label: <MI icon="🎨">Expert-Design</MI> }] : []),
+              design ? { to: can("design.expert") ? "/design" : "/profil", label: <MI icon="☀️">Darstellung: sonnig</MI> } : { onClick: nextTheme, label: <MI icon={themeIcon}>Darstellung: {themeLabel}</MI> },
+              { onClick: () => window.dispatchEvent(new Event("hanti-open")), label: <MI icon="❓">Hilfe (Hanti)</MI> },
+              { custom: <div className="dd-sep" /> },
+              { onClick: () => { if (window.confirm("Wirklich abmelden?")) logout(); }, label: <MI icon="⎋">Abmelden</MI> },
             ]} />
         </div>
       </header>
@@ -144,6 +145,11 @@ function Layout() {
 type DDItem = { to?: string; label?: ReactNode; onClick?: () => void; header?: string; custom?: ReactNode };
 
 /** Aufklappmenü in der oberen Leiste (schließt bei Klick daneben, Escape oder Seitenwechsel). */
+/** Menüeintrag: feste Spalte für das Symbol, damit alle Texte bündig stehen. */
+function MI({ icon, children, on }: { icon: ReactNode; children: ReactNode; on?: boolean }) {
+  return <span className={`mi-row ${on ? "on" : ""}`}><span className="mi-ico" aria-hidden>{icon}</span><span className="mi-txt">{children}</span></span>;
+}
+
 function Dropdown({ label, items, align = "left" }: { label: ReactNode; items: DDItem[]; align?: "left" | "right" }) {
   const [open, setOpen] = useState(false);
   const loc = useLocation();

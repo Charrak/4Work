@@ -993,3 +993,12 @@ pre { background: var(--surface2); border: 1px solid var(--border); border-radiu
 .welcome-actions { display: grid; gap: .5rem; justify-items: center; border: 1px solid var(--border); border-radius: 12px; padding: .8rem 1rem; width: 100%; background: color-mix(in srgb, var(--primary) 5%, var(--surface)); }
 .first-pw-head { text-align: left; }
 .first-pw-card form > .btn { width: 100%; }
+/* Benutzermenü: bündig ausgerichtet */
+.topbar-right .dd-menu { min-width: 260px; }
+.dd-menu .mi-row { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr); align-items: center; gap: .55rem; white-space: nowrap; }
+.dd-menu .mi-ico { width: 1.5rem; text-align: center; font-size: .95rem; line-height: 1; color: var(--muted); }
+.dd-menu .mi-row.on .mi-ico, .dd-menu .mi-row.on .mi-txt { color: var(--primary); font-weight: 600; }
+.dd-menu .mi-txt { overflow: hidden; text-overflow: ellipsis; }
+.dd-menu .dd-sub { padding-left: .8rem; }
+.dd-menu .dd-sep { height: 1px; background: var(--border); margin: .3rem .4rem; }
+.dd-menu .dd-who { margin-bottom: .1rem; }
