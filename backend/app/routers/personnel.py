@@ -16,11 +16,12 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..deps import require
 from ..models import AuditLog, Contract, ContractTemplate, Document, LeaveRequest, PersonnelRecord, Setting, Tenant, User, WageHistory
+from .leave import leave_days
 from ..services import crypto, personalbogen, vertraege, vorlagenfelder
 from ..services.payroll import hourly_equivalent
 from ..services.audit import audit
 from ..services.common import changed, check_version, get_user_or_404, permissions_for
-from ..utils import utcnow, workdays
+from ..utils import utcnow
 from .leave import _balance
 from .reports import compute_summary
 from .users import _admin_only
@@ -53,7 +54,7 @@ def get_file(user_id: int, request: Request, user: User = Depends(require("users
     for r in db.scalars(select(LeaveRequest).where(
             LeaveRequest.user_id == t.id, LeaveRequest.status == "approved",
             LeaveRequest.start_date >= date(year, 1, 1), LeaveRequest.start_date <= date(year, 12, 31))).all():
-        days = workdays(r.start_date, r.end_date, t.work_days)
+        days = leave_days(db, t.id, t.work_days, r.start_date, r.end_date)
         if r.kind == "sick":
             sick += days
         elif r.kind == "vacation":
