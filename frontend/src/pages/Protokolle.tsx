@@ -33,6 +33,7 @@ export const ACTIONS: Record<string, string> = {
   "time.clock_in": "Eingestempelt", "time.clock_out": "Ausgestempelt", "time.break_start": "Pause begonnen", "time.break_end": "Pause beendet",
   "time.edit": "Zeiteintrag geändert / freigegeben", "time.delete": "Zeiteintrag gelöscht", "time.limit_warning": "Höchstarbeitszeit-Warnung",
   "leave.create": "Urlaub/Abwesenheit beantragt", "leave.decide": "Urlaubsantrag entschieden", "leave.cancel": "Urlaubsantrag storniert",
+  "leave.transfer": "Urlaubstage übertragen", "leave.adjust": "Urlaubskonto angepasst", "leave.export": "Urlaubsliste exportiert",
   "availability.update": "Verfügbarkeit geändert",
   "task.create": "Aufgabe angelegt", "task.update": "Aufgabe geändert", "task.delete": "Aufgabe gelöscht", "task.reopen": "Aufgabe wieder geöffnet",
   "task.stats_people": "Aufgaben-Auswertung pro Person angesehen",

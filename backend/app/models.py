@@ -171,6 +171,20 @@ class LeaveRequest(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class LeaveAdjustment(Base):
+    """Änderung am Urlaubskonto eines Jahres: Übertrag zwischen Mitarbeitern (zwei Buchungen) oder Gutschrift/Korrektur."""
+    __tablename__ = "leave_adjustments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    year: Mapped[int] = mapped_column(Integer)
+    days: Mapped[int] = mapped_column(Integer)                     # + Gutschrift, - Abzug
+    partner_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)  # Gegenüber beim Übertrag
+    reason: Mapped[str] = mapped_column(EncryptedText, default="")
+    created_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class Message(Base):
     __tablename__ = "messages"
     id: Mapped[int] = mapped_column(primary_key=True)
