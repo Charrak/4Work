@@ -104,3 +104,10 @@ def test_delete_user_removes_personnel_data(world):
     with SessionLocal() as db:
         assert db.execute(text("select count(*) from personnel_records")).scalar() == 0
         assert db.execute(text("select count(*) from contracts")).scalar() == 0
+
+
+def test_krankenkasse_liste_und_freie_eingabe(world):
+    admin, uid = world["admin"], world["ids"]["anna"]
+    f = [x for s in admin.get("/api/personnel/schema/fragebogen").json()["sections"] for x in s["fields"] if x["key"] == "krankenkasse"][0]
+    assert f["type"] == "combo" and "Techniker Krankenkasse" in f["options"] and "AOK Rheinland/Hamburg" in f["options"]
+    assert admin.put(f"/api/personnel/{uid}/fragebogen", json={"data": {"krankenkasse": "BKK Musterfirma"}}).status_code == 200
