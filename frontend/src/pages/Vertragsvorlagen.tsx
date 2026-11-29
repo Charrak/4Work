@@ -228,23 +228,6 @@ function TemplateEditor({ tpl, groups, onClose }: { tpl: Template; groups: Sourc
           })]} />}
         </div>
         <aside className="tpl-side">
-          <Card title="Vorlage">
-            <Field label="Name"><input value={name} maxLength={200} onChange={(e) => { setName(e.target.value); setDirty(true); }} /></Field>
-            <Field label="Passt zu Vertragsart"><select value={kind} onChange={(e) => { setKind(e.target.value); setDirty(true); }}><option value="">alle</option>
-              {Object.entries(KIND_NAMES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
-            <p className="muted small">{fields.length} Felder{dirty ? " · nicht gespeichert" : ""}</p>
-          </Card>
-          <Card title="Neues Feld">
-            <p className="small">Art und Angabe wählen, dann im Dokument <b>einen Rahmen ziehen</b> (oder einfach klicken), wo der Wert stehen soll. Felder lassen sich verschieben und an der Ecke unten rechts vergrößern.
-              {acro.length > 0 && <> Die <b>gestrichelten Kästen</b> sind Ausfüllfelder, die das PDF schon mitbringt – anklicken und Angabe zuordnen.</>}</p>
-            <div className="seg" style={{ marginBottom: ".5rem" }}>
-              <button className={newType === "text" ? "on" : ""} onClick={() => setNewType("text")}>Text</button>
-              <button className={newType === "check" ? "on" : ""} onClick={() => setNewType("check")}>Kreuz ☒</button>
-              <button className={newType === "fixed" ? "on" : ""} onClick={() => setNewType("fixed")}>Fester Text</button>
-            </div>
-            {newType !== "fixed" && <Field label="Angabe aus"><SourceSelect value={newSrc} onChange={setNewSrc} groups={groups} /></Field>}
-            {newType !== "check" && <Field label="Schriftgröße"><input type="number" min={5} max={30} value={newSize} onChange={(e) => setNewSize(Number(e.target.value) || 10)} /></Field>}
-          </Card>
           {selAcro && (() => {
             const a = acro.find((x) => x.name === selAcro);
             const m = fields.find((f) => f.acro === selAcro);
@@ -278,6 +261,23 @@ function TemplateEditor({ tpl, groups, onClose }: { tpl: Template; groups: Sourc
               </div>
             </Card>
           )}
+          <Card title="Vorlage">
+            <Field label="Name"><input value={name} maxLength={200} onChange={(e) => { setName(e.target.value); setDirty(true); }} /></Field>
+            <Field label="Passt zu Vertragsart"><select value={kind} onChange={(e) => { setKind(e.target.value); setDirty(true); }}><option value="">alle</option>
+              {Object.entries(KIND_NAMES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
+            <p className="muted small">{fields.length} Felder{dirty ? " · nicht gespeichert" : ""}</p>
+          </Card>
+          <Card title="Neues Feld">
+            <p className="small">Art und Angabe wählen, dann im Dokument <b>einen Rahmen ziehen</b> (oder einfach klicken), wo der Wert stehen soll. Felder lassen sich verschieben und an der Ecke unten rechts vergrößern.
+              {acro.length > 0 && <> Die <b>gestrichelten Kästen</b> sind Ausfüllfelder, die das PDF schon mitbringt – anklicken und Angabe zuordnen.</>}</p>
+            <div className="seg" style={{ marginBottom: ".5rem" }}>
+              <button className={newType === "text" ? "on" : ""} onClick={() => setNewType("text")}>Text</button>
+              <button className={newType === "check" ? "on" : ""} onClick={() => setNewType("check")}>Kreuz ☒</button>
+              <button className={newType === "fixed" ? "on" : ""} onClick={() => setNewType("fixed")}>Fester Text</button>
+            </div>
+            {newType !== "fixed" && <Field label="Angabe aus"><SourceSelect value={newSrc} onChange={setNewSrc} groups={groups} /></Field>}
+            {newType !== "check" && <Field label="Schriftgröße"><input type="number" min={5} max={30} value={newSize} onChange={(e) => setNewSize(Number(e.target.value) || 10)} /></Field>}
+          </Card>
           {preset && (
             <Card title="Bekanntes Formular">
               <p className="small"><b>{preset.name}</b></p>
