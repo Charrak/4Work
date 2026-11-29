@@ -728,3 +728,5 @@ b.neg { color: var(--bad); } b.pos { color: var(--ok); }
 }
 .leave-side .list-item { flex-wrap: nowrap; }
 .leave-side .list-item .btn { padding: .35rem .65rem; }
+.leave-side .list-item .row { flex-wrap: nowrap; flex-shrink: 0; gap: .35rem; }
+.leave-side .list-item.small { flex-direction: column; align-items: flex-start; gap: .2rem; }
