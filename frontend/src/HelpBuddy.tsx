@@ -114,7 +114,7 @@ export default function HelpBuddy() {
       <button type="button" className="buddy-btn" aria-label="Hilfe öffnen" aria-expanded={open}
         onClick={() => { setOpen((o) => !o); setMood("lift"); setTimeout(() => setMood("idle"), 1200); }}
         onMouseEnter={() => setMood("lift")} onMouseLeave={() => setMood("idle")}>
-        <Hanti size={62} mood={mood} />
+        <Hanti size={78} mood={mood} />
         {!open && <span className="buddy-q" aria-hidden>?</span>}
       </button>
     </div>
