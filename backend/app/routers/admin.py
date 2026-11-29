@@ -24,7 +24,7 @@ STARTED = time.time()
 ALLOWED_SETTINGS = {"company_name": 200, "timezone": 64, "default_vacation_days": 3, "privacy_contact": 300, "company_address": 300, "company_representative": 200, "company_betriebsnummer": 8,
                     "minimum_wage": 8, "max_daily_hours": 5, "max_weekly_hours": 5,
                     "surcharge_night_pct": 6, "surcharge_sunday_pct": 6, "surcharge_holiday_pct": 6,
-                    "minijob_limit": 8, "block_clock_over_limit": 1, "period_start_day": 2}
+                    "minijob_limit": 8, "block_clock_over_limit": 1, "period_start_day": 2, "bundesland": 2}
 
 
 @router.get("/audit")
@@ -77,6 +77,10 @@ def put_settings(body: SettingsIn, request: Request, user: User = Depends(requir
             raise HTTPException(422, "default_vacation_days muss eine Zahl bis 365 sein")
         if key == "company_betriebsnummer" and value and not (value.isdigit() and len(value) == 8):
             raise HTTPException(422, "Die Betriebsnummer hat genau 8 Ziffern")
+        if key == "bundesland":
+            from ..holidays import STATES
+            if value not in STATES:
+                raise HTTPException(422, "Bitte ein Bundesland aus der Liste wählen")
         if key == "period_start_day":
             if not (value.isdigit() and 1 <= int(value) <= 28):
                 raise HTTPException(422, "period_start_day muss eine Zahl von 1 bis 28 sein")
@@ -102,6 +106,9 @@ def put_settings(body: SettingsIn, request: Request, user: User = Depends(requir
             db.add(Setting(tenant_id=user.tenant_id, key=key, value=value))
     audit(db, user, "settings.update", ",".join(sorted(body.values)), request)
     db.commit()
+    if "bundesland" in body.values:
+        from ..holidays import set_state
+        set_state(body.values["bundesland"])
     return {"ok": True}
 
 
@@ -177,3 +184,23 @@ def download_backup(name: str, request: Request, user: User = Depends(require("a
     audit(db, user, "backup.download", name, request)
     db.commit()
     return FileResponse(path, filename=name, media_type="application/octet-stream")
+
+
+# ---------- E-Mail-Versand ----------
+@router.get("/mail")
+def mail_status(user: User = Depends(require("settings.manage"))):
+    from ..config import settings as cfg
+    u = cfg.smtp_user
+    return {"configured": bool(cfg.smtp_host), "host": cfg.smtp_host, "port": cfg.smtp_port, "from": cfg.smtp_from,
+            "user": (u[:2] + "…" + u[u.find("@"):]) if "@" in u else ("gesetzt" if u else ""),
+            "app_url": getattr(cfg, "app_url", "")}
+
+
+@router.post("/mail/test")
+def mail_test(request: Request, user: User = Depends(require("settings.manage")), db: Session = Depends(get_db)):
+    from ..services.mailer import send_mail_detail
+    ok, msg = send_mail_detail(user.email, "Test-E-Mail aus dem Dienstplan",
+                               f"Hallo {user.name},\n\ndiese Test-E-Mail zeigt: Der E-Mail-Versand funktioniert.\n\nDein Dienstplan")
+    audit(db, user, "mail.test", "ok" if ok else "fehler", request)
+    db.commit()
+    return {"ok": ok, "message": msg if not ok else f"Test-E-Mail an {user.email} gesendet – bitte Posteingang (und Spam) prüfen."}

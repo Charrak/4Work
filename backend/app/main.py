@@ -45,8 +45,24 @@ async def lifespan(app: FastAPI):
     if settings.auto_create_tables:
         Base.metadata.create_all(engine)
         _add_missing_columns()
+    _load_bundesland()
     log.info("Dienstplan %s gestartet (%s)", settings.version, settings.env)
     yield
+
+
+def _load_bundesland() -> None:
+    """Gewähltes Bundesland für die Feiertage laden (Standard NRW)."""
+    try:
+        from sqlalchemy import select as _sel
+        from .db import SessionLocal
+        from .holidays import set_state
+        from .models import Setting
+        with SessionLocal() as db:
+            v = db.scalar(_sel(Setting.value).where(Setting.key == "bundesland").limit(1))
+            if v:
+                set_state(v)
+    except Exception:  # noqa: BLE001 – Feiertage fallen dann auf NRW zurück
+        log.warning("Bundesland konnte nicht geladen werden – nutze NRW")
 
 
 app = FastAPI(title="Dienstplan API", version=settings.version, lifespan=lifespan,
