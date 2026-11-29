@@ -154,3 +154,22 @@ export async function flushQueue(userId: number): Promise<string[]> {
   window.dispatchEvent(new Event("queue-changed"));
   return notes;
 }
+
+/** Datei mit Anmeldung als Bytes laden (z. B. PDF-Vorlage zum Anzeigen/Ausfüllen). */
+export async function getBytes(path: string): Promise<Uint8Array> {
+  let res: Response;
+  try { res = await fetch("/api" + path, { credentials: "same-origin" }); }
+  catch { throw new ApiError(0, "Keine Internetverbindung"); }
+  if (res.status === 401) window.dispatchEvent(new Event("session-expired"));
+  if (!res.ok) {
+    let detail: unknown = null;
+    try { detail = (await res.json()).detail; } catch { /* kein JSON */ }
+    throw new ApiError(res.status, messageFrom(detail, `Fehler ${res.status}`), detail);
+  }
+  return new Uint8Array(await res.arrayBuffer());
+}
+
+/** Bytes (z. B. erzeugtes PDF) hochladen. */
+export function uploadBytes<T = any>(path: string, bytes: Uint8Array, name = "datei.pdf"): Promise<T> {
+  return uploadFile<T>(path, new File([bytes.slice().buffer as ArrayBuffer], name, { type: "application/pdf" }));
+}

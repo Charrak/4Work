@@ -200,7 +200,7 @@ function TaskModal({ task, onClose, onSaved }: { task: Task | null; onClose: () 
                 {users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
               </select>
             </Field>
-          : <p className="muted small">Zuweisung an einzelne Personen braucht das Recht „Benutzerliste ansehen“.</p>}
+          : <p className="muted small">Zuweisung an einzelne Personen braucht das Recht „Mitarbeiterliste ansehen“.</p>}
         <div className="row" style={{ alignItems: "end" }}>
           <Field label="Fällig bis (optional)"><input type="datetime-local" value={f.due} onChange={(e) => setF({ ...f, due: e.target.value })} /></Field>
           <Field label="Priorität">

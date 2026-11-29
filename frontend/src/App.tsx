@@ -51,7 +51,7 @@ function Protected() {
 function Layout() {
   const { me, can, logout } = useAuth();
   const [theme, nextTheme] = useTheme();
-  const manage = can("users.manage") || can("settings.manage") || can("admin.audit") || can("admin.backup") || can("roles.manage");
+  const manage = can("users.manage") || can("settings.manage") || can("admin.audit") || can("admin.backup") || can("roles.manage") || can("contracts.templates");
   const items: { to: string; label: string; icon: string; show: boolean; mobile: boolean }[] = [
     { to: "/", label: "Start", icon: "🏠", show: true, mobile: true },
     { to: "/plan", label: "Dienstplan", icon: "📅", show: can("shifts.view"), mobile: true },
@@ -197,7 +197,7 @@ export default function App() {
             <Route path="/zeit" element={<Guard perm={["time.clock", "time.approve"]}><Time /></Guard>} />
             <Route path="/chat" element={<Guard perm={["chat.use"]}><Chat /></Guard>} />
             <Route path="/berichte" element={<Guard perm={["reports.view"]}><Reports /></Guard>} />
-            <Route path="/verwaltung" element={<Guard perm={["users.manage", "settings.manage", "admin.audit", "admin.backup", "roles.manage"]}><Admin /></Guard>} />
+            <Route path="/verwaltung" element={<Guard perm={["users.manage", "settings.manage", "admin.audit", "admin.backup", "roles.manage", "contracts.templates"]}><Admin /></Guard>} />
             <Route path="/personal/:id" element={<Guard perm={["users.manage"]}><Personnel /></Guard>} />
             <Route path="/dokumente" element={<Guard perm={["documents.view", "documents.manage"]}><Documents /></Guard>} />
             <Route path="/datenschutz" element={<Privacy />} />

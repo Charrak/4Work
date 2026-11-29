@@ -307,3 +307,54 @@ class Task(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     version: Mapped[int] = mapped_column(Integer, default=1)
     deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
+
+class PersonnelRecord(Base):
+    """Personalfragebogen (Stammdaten für die Lohnabrechnung): komplett verschlüsselt als JSON gespeichert."""
+    __tablename__ = "personnel_records"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
+    data: Mapped[str] = mapped_column(EncryptedText, default="{}")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    updated_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+
+class Contract(Base):
+    """Arbeitsvertrag bzw. Vertragsänderung einer Person (Inhalt verschlüsselt)."""
+    __tablename__ = "contracts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(30))                 # unbefristet, befristet, minijob, aenderung
+    status: Mapped[str] = mapped_column(String(20), default="entwurf")   # entwurf, unterschrieben, beendet
+    start_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    terms: Mapped[str] = mapped_column(EncryptedText, default="{}")      # Vertragsdaten (JSON)
+    text: Mapped[str] = mapped_column(EncryptedText, default="")         # erzeugter Vertragstext
+    signed_at: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    title: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)            # z. B. „Schlüsselübergabe“
+    template_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)          # Vorlage, falls verwendet
+    document_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)          # erzeugtes / hochgeladenes PDF
+    signed_document_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)   # eingescanntes, unterschriebenes PDF
+    created_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class ContractTemplate(Base):
+    """Vorlage für Verträge/Vereinbarungen: leeres PDF mit Ausfüllfeldern oder Text mit {{platzhaltern}}."""
+    __tablename__ = "contract_templates"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    filename: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)          # nur bei PDF-Vorlagen
+    stored_name: Mapped[Optional[str]] = mapped_column(String(64), unique=True, nullable=True)
+    size: Mapped[int] = mapped_column(Integer, default=0)
+    fields: Mapped[str] = mapped_column(Text, default="[]")
+    text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)                    # Text-Vorlage mit {{platzhaltern}}
+    created_by: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)

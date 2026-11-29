@@ -7,6 +7,7 @@ import { fmtDate, fmtDateTime } from "../dates";
 import { DOC_CATEGORY, ROLE_LABEL, WEEKDAYS, type Dept, type Role } from "../types";
 import { Badge, Btn, Card, Empty, ErrorBox, Field, Spinner } from "../ui";
 import { AvailabilityCard } from "./Availability";
+import { FragebogenTab, VertraegeTab } from "./PersonnelParts";
 
 interface FileData {
   profile: { id: number; version: number; name: string; email: string; role: Role; is_active: boolean; department_ids: number[];
@@ -26,8 +27,14 @@ const ACTION: Record<string, string> = {
   "user.create": "Angelegt", "user.update": "Stammdaten geändert", "user.lock": "Gesperrt", "user.unlock": "Entsperrt",
   "user.set_password": "Passwort durch Verwaltung gesetzt", "user.wage_change": "Stundensatz geändert",
   "user.wage_below_minimum": "Stundensatz unter Mindestlohn bestätigt", "personnel.update": "Personalakte geändert",
-  "document.upload": "Dokument hochgeladen", "document.delete": "Dokument gelöscht", "shift.warning_ignored": "Planungshinweis übergangen",
+  "document.upload": "Dokument hochgeladen", "personnel.fragebogen_update": "Personalfragebogen geändert",
+  "personnel.fragebogen_view": "Personalfragebogen angesehen", "contract.create": "Vertrag angelegt", "contract.update": "Vertragsentwurf geändert",
+  "contract.delete": "Vertragsentwurf gelöscht", "contract.pdf": "Vertrags-PDF gespeichert", "contract.fill": "Vertragsvorlage ausgefüllt", "contract.pdf_view": "Vertrags-PDF angesehen", "contract.sign": "Vertrag unterschrieben", "contract.view": "Vertrag angesehen", "personnel.view": "Akte angesehen", "document.delete": "Dokument gelöscht", "shift.warning_ignored": "Planungshinweis übergangen",
 };
+
+type Tab = "uebersicht" | "fragebogen" | "vertraege" | "lohn" | "dokumente" | "verlauf";
+const TABS: [Tab, string][] = [["uebersicht", "Übersicht"], ["fragebogen", "Personalfragebogen"], ["vertraege", "Verträge"],
+  ["lohn", "Lohn & Arbeitszeit"], ["dokumente", "Dokumente"], ["verlauf", "Verlauf"]];
 
 export default function Personnel() {
   const { id } = useParams();
@@ -40,6 +47,7 @@ export default function Personnel() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [cat, setCat] = useState("vertrag");
   const [title, setTitle] = useState("");
+  const [tab, setTab] = useState<Tab>("uebersicht");
 
   useEffect(() => {
     const p = data.data?.profile;
@@ -71,10 +79,25 @@ export default function Personnel() {
 
   return (
     <>
-      <p><Link to="/verwaltung">← Verwaltung</Link></p>
-      <h1>Personalakte: {p.name} {!p.is_active && <Badge kind="bad">gesperrt</Badge>}</h1>
-      <p className="muted small">Vertraulich. Jeder Abruf dieser Akte wird protokolliert. Krankheitsgründe werden nicht gespeichert.</p>
+      <p className="no-print"><Link to="/verwaltung">← Verwaltung</Link></p>
+      <div className="akte-head no-print">
+        <div className="akte-avatar" aria-hidden>{p.name.split(" ").map((x) => x[0]).slice(0, 2).join("")}</div>
+        <div>
+          <h1>{p.name} {!p.is_active && <Badge kind="bad">gesperrt</Badge>}</h1>
+          <p className="muted">{p.job_title || ROLE_LABEL[p.role]} · {deptNames}
+            {p.hire_date ? ` · seit ${fmtDate(p.hire_date)}` : ""}{p.contract_end ? ` · befristet bis ${fmtDate(p.contract_end)}` : ""}</p>
+        </div>
+      </div>
+      <p className="muted small no-print">Personalakte – vertraulich. Jeder Abruf wird protokolliert. Krankheitsgründe werden nicht gespeichert.</p>
+      <div className="tabs no-print" role="tablist">
+        {TABS.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "active" : ""} onClick={() => setTab(k)}>{l}</button>)}
+      </div>
       <ErrorBox error={error} />
+
+      {tab === "fragebogen" && <FragebogenTab userId={p.id} name={p.name} />}
+      {tab === "vertraege" && <VertraegeTab userId={p.id} />}
+
+      {tab === "uebersicht" && <>
 
       <Card title="Stammdaten">
         <div className="stack">
@@ -92,6 +115,16 @@ export default function Personnel() {
         </div>
       </Card>
 
+      <Card title={`Urlaub und Fehltage ${d.year}`}>
+        <p>
+          Anspruch <b>{d.leave.entitlement}</b> · genommen <b>{d.leave.used}</b> · beantragt <b>{d.leave.pending}</b> · Rest <b>{d.leave.remaining}</b> Tage<br />
+          Krankheitstage (genehmigt): <b>{d.leave.sick_days}</b>
+        </p>
+      </Card>
+      {can("availability.manage") && <AvailabilityCard userId={d.profile.id} title="Verfügbarkeit" />}
+      </>}
+
+      {tab === "lohn" && <>
       <Card title="Vertrag und Lohn">
         <p>
           Vertragsstunden: <b>{c.weekly_hours ?? "nicht festgelegt"}</b>{c.weekly_hours ? " h/Woche" : ""} · Arbeitstage: <b>{c.work_days.split("").map((n) => WEEKDAYS[Number(n) - 1].slice(0, 2)).join(", ")}</b> · Urlaubsanspruch: <b>{c.vacation_days} Tage</b><br />
@@ -102,17 +135,10 @@ export default function Personnel() {
           {c.is_minor && <> · <Badge kind="warn">Jugendlich</Badge></>}
         </p>
         {d.wages.length > 0 && <>
-          <b>Stundensatz-Verlauf</b>
+          <b>Lohnverlauf</b>
           {d.wages.map((w) => <div className="list-item" key={w.id}><span>ab {fmtDate(w.valid_from)}</span><b>{w.monthly_salary ? `${nf(w.monthly_salary)} € / Monat` : `${nf(w.hourly_rate)} € / Std.`}</b></div>)}
         </>}
-        <p className="muted small">Änderungen an Vertrag und Lohn: Verwaltung → Benutzer → Bearbeiten.</p>
-      </Card>
-
-      <Card title={`Urlaub und Fehltage ${d.year}`}>
-        <p>
-          Anspruch <b>{d.leave.entitlement}</b> · genommen <b>{d.leave.used}</b> · beantragt <b>{d.leave.pending}</b> · Rest <b>{d.leave.remaining}</b> Tage<br />
-          Krankheitstage (genehmigt): <b>{d.leave.sick_days}</b>
-        </p>
+        <p className="muted small">Änderungen an Stunden und Lohn: über einen neuen Vertrag bzw. eine Änderungsvereinbarung (Reiter „Verträge“) oder Verwaltung → Mitarbeiter → Bearbeiten.</p>
       </Card>
 
       <Card title={`Arbeitszeit ${d.year} (bis heute)`}>
@@ -124,9 +150,9 @@ export default function Personnel() {
         </tbody></table></div>
       </Card>
 
-      {can("availability.manage") && <AvailabilityCard userId={d.profile.id} title="Verfügbarkeit" />}
+      </>}
 
-      <Card title="Dokumente">
+      {tab === "dokumente" && <Card title="Dokumente">
         {d.documents.length === 0 && <Empty>{can("documents.manage") ? "Keine Dokumente." : "Dokumente sehen nur Nutzer mit dem Recht „Dokumente verwalten“."}</Empty>}
         {d.documents.map((x) => (
           <div className="list-item" key={x.id}>
@@ -145,12 +171,12 @@ export default function Personnel() {
             </div>
           </div>
         )}
-      </Card>
+      </Card>}
 
-      <Card title="Verlauf (letzte 40 Einträge)">
+      {tab === "verlauf" && <Card title="Verlauf (letzte 40 Einträge)">
         {d.history.length === 0 && <Empty>Noch keine Einträge.</Empty>}
         {d.history.map((h) => <div className="list-item" key={h.id}><span>{ACTION[h.action] ?? h.action}</span><span className="muted small">{fmtDateTime(h.created_at)}</span></div>)}
-      </Card>
+      </Card>}
     </>
   );
 }

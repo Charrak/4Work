@@ -327,12 +327,18 @@ function ShiftModal({ shift, day, blank, preset, depts, users, manage, defaultDe
   const { me, can } = useAuth();
   const toast = useToast();
   const base = day ?? new Date(shift?.start ?? Date.now());
-  const weekStart = startOfWeek(base);
   const presetUser = preset?.userId != null ? users.find((u) => u.id === preset.userId) : undefined;
   const presetDept = presetUser && defaultDept != null && !presetUser.department_ids.includes(defaultDept) ? presetUser.department_ids[0] : undefined;
   const [deptId, setDeptId] = useState<number>(shift?.department_id ?? presetDept ?? defaultDept ?? depts[0]?.id ?? 0);
   const [userId, setUserId] = useState<number | "">(shift?.user_id ?? preset?.userId ?? "");
   const [date, setDate] = useState(ymd(base));
+  // Neue Schichten: die Woche richtet sich nach dem gewählten Datum (frei wählbar, nicht nur die angezeigte Woche)
+  const weekStart = startOfWeek(new Date(`${date}T12:00:00`));
+  const pickDate = (v: string) => {
+    if (!v) return;
+    setDate(v);
+    setWeekdays([(new Date(`${v}T12:00:00`).getDay() + 6) % 7]);
+  };
   const [from, setFrom] = useState(shift ? hhmm(shift.start) : preset?.from ?? "08:00");
   const [to, setTo] = useState(shift ? hhmm(shift.end) : preset?.to ?? "16:00");
   const [weekdays, setWeekdays] = useState<number[]>(day && !blank ? [(day.getDay() + 6) % 7] : []);
@@ -479,6 +485,10 @@ function ShiftModal({ shift, day, blank, preset, depts, users, manage, defaultDe
         {shift ? (
           <Field label="Datum"><input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
         ) : (
+          <>
+          <Field label="Datum" hint="Kalender öffnen und Tag wählen – darunter weitere Tage derselben Woche dazunehmen">
+            <input type="date" value={date} onChange={(e) => pickDate(e.target.value)} />
+          </Field>
           <div className="field">
             <span>An welchen Tagen? <small className="muted">(Woche ab {fmtDay(weekStart)})</small></span>
             <div className="weekday-pick" role="group" aria-label="Wochentage">
@@ -494,6 +504,7 @@ function ShiftModal({ shift, day, blank, preset, depts, users, manage, defaultDe
               <button type="button" className="link small" onClick={() => setWeekdays([])}>keine</button>
             </div>
           </div>
+          </>
         )}
 
         {!shift && (tpls.data ?? []).length > 0 && (
