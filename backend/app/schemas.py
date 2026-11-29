@@ -180,6 +180,7 @@ class ShiftOut(BaseModel):
     claim_requires_approval: bool
     break_minutes: int
     pending_claims: int
+    change_pending: bool = False
     version: int
 
 

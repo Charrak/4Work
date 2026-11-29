@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import require
-from ..models import Shift, ShiftClaim, SwapRequest, User
+from ..models import Shift, ShiftChangeRequest, ShiftClaim, SwapRequest, User
 from ..schemas import (ClaimDecision, ClaimOut, CopyWeekIn, PublishIn, ShiftCreate, ShiftOut,
                        ShiftUpdate)
 from ..services.audit import audit
@@ -56,10 +56,14 @@ def _outs(db: Session, tenant_id: int, shifts: list[Shift], manage: bool) -> lis
             ShiftClaim.status == "pending", ShiftClaim.shift_id.in_([s.id for s in shifts]))
             .group_by(ShiftClaim.shift_id)).all()
         pending = {sid: n for sid, n in rows}
+    changes = set()
+    if shifts:
+        changes = set(db.scalars(select(ShiftChangeRequest.shift_id).where(
+            ShiftChangeRequest.status == "pending", ShiftChangeRequest.shift_id.in_([s.id for s in shifts]))).all())
     return [ShiftOut(id=s.id, department_id=s.department_id, user_id=s.user_id,
                      user_name=names.get(s.user_id), start=s.start, end=s.end, note=s.note,
                      published=s.published, claim_requires_approval=s.claim_requires_approval, break_minutes=s.break_minutes,
-                     pending_claims=pending.get(s.id, 0), version=s.version) for s in shifts]
+                     pending_claims=pending.get(s.id, 0), change_pending=s.id in changes, version=s.version) for s in shifts]
 
 
 @router.get("", response_model=list[ShiftOut])

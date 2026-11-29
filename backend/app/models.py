@@ -107,6 +107,24 @@ class Shift(Base):
     __mapper_args__ = {"version_id_col": version}
 
 
+class ShiftChangeRequest(Base):
+    """Planer fragt bei der eingeteilten Person eine Änderung an (neue Zeiten); sie bestätigt oder lehnt ab."""
+    __tablename__ = "shift_change_requests"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
+    shift_id: Mapped[int] = mapped_column(ForeignKey("shifts.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    new_start: Mapped[datetime] = mapped_column(DateTime)
+    new_end: Mapped[datetime] = mapped_column(DateTime)
+    new_break: Mapped[int] = mapped_column(Integer, default=0)
+    message: Mapped[str] = mapped_column(String(500), default="")
+    status: Mapped[str] = mapped_column(String(20), default="pending")   # pending|accepted|declined|cancelled
+    answer: Mapped[str] = mapped_column(String(500), default="")
+    created_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    answered_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
 class ShiftClaim(Base):
     __tablename__ = "shift_claims"
     __table_args__ = (UniqueConstraint("shift_id", "user_id"),)
