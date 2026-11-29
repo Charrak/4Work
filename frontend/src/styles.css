@@ -1026,3 +1026,16 @@ pre { background: var(--surface2); border: 1px solid var(--border); border-radiu
 @media (hover: none) { .cal-hover, .cal-times .hover-time { display: none; } }
 @media print { .cal-hover, .cal-times .hover-time { display: none !important; } }
 .wl-bring li input { flex-shrink: 0; width: 18px; height: 18px; } .wl-bring .wl-miss { white-space: nowrap; }
+.qr { display: inline-block; background: #fff; } .qr svg { width: 100%; height: 100%; display: block; }
+.wl-login { display: flex; gap: 1rem; align-items: center; }
+.wl-login .wl-creds { flex: 1; }
+.wl-qr { display: flex; flex-direction: column; align-items: center; gap: .2rem; font-size: .75rem; color: #666; }
+@media (max-width: 560px) { .wl-login { flex-direction: column; align-items: stretch; } }
+.pub-fb { min-height: 100vh; padding: 1.5rem 1rem 3rem; background: radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--accent) 16%, #fff), var(--bg) 60%); }
+.pub-fb-card { max-width: 860px; margin: 0 auto; padding: 1.4rem 1.5rem; }
+.consent { align-items: flex-start; gap: .6rem; font-size: .9rem; }
+.consent input { margin-top: .25rem; flex-shrink: 0; }
+.fb-mode { display: grid; gap: .35rem; padding: .7rem .9rem; border: 1px solid var(--border); border-radius: 10px; background: var(--surface2); }
+.inv-data { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: .8rem; }
+.inv-data dl { margin: .3rem 0 0; } .inv-data dl div { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem; font-size: .88rem; padding: .15rem 0; border-bottom: 1px solid var(--border); }
+.inv-data dt { color: var(--muted); } .inv-data dd { margin: 0; overflow-wrap: anywhere; }

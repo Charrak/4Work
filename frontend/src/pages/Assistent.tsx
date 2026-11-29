@@ -6,12 +6,13 @@ import { useLoad } from "../hooks";
 import { ROLE_LABEL, WEEKDAYS, type Dept, type Role } from "../types";
 import { Btn, ErrorBox, Field, Modal } from "../ui";
 import { Hanti } from "../HelpBuddy";
+import QrCode from "../QrCode";
 import { NfcCapture, pinProblem, RightsPicker, type Overrides } from "./PersonalTools";
 import { ComboSelect } from "./PersonnelParts";
 
 interface QField { key: string; label: string; type?: string; options?: string[]; required?: boolean; sensitive?: boolean; placeholder?: string }
-interface QSection { id: string; title: string; fields: QField[] }
-interface FbCheck { ok: boolean; error: string | null; hints: string[]; missing: string[]; complete: boolean }
+export interface QSection { id: string; title: string; fields: QField[] }
+export interface FbCheck { ok: boolean; error: string | null; hints: string[]; missing: string[]; complete: boolean }
 /** Wichtige Angaben für die Lohnabrechnung (wie auf dem Server) */
 const IMPORTANT = ["nachname", "vorname", "geburtsdatum", "strasse", "ort", "steuer_id", "steuerklasse", "sv_nummer", "krankenkasse", "iban", "eintrittsdatum"];
 
@@ -73,6 +74,8 @@ export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCr
   const [tpin, setTpin] = useState("");
   const [fb, setFb] = useState<Record<string, string>>({});
   const [fbCheck, setFbCheck] = useState<FbCheck | null>(null);
+  const [fbLink, setFbLink] = useState(false);
+  const inv = useLoad(() => get<{ https: boolean }>("/personnel/einladungen").catch(() => ({ https: false })), []);
   const schema = useLoad(() => get<{ sections: QSection[] }>("/personnel/schema/fragebogen"), []);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -104,7 +107,7 @@ export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCr
       setFb((x) => ({ vorname: parts.slice(0, -1).join(" "), nachname: parts[parts.length - 1], ...(from ? { eintrittsdatum: from } : {}),
         ...(weekly ? { wochenstunden: weekly.replace(",", ".") } : {}), ...(minijob ? { art: "Minijob (geringfügig)" } : {}), ...x }));
     }
-    if (step === 3) {
+    if (step === 3 && !fbLink) {
       try {
         const r = await post<FbCheck>("/personnel/schema/fragebogen/pruefen", { data: fb });
         setFbCheck(r);
@@ -136,6 +139,12 @@ export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCr
       if (Object.values(fb).some((v) => String(v).trim())) {
         try { await put(`/personnel/${u.id}/fragebogen`, { data: fb }); notes.push(fbCheck?.missing.length ? `Personalbogen gespeichert – es fehlen noch ${fbCheck.missing.length} Angaben` : "Personalbogen vollständig gespeichert"); }
         catch (e) { notes.push(`Personalbogen: ${(e as Error).message}`); }
+      }
+      if (fbLink) {
+        try {
+          const r = await post<{ mail_sent: boolean; mail_message: string; link: string }>("/personnel/einladungen", { email: email.trim(), name: name.trim(), user_id: u.id });
+          notes.push(r.mail_sent ? `Fragebogen-Link an ${email} geschickt` : `Fragebogen-Link erstellt, E-Mail aber nicht versendet (${r.mail_message}). Link: ${r.link}`);
+        } catch (e) { notes.push(`Fragebogen-Link: ${(e as Error).message}`); }
       }
       if (uid.trim()) { try { await post(`/users/${u.id}/nfc`, { uid, label: bandLabel }); notes.push("NFC-Band hinterlegt"); } catch (e) { notes.push(`NFC-Band: ${(e as Error).message}`); } }
       if (tpin) { try { await put(`/users/${u.id}/terminal-pin`, { pin: tpin }); notes.push(`Terminal-PIN gesetzt: ${tpin}`); } catch (e) { notes.push(`Terminal-PIN: ${(e as Error).message}`); } }
@@ -242,7 +251,16 @@ export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCr
             <label className="inline-check"><input type="checkbox" checked={minor} onChange={(e) => setMinor(e.target.checked)} /> unter 18 (Jugendarbeitsschutz)</label>
           </div>
         </>}
-        {step === 3 && <Fragebogen schema={schema.data?.sections ?? []} values={fb} onChange={setFb} check={fbCheck} />}
+        {step === 3 && <>
+          <div className="fb-mode">
+            <label className="inline-check"><input type="radio" checked={!fbLink} onChange={() => setFbLink(false)} /> Jetzt hier ausfüllen</label>
+            <label className={`inline-check ${inv.data?.https ? "" : "muted"}`}><input type="radio" checked={fbLink} disabled={!inv.data?.https} onChange={() => setFbLink(true)} /> {first} füllt selbst aus – Link per E-Mail an {email || "die E-Mail-Adresse"}</label>
+            {!inv.data?.https && <span className="muted small">🔒 Der Link geht erst, wenn die App über HTTPS (eigene Domain) läuft – damit die Angaben verschlüsselt übertragen werden.</span>}
+          </div>
+          {fbLink
+            ? <p className="notice">📨 Nach dem Anlegen bekommt {first} einen persönlichen Link (14 Tage gültig). Die Angaben kommen verschlüsselt an und du übernimmst sie unter Verwaltung → Mitarbeiter → „Eingegangene Fragebögen“.</p>
+            : <Fragebogen schema={schema.data?.sections ?? []} values={fb} onChange={setFb} check={fbCheck} />}
+        </>}
         {step === 4 && roles.data && <>
           <p className="muted small">Die Rolle <b>{ROLE_LABEL[role]}</b> bringt diese Rechte mit. Nur wenn {first} etwas anderes braucht, hier abweichen.</p>
           <RightsPicker labels={roles.data.permissions} rolePerms={roles.data.roles[role] ?? []} overrides={ov} onChange={setOv} />
@@ -263,7 +281,7 @@ export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCr
             <dt>Vorgesetzte/r</dt><dd>{(approvers.data ?? []).find((a) => a.id === sup)?.name ?? "alle Genehmiger"}</dd>
             <dt>Vertrag</dt><dd>{payType === "monthly" ? `${salary || "–"} € Monatslohn` : rate ? `${rate} €/Std.` : "Stundensatz offen"} · {weekly ? `${weekly} h/Woche` : "Stunden offen"} · {days} Urlaubstage · {WEEKDAYS.filter((_, i) => workDays.includes(String(i + 1))).map((w) => w.slice(0, 2)).join(", ")}{minijob ? " · Minijob" : ""}{casual ? " · Aushilfe" : ""}{minor ? " · unter 18" : ""}</dd>
             {canRights && role !== "admin" && <><dt>Rechte</dt><dd>{Object.keys(ov).length ? `${Object.keys(ov).length} Abweichung(en) von der Rolle` : "wie Rolle"}</dd></>}
-            <dt>Personalbogen</dt><dd>{fbCheck?.missing.length ? <span className="neg">⚠ es fehlen noch: {fbCheck.missing.join(", ")}</span> : fbCheck ? "✓ vollständig" : "nicht ausgefüllt"}{fbCheck?.missing.length ? <><br /><span className="muted small">Kein Problem – im Willkommensschreiben kannst du anklicken, was {first} mitbringen soll.</span></> : null}</dd>
+            <dt>Personalbogen</dt><dd>{fbLink ? `📨 ${first} füllt selbst aus (Link per E-Mail)` : fbCheck?.missing.length ? <span className="neg">⚠ es fehlen noch: {fbCheck.missing.join(", ")}</span> : fbCheck ? "✓ vollständig" : "nicht ausgefüllt"}{fbCheck?.missing.length ? <><br /><span className="muted small">Kein Problem – im Willkommensschreiben kannst du anklicken, was {first} mitbringen soll.</span></> : null}</dd>
             <dt>Studio-Login</dt><dd>{[uid ? `NFC-Band${bandLabel ? ` (${bandLabel})` : ""}` : "", tpin ? "PIN" : ""].filter(Boolean).join(" + ") || "später"} · App immer</dd>
           </dl>
         )}
@@ -302,11 +320,14 @@ export function WelcomeLetter({ name, email, pw, pin, onClose, missingKeys: miss
       <p><b>Willkommen bei {firm}, {first}!</b></p>
       <p>Schön, dass du da bist! In unserer App findest du ab sofort deinen Dienstplan, deine Arbeitszeiten, Urlaubsanträge und Aufgaben – am Handy, Tablet oder PC.</p>
       <p><b>So meldest du dich an</b></p>
+      <div className="wl-login">
       <div className="wl-creds">
         <span>Adresse</span><b>{location.origin}</b>
         <span>E-Mail</span><b>{email}</b>
         <span>Startpasswort</span><b>{pw}</b>
         {pin && <><span>Terminal-PIN</span><b>{pin}</b></>}
+      </div>
+      <div className="wl-qr"><QrCode text={location.origin} size={112} /><small>mit dem Handy scannen</small></div>
       </div>
       <ol>
         <li>Adresse im Browser öffnen – am Handy über „Zum Startbildschirm hinzufügen“ wie eine App installieren.</li>
@@ -345,7 +366,9 @@ export function WelcomeLetter({ name, email, pw, pin, onClose, missingKeys: miss
     w.document.write(`<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Willkommen ${first}</title><style>
       body{font-family:Roboto,"Segoe UI",Arial,sans-serif;color:#1e2a30;margin:22mm 20mm;font-size:11.5pt;line-height:1.55}
       .wl-logo{max-height:56px;margin-bottom:12px}.wl-creds{border:2px dashed #9aa7ae;border-radius:10px;padding:10px 14px;margin:10px 0;display:grid;grid-template-columns:max-content 1fr;gap:4px 16px}
-      .wl-creds b{font-family:Consolas,monospace}.wl-bring ul{list-style:disc;padding-left:22px;margin:4px 0 10px}</style></head><body>${el.innerHTML}</body></html>`);
+      .wl-creds b{font-family:Consolas,monospace}.wl-bring ul{list-style:disc;padding-left:22px;margin:4px 0 10px}
+      .wl-login{display:flex;gap:16px;align-items:center}.wl-login .wl-creds{flex:1}.wl-qr{display:flex;flex-direction:column;align-items:center;font-size:8.5pt;color:#666}
+      .qr{display:inline-block}.qr svg{width:100%;height:100%}</style></head><body>${el.innerHTML}</body></html>`);
     w.document.close();
     setTimeout(() => { w.focus(); w.print(); }, 400);   // kurz warten, bis das Logo geladen ist
   };
@@ -361,7 +384,7 @@ export function WelcomeLetter({ name, email, pw, pin, onClose, missingKeys: miss
 
 
 /** Personalfragebogen im Assistenten – alles abfragen, Fehlendes markieren. */
-function Fragebogen({ schema, values, onChange, check }: { schema: QSection[]; values: Record<string, string>; onChange: (v: Record<string, string>) => void; check: FbCheck | null }) {
+export function Fragebogen({ schema, values, onChange, check, self }: { schema: QSection[]; values: Record<string, string>; onChange: (v: Record<string, string>) => void; check: FbCheck | null; self?: boolean }) {
   const set = (k: string, v: string) => onChange({ ...values, [k]: v });
   const hidden = (k: string) =>
     (k === "befristet_bis" && values.befristet !== "ja") || (k === "gdb" && values.schwerbehindert !== "ja") ||
@@ -370,8 +393,8 @@ function Fragebogen({ schema, values, onChange, check }: { schema: QSection[]; v
   const missing = IMPORTANT.filter((k) => !String(values[k] ?? "").trim());
   return (
     <div className="stack">
-      <p className="muted small">Alles für die Lohnabrechnung. Was {missing.length ? "noch fehlt, ist markiert" : "nötig ist, ist da"} – fehlende Angaben sind kein Hindernis:
-        Am Ende kannst du im Willkommensschreiben anklicken, welche Unterlagen die Person mitbringen soll.</p>
+      {!self && <p className="muted small">Alles für die Lohnabrechnung. Was {missing.length ? "noch fehlt, ist markiert" : "nötig ist, ist da"} – fehlende Angaben sind kein Hindernis:
+        Am Ende kannst du im Willkommensschreiben anklicken, welche Unterlagen die Person mitbringen soll.</p>}
       {missing.length > 0 && <p className="notice">⚠ Es fehlen noch {missing.length} wichtige Angaben: {missing.map((k) => schema.flatMap((s) => s.fields).find((f) => f.key === k)?.label ?? k).join(", ")}</p>}
       {(check?.hints ?? []).map((h) => <p key={h} className="notice">⚠ {h}</p>)}
       {schema.map((sec, si) => {

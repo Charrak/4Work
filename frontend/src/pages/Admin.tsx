@@ -9,7 +9,7 @@ import { ROLE_LABEL, WEEKDAYS, type Wage, type BackupInfo, type Dept, type Role,
 import { Badge, Btn, Card, Empty, ErrorBox, Field, Modal, Spinner } from "../ui";
 import VertragsVorlagen from "./Vertragsvorlagen";
 import MitarbeiterAssistent from "./Assistent";
-import { FeiertagListe, MailCard, NfcModal, RightsModal, TerminalCard } from "./PersonalTools";
+import { FeiertagListe, InvitesCard, MailCard, NfcModal, RightsModal, TerminalCard } from "./PersonalTools";
 import { BUNDESLAENDER } from "../types";
 import { AuditTab, LogsTab } from "./Protokolle";
 
@@ -107,6 +107,7 @@ function Users() {
           </tbody>
         </table>
       </div>
+      <InvitesCard users={users.data ?? []} onChanged={() => users.reload()} />
       {wizard && <MitarbeiterAssistent depts={depts.data ?? []} defaultDays={prefs.data?.default_vacation_days} onClose={() => setWizard(false)} onCreated={() => users.reload()} />}
       {rights && <RightsModal user={rights} onClose={() => { setRights(null); users.reload(); }} />}
       {band && <NfcModal user={band} onClose={() => setBand(null)} />}

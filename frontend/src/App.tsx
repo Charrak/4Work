@@ -9,6 +9,7 @@ import { useDesign } from "./design";
 import DesignPage from "./pages/DesignPage";
 import HelpBuddy from "./HelpBuddy";
 import FirstPassword from "./pages/FirstPassword";
+import FragebogenPublic from "./pages/FragebogenPublic";
 import TerminalPage from "./pages/TerminalPage";
 import { ROLE_LABEL } from "./types";
 import { Spinner } from "./ui";
@@ -220,6 +221,7 @@ export default function App() {
         <Routes>
           <Route path="/login" element={<Login />} />
           <Route path="/terminal" element={<TerminalPage />} />
+          <Route path="/fragebogen/:token" element={<FragebogenPublic />} />
           <Route path="/passwort-vergessen" element={<ResetRequest />} />
           <Route path="/passwort-zuruecksetzen" element={<ResetConfirm />} />
           <Route element={<Protected />}>

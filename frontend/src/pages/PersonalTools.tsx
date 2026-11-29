@@ -296,3 +296,90 @@ export function MailCard() {
     </Card>
   );
 }
+
+
+/* ---------------- Personalfragebogen per Link ---------------- */
+interface Invite { id: number; user_id: number | null; name: string; email: string; status: string; created_at: string; expires_at: string; submitted_at: string | null }
+const ST: Record<string, [string, string]> = { offen: ["wartet", "info"], eingereicht: ["eingegangen", "ok"], abgelaufen: ["abgelaufen", "warn"] };
+
+export function InvitesCard({ users, onChanged }: { users: User[]; onChanged?: () => void }) {
+  const toast = useToast();
+  const list = useLoad(() => get<{ https: boolean; items: Invite[] }>("/personnel/einladungen"), []);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [uid, setUid] = useState(0);
+  const [open, setOpen] = useState<Invite | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const send = async () => {
+    setError(null);
+    try {
+      const r = await post<{ mail_sent: boolean; mail_message: string; link: string }>("/personnel/einladungen", { name, email, user_id: uid || null });
+      if (r.mail_sent) toast(`Link an ${email} geschickt`);
+      else { await navigator.clipboard?.writeText(r.link).catch(() => undefined); toast("E-Mail nicht versendet – Link wurde kopiert", "info"); }
+      setName(""); setEmail(""); setUid(0); list.reload();
+    } catch (e) { setError((e as Error).message); }
+  };
+  const items = list.data?.items ?? [];
+  return (
+    <Card title="📨 Personalfragebogen per Link">
+      <div className="stack">
+        <p className="muted small">Die (künftige) Person füllt den Fragebogen über einen persönlichen Link selbst aus. Die Angaben kommen verschlüsselt an; du prüfst sie und übernimmst sie mit einem Klick in die Personalakte – danach wird die Kopie gelöscht.</p>
+        {list.data && !list.data.https && <p className="notice">🔒 Geht erst, wenn die App über HTTPS läuft (eigene Domain mit Zertifikat). Sonst würden Steuer-ID, SV-Nummer und IBAN unverschlüsselt übertragen.</p>}
+        {items.map((i) => (
+          <div key={i.id} className="list-item">
+            <span><b>{i.name}</b> <span className={`badge ${ST[i.status]?.[1] ?? ""}`}>{ST[i.status]?.[0] ?? i.status}</span><br />
+              <span className="muted small">{i.email} · {i.submitted_at ? `eingegangen ${fmtDate(i.submitted_at)}` : `gültig bis ${fmtDate(i.expires_at)}`}</span></span>
+            <span className="row nowrap">
+              {i.status === "eingereicht" && <Btn kind="primary" onClick={() => setOpen(i)}>Ansehen & übernehmen</Btn>}
+              <Btn onClick={async () => { if (!window.confirm("Fragebogen verwerfen? Die Angaben werden gelöscht.")) return; await del(`/personnel/einladungen/${i.id}`); list.reload(); }}>Verwerfen</Btn>
+            </span>
+          </div>
+        ))}
+        <div className="row">
+          <div className="grow"><Field label="Name"><input value={name} placeholder="Vor- und Nachname" onChange={(e) => setName(e.target.value)} /></Field></div>
+          <div className="grow"><Field label="E-Mail"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></Field></div>
+          <div className="grow"><Field label="Schon angelegt?"><select value={uid} onChange={(e) => { const id = Number(e.target.value); setUid(id); const u = users.find((x) => x.id === id); if (u) { setName(u.name); setEmail(u.email); } }}>
+            <option value={0}>— noch nicht (künftige/r Mitarbeiter/in) —</option>{users.filter((u) => u.is_active).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></Field></div>
+        </div>
+        <ErrorBox error={error} />
+        <div><Btn kind="primary" disabled={!list.data?.https || !name.trim() || !email.includes("@")} onClick={send}>Link per E-Mail schicken</Btn></div>
+      </div>
+      {open && <InviteModal inv={open} users={users} onClose={() => setOpen(null)} onDone={() => { setOpen(null); list.reload(); onChanged?.(); }} />}
+    </Card>
+  );
+}
+
+function InviteModal({ inv, users, onClose, onDone }: { inv: Invite; users: User[]; onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const d = useLoad(() => get<{ data: Record<string, string>; missing: string[]; hints: string[] }>(`/personnel/einladungen/${inv.id}`), [inv.id]);
+  const schema = useLoad(() => get<{ sections: { title: string; fields: { key: string; label: string }[] }[] }>("/personnel/schema/fragebogen"), []);
+  const [uid, setUid] = useState(inv.user_id ?? 0);
+  const [error, setError] = useState<string | null>(null);
+  const take = async () => {
+    try { const r = await post<{ missing: string[] }>(`/personnel/einladungen/${inv.id}/uebernehmen`, { user_id: uid }); toast(r.missing.length ? `Übernommen – es fehlen noch ${r.missing.length} Angaben` : "Übernommen – Personalbogen vollständig"); onDone(); }
+    catch (e) { setError((e as Error).message); }
+  };
+  return (
+    <Modal title={`Fragebogen von ${inv.name}`} onClose={onClose} wide>
+      <div className="stack">
+        {d.data && <>
+          {d.data.missing.length > 0 && <p className="notice">⚠ Noch offen: {d.data.missing.join(", ")}</p>}
+          {d.data.hints.map((h) => <p key={h} className="notice">⚠ {h}</p>)}
+          <div className="inv-data">
+            {(schema.data?.sections ?? []).map((s) => {
+              const rows = s.fields.filter((f) => d.data!.data[f.key]);
+              return rows.length ? <section key={s.title}><b>{s.title}</b><dl>{rows.map((f) => <div key={f.key}><dt>{f.label}</dt><dd>{String(d.data!.data[f.key])}</dd></div>)}</dl></section> : null;
+            })}
+          </div>
+        </>}
+        <Field label="In die Personalakte von"><select value={uid} onChange={(e) => setUid(Number(e.target.value))}>
+          <option value={0}>— bitte wählen (vorher ggf. mit dem Assistenten anlegen) —</option>
+          {users.filter((u) => u.is_active).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+        </select></Field>
+        <ErrorBox error={error} />
+        <div className="row"><Btn kind="primary" disabled={!uid} onClick={take}>Übernehmen</Btn><Btn onClick={onClose}>Später</Btn></div>
+        <p className="muted small">Vorhandene Angaben in der Akte werden ergänzt bzw. durch die neuen ersetzt. Danach wird die Kopie hier gelöscht.</p>
+      </div>
+    </Modal>
+  );
+}
