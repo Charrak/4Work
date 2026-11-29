@@ -1,4 +1,4 @@
-"""v1.18: Rechte pro Person, NFC-Bänder, Studio-Terminals. Idempotent."""
+"""v1.18: Rechte pro Person, NFC-Bänder, Studio-Terminals, Terminal-PIN. Idempotent."""
 import sqlalchemy as sa
 from alembic import op
 
@@ -9,7 +9,13 @@ depends_on = None
 
 
 def upgrade():
-    tables = set(sa.inspect(op.get_bind()).get_table_names())
+    insp = sa.inspect(op.get_bind())
+    tables = set(insp.get_table_names())
+    cols = {c["name"] for c in insp.get_columns("users")}
+    if "terminal_pin_hash" not in cols:
+        op.add_column("users", sa.Column("terminal_pin_hash", sa.String(255), nullable=True))
+        op.add_column("users", sa.Column("terminal_pin_fails", sa.Integer, nullable=False, server_default="0"))
+        op.add_column("users", sa.Column("terminal_pin_locked_until", sa.DateTime, nullable=True))
     if "user_permissions" not in tables:
         op.create_table(
             "user_permissions",
@@ -49,3 +55,5 @@ def downgrade():
     op.drop_table("terminals")
     op.drop_table("nfc_tags")
     op.drop_table("user_permissions")
+    for c in ("terminal_pin_locked_until", "terminal_pin_fails", "terminal_pin_hash"):
+        op.drop_column("users", c)

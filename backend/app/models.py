@@ -77,6 +77,9 @@ class User(Base):
     departments: Mapped[list["Department"]] = relationship(secondary=user_departments, lazy="selectin")
     supervisor_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)  # Vorgesetzte/r (Urlaubsanträge)
     design: Mapped[Optional[str]] = mapped_column(Text, nullable=True)   # eigenes Design (JSON), nur mit Recht design.expert
+    terminal_pin_hash: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)   # Stempeln am Terminal ohne Band
+    terminal_pin_fails: Mapped[int] = mapped_column(Integer, default=0)
+    terminal_pin_locked_until: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     __mapper_args__ = {"version_id_col": version}
 
     @property

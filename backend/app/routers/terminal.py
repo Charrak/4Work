@@ -1,4 +1,4 @@
-"""Studio-Terminal: Mitarbeiter stempeln mit hinterlegtem NFC-Armband.
+"""Studio-Terminal: Mitarbeiter stempeln mit hinterlegtem NFC-Armband – oder ohne Band mit Name + PIN.
 
 1. Antippen = Kommen, 2. = Pause, 3. = Pause zurück (danach wieder Pause/Pause zurück).
 Nach „Pause“ bietet das Terminal kurz „Stattdessen Feierabend“ an (= Gehen).
@@ -20,6 +20,8 @@ from ..models import NfcTag, Tenant, Terminal, User
 from ..schemas import ClockIn
 from ..services.audit import audit
 from ..services.common import changed, get_user_or_404, permissions_for
+from ..deps import get_current_user
+from ..security import hash_password, verify_password
 from ..utils import to_local, utcnow
 from .time import _end_break, _open_entry, perform_clock_in
 
@@ -160,15 +162,9 @@ def _first(name: str) -> str:
     return (name or "").split(" ")[0]
 
 
-@router.post("/terminal/tap")
-def tap(body: TapIn, request: Request, t: Terminal = Depends(current_terminal), db: Session = Depends(get_db)):
-    tag, u = _person(db, t, body.uid)
+def _do_tap(db: Session, request: Request, t: Terminal, u: User, how: str) -> dict:
     now = utcnow()
-    via = f" via Terminal „{t.name}“"
-    if tag.last_used and now - tag.last_used < DOUBLE_TAP:
-        db.commit()
-        return {"action": "ignored", "name": _first(u.name), "message": "Schon erfasst – bitte nur einmal antippen."}
-    tag.last_used = now
+    via = f" via Terminal „{t.name}“ ({how})"
     e = _open_entry(db, u)
     if not e:
         e = perform_clock_in(db, u, request, ClockIn(), via)
@@ -187,17 +183,140 @@ def tap(body: TapIn, request: Request, t: Terminal = Depends(current_terminal), 
             "can_go": action == "break_start", "break_min": e.break_taken_min or 0}
 
 
-@router.post("/terminal/gehen")
-def go_home(body: TapIn, request: Request, t: Terminal = Depends(current_terminal), db: Session = Depends(get_db)):
-    """Direkt nach „Pause“: stattdessen ausstempeln (Feierabend)."""
+@router.post("/terminal/tap")
+def tap(body: TapIn, request: Request, t: Terminal = Depends(current_terminal), db: Session = Depends(get_db)):
     tag, u = _person(db, t, body.uid)
     now = utcnow()
+    if tag.last_used and now - tag.last_used < DOUBLE_TAP:
+        db.commit()
+        return {"action": "ignored", "name": _first(u.name), "message": "Schon erfasst – bitte nur einmal antippen."}
+    tag.last_used = now
+    return _do_tap(db, request, t, u, "Band")
+
+
+# ---------- Ohne Band: Name + PIN ----------
+PIN_MAX_FAILS = 5
+PIN_LOCK = timedelta(minutes=10)
+
+
+def _check_pin(pin: str) -> str:
+    if not re.fullmatch(r"\d{4,6}", pin or ""):
+        raise HTTPException(422, "Die PIN hat 4 bis 6 Ziffern")
+    if len(set(pin)) == 1 or pin in "0123456789" or pin in "9876543210":
+        raise HTTPException(422, "Bitte keine zu einfache PIN wie 1111 oder 1234")
+    return pin
+
+
+@router.get("/terminal/personen")
+def terminal_people(t: Terminal = Depends(current_terminal), db: Session = Depends(get_db)):
+    """Namensliste für „Ohne Band“: nur Personen mit PIN (Vorname + Initial des Nachnamens)."""
+    rows = db.scalars(select(User).where(User.tenant_id == t.tenant_id, User.is_active.is_(True), User.deleted_at.is_(None),
+                                         User.terminal_pin_hash.is_not(None)).order_by(User.name)).all()
+    db.commit()
+    out = []
+    for u in rows:
+        if "time.clock" not in permissions_for(db, u):
+            continue
+        parts = u.name.split()
+        out.append({"id": u.id, "label": parts[0] + (f" {parts[-1][0]}." if len(parts) > 1 else "")})
+    return out
+
+
+class PinIn(BaseModel):
+    user_id: int
+    pin: str = Field(min_length=4, max_length=6)
+
+
+def _pin_person(db: Session, t: Terminal, body: PinIn) -> User:
+    u = db.get(User, body.user_id)
+    if not u or u.tenant_id != t.tenant_id or not u.is_active or u.deleted_at or not u.terminal_pin_hash:
+        raise HTTPException(404, "Person nicht gefunden")
+    now = utcnow()
+    if u.terminal_pin_locked_until and u.terminal_pin_locked_until > now:
+        raise HTTPException(429, "Zu viele falsche Versuche – bitte in ein paar Minuten erneut oder mit Band/App stempeln")
+    if not verify_password(u.terminal_pin_hash, body.pin):
+        u.terminal_pin_fails = (u.terminal_pin_fails or 0) + 1
+        if u.terminal_pin_fails >= PIN_MAX_FAILS:
+            u.terminal_pin_locked_until, u.terminal_pin_fails = now + PIN_LOCK, 0
+        db.commit()
+        raise HTTPException(401, "PIN falsch")
+    u.terminal_pin_fails = 0
+    if "time.clock" not in permissions_for(db, u):
+        raise HTTPException(403, f"{u.name} darf nicht stempeln")
+    return u
+
+
+@router.post("/terminal/pin")
+def tap_pin(body: PinIn, request: Request, t: Terminal = Depends(current_terminal), db: Session = Depends(get_db)):
+    return _do_tap(db, request, t, _pin_person(db, t, body), "PIN")
+
+
+class OwnPinIn(BaseModel):
+    pin: str
+    password: str = Field(min_length=1, max_length=200)
+
+
+@router.put("/auth/terminal-pin")
+def set_own_pin(body: OwnPinIn, request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if not verify_password(user.password_hash, body.password):
+        raise HTTPException(400, "Das Passwort ist falsch")
+    user.terminal_pin_hash = hash_password(_check_pin(body.pin))
+    user.terminal_pin_fails, user.terminal_pin_locked_until = 0, None
+    audit(db, user, "auth.terminal_pin", "eigene PIN gesetzt", request)
+    db.commit()
+    return {"has_pin": True}
+
+
+@router.get("/auth/terminal-pin")
+def own_pin_status(user: User = Depends(get_current_user)):
+    return {"has_pin": bool(user.terminal_pin_hash)}
+
+
+@router.delete("/auth/terminal-pin")
+def delete_own_pin(request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    user.terminal_pin_hash = None
+    audit(db, user, "auth.terminal_pin", "eigene PIN gelöscht", request)
+    db.commit()
+    return {"has_pin": False}
+
+
+class AdminPinIn(BaseModel):
+    pin: Optional[str] = None     # None = PIN entfernen
+
+
+@router.put("/users/{user_id}/terminal-pin")
+def set_user_pin(user_id: int, body: AdminPinIn, request: Request, user: User = Depends(require("users.manage")),
+                 db: Session = Depends(get_db)):
+    target = get_user_or_404(db, user.tenant_id, user_id)
+    target.terminal_pin_hash = hash_password(_check_pin(body.pin)) if body.pin else None
+    target.terminal_pin_fails, target.terminal_pin_locked_until = 0, None
+    audit(db, user, "user.terminal_pin", f"user={target.id} {'gesetzt' if body.pin else 'entfernt'}", request)
+    db.commit()
+    return {"has_pin": bool(target.terminal_pin_hash)}
+
+
+class GoIn(BaseModel):
+    uid: Optional[str] = Field(default=None, max_length=80)
+    user_id: Optional[int] = None
+    pin: Optional[str] = Field(default=None, max_length=6)
+
+
+@router.post("/terminal/gehen")
+def go_home(body: GoIn, request: Request, t: Terminal = Depends(current_terminal), db: Session = Depends(get_db)):
+    """Direkt nach „Pause“: stattdessen ausstempeln (Feierabend) – mit Band oder Name + PIN."""
+    now = utcnow()
+    if body.uid:
+        tag, u = _person(db, t, body.uid)
+        if not tag.last_used or now - tag.last_used > SWITCH_WINDOW:
+            raise HTTPException(409, "Bitte das Band erneut antippen")
+    elif body.user_id and body.pin:
+        u = _pin_person(db, t, PinIn(user_id=body.user_id, pin=body.pin))
+    else:
+        raise HTTPException(422, "Band oder PIN fehlt")
     e = _open_entry(db, u)
-    if not e or not tag.last_used or now - tag.last_used > SWITCH_WINDOW:
-        raise HTTPException(409, "Bitte das Band erneut antippen")
-    if e.break_start and now - e.break_start <= SWITCH_WINDOW:
-        e.break_start = None          # die eben gestartete Pause zählt nicht
-    _end_break(e, now)
+    if not e or not e.break_start or now - e.break_start > SWITCH_WINDOW:
+        raise HTTPException(409, "Feierabend bitte direkt nach dem Antippen wählen – oder in der App ausstempeln")
+    e.break_start = None          # die eben gestartete Pause zählt nicht
     e.clock_out = now
     audit(db, u, "time.clock_out", f"entry={e.id} via Terminal „{t.name}“", request)
     db.commit()

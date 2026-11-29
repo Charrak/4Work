@@ -64,3 +64,29 @@ def test_terminal_respects_rights(world):
     from app.main import app
     r = TestClient(app).post("/api/terminal/tap", json={"uid": "11223344"}, headers={"X-Terminal-Token": term["token"]})
     assert r.status_code == 403
+
+
+def test_terminal_without_band_pin(world):
+    admin, ids = world["admin"], world["ids"]
+    anna = world["new_client"]("anna@test.de")
+    from tests.conftest import PW
+    assert anna.put("/api/auth/terminal-pin", json={"pin": "1234", "password": PW}).status_code == 422   # zu einfach
+    assert anna.put("/api/auth/terminal-pin", json={"pin": "4711", "password": "falsch"}).status_code == 400
+    assert anna.put("/api/auth/terminal-pin", json={"pin": "4711", "password": PW}).json()["has_pin"] is True
+    assert admin.put(f"/api/users/{ids['ben']}/terminal-pin", json={"pin": "8352"}).status_code == 200
+    term = admin.post("/api/terminals", json={"name": "Empfang"}).json()
+    from fastapi.testclient import TestClient
+    from app.main import app
+    dev, h = TestClient(app), {"X-Terminal-Token": term["token"]}
+    people = dev.get("/api/terminal/personen", headers=h).json()
+    assert {p["label"] for p in people} == {"Anna", "Ben"}
+    assert dev.post("/api/terminal/pin", json={"user_id": ids["anna"], "pin": "0000"}, headers=h).status_code == 401
+    r = dev.post("/api/terminal/pin", json={"user_id": ids["anna"], "pin": "4711"}, headers=h).json()
+    assert r["action"] == "in" and r["name"] == "Anna"
+    assert dev.post("/api/terminal/pin", json={"user_id": ids["anna"], "pin": "4711"}, headers=h).json()["action"] == "break_start"
+    out = dev.post("/api/terminal/gehen", json={"user_id": ids["anna"], "pin": "4711"}, headers=h).json()
+    assert out["action"] == "out"
+    for _ in range(5):
+        dev.post("/api/terminal/pin", json={"user_id": ids["ben"], "pin": "1111"}, headers=h)
+    assert dev.post("/api/terminal/pin", json={"user_id": ids["ben"], "pin": "8352"}, headers=h).status_code == 429
+    assert anna.delete("/api/auth/terminal-pin").json()["has_pin"] is False
