@@ -37,7 +37,7 @@ const MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "A
 /** Farben je Mitarbeiter (wie Terminfarben: hell, gut lesbar) */
 const PERSON_COLORS = ["#d9d0f0", "#d8efc6", "#fff3bf", "#cfe4f6", "#f6d4e1", "#fde1c4", "#cdeee8", "#e6e1d6"];
 const PPM = 1.4;                 // Pixel pro Minute im Zeitraster
-const SNAP = 15;                 // Klick ins Raster rundet auf 15 Minuten
+const SNAP = 15;                 // Raster für Ziehen/Ändern (Klick ins Raster: 10 Minuten)
 
 /** Kalenderwoche nach ISO 8601 (Montag = Wochenbeginn, KW 1 enthält den 4. Januar). */
 export function isoWeek(d: Date): number {
@@ -214,12 +214,18 @@ export default function Schedule() {
   };
 
   /** Klick in eine leere Stelle: neue Schicht für diese Person ab der angeklickten Uhrzeit (2 h). */
+  // Über den Plan fahren: Linie mit Uhrzeit in 10-Minuten-Schritten (Klick legt dort eine Schicht an)
+  const HOVER_STEP = 10;
+  const [hover, setHover] = useState<{ key: string; m: number } | null>(null);
+  const slotMin = (e: RMouseEvent<HTMLDivElement>) => {
+    const y = e.clientY - e.currentTarget.getBoundingClientRect().top;
+    return Math.max(minM, Math.min(maxM - HOVER_STEP, minM + Math.round(y / PPM / HOVER_STEP) * HOVER_STEP));
+  };
   const clickSlot = (e: RMouseEvent<HTMLDivElement>, d: Date, p: Person) => {
     if (!manage || e.target !== e.currentTarget) return;
     const a = absentOn(d, p.id);
     if (a) { toast(`${p.name} ist an diesem Tag abwesend (${KIND_LABEL[a.kind] ?? a.kind}) und kann nicht eingeplant werden.`, "info"); return; }
-    const y = e.clientY - e.currentTarget.getBoundingClientRect().top;
-    const m = Math.max(minM, Math.min(maxM - SNAP, minM + Math.round(y / PPM / SNAP) * SNAP));
+    const m = slotMin(e);
     setEdit({ day: d, preset: { userId: p.id, from: hm2(m), to: hm2(Math.min(23 * 60 + 45, m + 240)) } });
   };
 
@@ -310,6 +316,7 @@ export default function Schedule() {
                   const n = view === "day" ? new Set(list.filter((x) => x.user_id !== null && minutesOfDay(x.start, days[0]) < h + 60 && minutesOfDay(x.end, days[0]) > h).map((x) => x.user_id)).size : 0;
                   return <div key={h} style={{ top: (h - minM) * PPM }}>{hm2(h)}{n > 0 && <small className="staff" title={`${n} ${n === 1 ? "Person" : "Personen"} im Dienst`}>👤{n}</small>}</div>;
                 })}
+                {hover && <div className="hover-time" style={{ top: (hover.m - minM) * PPM }}>{hm2(hover.m)}</div>}
               </div>
               {/* Spalten mit Schichten */}
               {days.flatMap((d) => columns.map((p, ci) => {
@@ -319,7 +326,10 @@ export default function Schedule() {
                 return (
                   <div key={`c-${ymd(d)}-${p.id}`} className={`cal-col ${ci === 0 ? "first" : ""} ${ymd(d) === today ? "today" : ""} ${manage && !away ? "can-add" : ""} ${away ? `absent k-${away.kind}` : ""}`}
                     style={{ height, backgroundSize: `100% ${60 * PPM}px` }} onClick={(e) => clickSlot(e, d, p)}
+                    onMouseMove={manage && !away && !marking ? (e) => { const m = slotMin(e); const key = `${ymd(d)}-${p.id}`; if (hover?.key !== key || hover.m !== m) setHover({ key, m }); } : undefined}
+                    onMouseLeave={() => setHover(null)}
                     title={away ? `${p.name}: ${awayLabel} ${fmtDate(away.start_date)} – ${fmtDate(away.end_date)}` : manage ? "Klicken, um hier eine Schicht anzulegen" : undefined}>
+                    {hover?.key === `${ymd(d)}-${p.id}` && <div className="cal-hover" style={{ top: (hover.m - minM) * PPM }} aria-hidden><span>{hm2(hover.m)}</span></div>}
                     {away && (away.leave_id
                       ? <button type="button" className="cal-away" onClick={() => nav(`/urlaub?antrag=${away.leave_id}`)} title="Antrag in der Urlaubsverwaltung öffnen">
                           <span aria-hidden>{away.kind === "sick" ? "🤒" : "🌴"}</span> {awayLabel} <span className="go">→</span></button>

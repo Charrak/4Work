@@ -1002,3 +1002,26 @@ pre { background: var(--surface2); border: 1px solid var(--border); border-radiu
 .dd-menu .dd-sub { padding-left: .8rem; }
 .dd-menu .dd-sep { height: 1px; background: var(--border); margin: .3rem .4rem; }
 .dd-menu .dd-who { margin-bottom: .1rem; }
+/* Assistent: Personalbogen */
+.fb-sec { border: 1px solid var(--border); border-radius: 10px; padding: .55rem .8rem; }
+.fb-sec summary { cursor: pointer; display: flex; gap: .5rem; align-items: center; }
+.fb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: .2rem .8rem; margin-top: .6rem; }
+.fb-grid .wide { grid-column: 1 / -1; }
+.fb-need input, .fb-need select { border-color: #e0a43a; background: #fffaf0; }
+.fb-need .field > small, .fb-need .hint { color: #a76a00; }
+/* Willkommensschreiben: Mitbringliste */
+.wl-bring ul { list-style: none; padding: 0; margin: .3rem 0 .6rem; }
+.wl-bring li { padding: .15rem 0; }
+.wl-bring li label { display: flex; gap: .5rem; align-items: flex-start; cursor: pointer; }
+.wl-bring li input { margin-top: .3rem; }
+.wl-bring li.wl-off { opacity: .45; }
+.wl-bring .wl-miss { color: #b45309; font-size: .8rem; font-weight: 700; margin-left: .3rem; }
+.wl-hint { color: #888; font-size: .82rem; font-weight: 400; }
+.wl-add { display: flex; gap: .5rem; margin-bottom: .6rem; }
+.wl-add input { flex: 1; }
+/* Dienstplan: Linie beim Drüberfahren (10-Minuten-Schritte) */
+.cal-hover { position: absolute; left: 0; right: 0; height: 0; border-top: 2px solid var(--primary); pointer-events: none; z-index: 1; }
+.cal-hover span { position: absolute; left: 4px; top: -.75rem; font-size: .7rem; font-weight: 700; background: var(--primary); color: var(--on-primary); border-radius: 4px; padding: 0 .3rem; line-height: 1.4; }
+.cal-times .hover-time { right: 4px; color: var(--primary) !important; font-weight: 800; background: var(--surface); padding: 0 .2rem; border-radius: 4px; z-index: 2; }
+@media (hover: none) { .cal-hover, .cal-times .hover-time { display: none; } }
+@media print { .cal-hover, .cal-times .hover-time { display: none !important; } }

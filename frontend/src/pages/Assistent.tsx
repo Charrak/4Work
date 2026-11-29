@@ -7,6 +7,31 @@ import { ROLE_LABEL, WEEKDAYS, type Dept, type Role } from "../types";
 import { Btn, ErrorBox, Field, Modal } from "../ui";
 import { Hanti } from "../HelpBuddy";
 import { NfcCapture, pinProblem, RightsPicker, type Overrides } from "./PersonalTools";
+import { ComboSelect } from "./PersonnelParts";
+
+interface QField { key: string; label: string; type?: string; options?: string[]; required?: boolean; sensitive?: boolean; placeholder?: string }
+interface QSection { id: string; title: string; fields: QField[] }
+interface FbCheck { ok: boolean; error: string | null; hints: string[]; missing: string[]; complete: boolean }
+/** Wichtige Angaben für die Lohnabrechnung (wie auf dem Server) */
+const IMPORTANT = ["nachname", "vorname", "geburtsdatum", "strasse", "ort", "steuer_id", "steuerklasse", "sv_nummer", "krankenkasse", "iban", "eintrittsdatum"];
+
+/** Was die neue Person mitbringen kann – passend zu fehlenden Angaben vorausgewählt. */
+export const BRING: { text: string; keys: string[] }[] = [
+  { text: "Personalausweis oder Reisepass", keys: ["geburtsdatum", "strasse", "ort"] },
+  { text: "Steuer-Identifikationsnummer und Steuerklasse (z. B. Brief vom Bundeszentralamt für Steuern oder letzte Lohnsteuerbescheinigung)", keys: ["steuer_id", "steuerklasse"] },
+  { text: "Sozialversicherungsausweis bzw. Rentenversicherungsnummer", keys: ["sv_nummer"] },
+  { text: "Mitgliedsbescheinigung deiner Krankenkasse", keys: ["krankenkasse"] },
+  { text: "Bankverbindung (IBAN) für die Gehaltszahlung", keys: ["iban"] },
+  { text: "Notfallkontakt (Name und Telefonnummer)", keys: ["notfall_name", "notfall_telefon"] },
+  { text: "Unterschriebener Arbeitsvertrag", keys: [] },
+  { text: "Nachweise über Ausbildung, Lizenzen und Zertifikate (z. B. Trainer-Lizenz)", keys: [] },
+  { text: "Erste-Hilfe-Nachweis (falls vorhanden)", keys: [] },
+  { text: "Minijob: unterschriebener Antrag auf Befreiung von der Rentenversicherungspflicht", keys: ["rv_befreiung"] },
+  { text: "Sportkleidung und saubere Hallenschuhe", keys: [] },
+];
+export const missingKeys = (fb: Record<string, string>) =>
+  [...IMPORTANT, "notfall_name", "notfall_telefon", ...(fb.art === "Minijob (geringfügig)" ? ["rv_befreiung"] : [])].filter((k) => !String(fb[k] ?? "").trim());
+export const defaultBring = (missing: string[]) => BRING.filter((b) => b.keys.some((k) => missing.includes(k))).map((b) => b.text);
 
 const ROLE_TEXT: Record<Role, string> = {
   benutzer: "Trainer:in, Therapeut:in, Theke – sieht den eigenen Dienstplan, stempelt, beantragt Urlaub.",
@@ -18,7 +43,7 @@ const genPw = () => {
   const pick = (s: string, n: number) => Array.from(crypto.getRandomValues(new Uint32Array(n)), (x) => s[x % s.length]).join("");
   return `${pick(a, 4)}-${pick(d, 3)}-${pick(a, 4)}`;
 };
-const STEPS = ["Person", "Rolle & Team", "Vertrag", "Rechte", "Studio-Login", "Prüfen"];
+const STEPS = ["Person", "Rolle & Team", "Vertrag", "Personalbogen", "Rechte", "Studio-Login", "Prüfen"];
 
 export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCreated }: {
   depts: Dept[]; defaultDays?: string; onClose: () => void; onCreated: () => void;
@@ -46,6 +71,9 @@ export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCr
   const [uid, setUid] = useState("");
   const [bandLabel, setBandLabel] = useState("");
   const [tpin, setTpin] = useState("");
+  const [fb, setFb] = useState<Record<string, string>>({});
+  const [fbCheck, setFbCheck] = useState<FbCheck | null>(null);
+  const schema = useLoad(() => get<{ sections: QSection[] }>("/personnel/schema/fragebogen"), []);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<{ id: number; notes: string[] } | null>(null);
@@ -53,7 +81,7 @@ export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCr
   const approvers = useLoad(() => get<{ id: number; name: string }[]>("/leave/genehmiger").catch(() => []), []);
   const roles = useLoad(() => (canRights ? get<{ roles: Record<string, string[]>; permissions: Record<string, string> }>("/roles") : Promise.resolve(null)), []);
   const num = (v: string) => (v.trim() === "" ? null : Number(v.replace(",", ".")));
-  const visible = STEPS.map((s, i) => ({ s, i })).filter(({ i }) => i !== 3 || (canRights && role !== "admin"));
+  const visible = STEPS.map((s, i) => ({ s, i })).filter(({ i }) => i !== 4 || (canRights && role !== "admin"));
   const pos = visible.findIndex((v) => v.i === step);
 
   const check = (): string | null => {
@@ -66,10 +94,25 @@ export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCr
       if (!workDays) return "Bitte mindestens einen Arbeitstag wählen.";
       if (payType === "monthly" && (!num(salary) || !num(weekly))) return "Für einen Monatslohn bitte Betrag und Wochenstunden angeben.";
     }
-    if (step === 4 && tpin && pinProblem(tpin)) return `Terminal-PIN: ${pinProblem(tpin)}`;
+    if (step === 5 && tpin && pinProblem(tpin)) return `Terminal-PIN: ${pinProblem(tpin)}`;
     return null;
   };
-  const next = () => { const e = check(); setError(e); if (!e) setStep(visible[pos + 1].i); };
+  const next = async () => {
+    const e = check(); setError(e); if (e) return;
+    if (step === 2) {   // Personalbogen mit dem vorbelegen, was schon bekannt ist
+      const parts = name.trim().split(/\s+/);
+      setFb((x) => ({ vorname: parts.slice(0, -1).join(" "), nachname: parts[parts.length - 1], ...(from ? { eintrittsdatum: from } : {}),
+        ...(weekly ? { wochenstunden: weekly.replace(",", ".") } : {}), ...(minijob ? { art: "Minijob (geringfügig)" } : {}), ...x }));
+    }
+    if (step === 3) {
+      try {
+        const r = await post<FbCheck>("/personnel/schema/fragebogen/pruefen", { data: fb });
+        setFbCheck(r);
+        if (!r.ok) { setError(`Personalbogen: ${r.error}`); return; }
+      } catch (err) { setError((err as Error).message); return; }
+    }
+    setStep(visible[pos + 1].i);
+  };
   const back = () => { setError(null); setStep(visible[pos - 1].i); };
 
   const create = async () => {
@@ -90,6 +133,10 @@ export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCr
       }
       const notes: string[] = [];
       if (Object.keys(ov).length) { try { await put(`/users/${u.id}/rechte`, { overrides: ov }); notes.push("Individuelle Rechte gespeichert"); } catch (e) { notes.push(`Rechte: ${(e as Error).message}`); } }
+      if (Object.values(fb).some((v) => String(v).trim())) {
+        try { await put(`/personnel/${u.id}/fragebogen`, { data: fb }); notes.push(fbCheck?.missing.length ? `Personalbogen gespeichert – es fehlen noch ${fbCheck.missing.length} Angaben` : "Personalbogen vollständig gespeichert"); }
+        catch (e) { notes.push(`Personalbogen: ${(e as Error).message}`); }
+      }
       if (uid.trim()) { try { await post(`/users/${u.id}/nfc`, { uid, label: bandLabel }); notes.push("NFC-Band hinterlegt"); } catch (e) { notes.push(`NFC-Band: ${(e as Error).message}`); } }
       if (tpin) { try { await put(`/users/${u.id}/terminal-pin`, { pin: tpin }); notes.push(`Terminal-PIN gesetzt: ${tpin}`); } catch (e) { notes.push(`Terminal-PIN: ${(e as Error).message}`); } }
       setDone({ id: u.id, notes }); onCreated();
@@ -97,9 +144,10 @@ export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCr
     setBusy(false);
   };
   const [letter, setLetter] = useState(false);
+  const [bring, setBring] = useState<string[] | null>(null);
   const [mailRes, setMailRes] = useState<{ ok: boolean; message: string } | null>(null);
   const sendWelcome = async (id: number) => {
-    try { setMailRes(await post<{ ok: boolean; message: string }>(`/users/${id}/willkommen`, { start_password: pw, pin: tpin || null })); }
+    try { setMailRes(await post<{ ok: boolean; message: string }>(`/users/${id}/willkommen`, { start_password: pw, pin: tpin || null, bring: bring ?? defaultBring(missingKeys(fb)) })); }
     catch (e) { setMailRes({ ok: false, message: (e as Error).message }); }
   };
   const reset = () => { setDone(null); setStep(0); setName(""); setEmail(""); setPw(genPw()); setOv({}); setUid(""); setBandLabel(""); };
@@ -134,7 +182,7 @@ export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCr
             <Btn onClick={onClose}>Schließen</Btn>
           </div>
         </div>
-        {letter && <WelcomeLetter name={name} email={email} pw={pw} pin={tpin} onClose={() => setLetter(false)} />}
+        {letter && <WelcomeLetter name={name} email={email} pw={pw} pin={tpin} missingKeys={missingKeys(fb)} bring={bring} setBring={setBring} onClose={() => setLetter(false)} />}
       </Modal>
     );
   }
@@ -194,11 +242,12 @@ export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCr
             <label className="inline-check"><input type="checkbox" checked={minor} onChange={(e) => setMinor(e.target.checked)} /> unter 18 (Jugendarbeitsschutz)</label>
           </div>
         </>}
-        {step === 3 && roles.data && <>
+        {step === 3 && <Fragebogen schema={schema.data?.sections ?? []} values={fb} onChange={setFb} check={fbCheck} />}
+        {step === 4 && roles.data && <>
           <p className="muted small">Die Rolle <b>{ROLE_LABEL[role]}</b> bringt diese Rechte mit. Nur wenn {first} etwas anderes braucht, hier abweichen.</p>
           <RightsPicker labels={roles.data.permissions} rolePerms={roles.data.roles[role] ?? []} overrides={ov} onChange={setOv} />
         </>}
-        {step === 4 && <>
+        {step === 5 && <>
           <p>Am Studio-Terminal stempelt {first} mit <b>NFC-Armband</b> – oder <b>ohne Band mit Name + PIN</b>. Beides ist optional und geht auch später unter Mitarbeiter → „Band/PIN“. In der App auf dem Handy geht es sowieso.</p>
           <NfcCapture value={uid} onChange={setUid} autoFocus />
           <Field label="Bezeichnung (optional)"><input value={bandLabel} maxLength={80} placeholder="z. B. grünes Armband Nr. 7" onChange={(e) => setBandLabel(e.target.value)} /></Field>
@@ -207,13 +256,14 @@ export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCr
               <Btn onClick={() => { let p = ""; do { p = String(Math.floor(1000 + Math.random() * 9000)); } while (pinProblem(p)); setTpin(p); }}>🎲 Vorschlag</Btn></div>
           </Field>
         </>}
-        {step === 5 && (
+        {step === 6 && (
           <dl className="wiz-sum">
             <dt>Person</dt><dd>{name} · {email}</dd>
             <dt>Rolle</dt><dd>{ROLE_LABEL[role]}{ids.length ? ` · ${ids.map((i) => depts.find((d) => d.id === i)?.name).join(", ")}` : " · keine Abteilung"}</dd>
             <dt>Vorgesetzte/r</dt><dd>{(approvers.data ?? []).find((a) => a.id === sup)?.name ?? "alle Genehmiger"}</dd>
             <dt>Vertrag</dt><dd>{payType === "monthly" ? `${salary || "–"} € Monatslohn` : rate ? `${rate} €/Std.` : "Stundensatz offen"} · {weekly ? `${weekly} h/Woche` : "Stunden offen"} · {days} Urlaubstage · {WEEKDAYS.filter((_, i) => workDays.includes(String(i + 1))).map((w) => w.slice(0, 2)).join(", ")}{minijob ? " · Minijob" : ""}{casual ? " · Aushilfe" : ""}{minor ? " · unter 18" : ""}</dd>
             {canRights && role !== "admin" && <><dt>Rechte</dt><dd>{Object.keys(ov).length ? `${Object.keys(ov).length} Abweichung(en) von der Rolle` : "wie Rolle"}</dd></>}
+            <dt>Personalbogen</dt><dd>{fbCheck?.missing.length ? <span className="neg">⚠ es fehlen noch: {fbCheck.missing.join(", ")}</span> : fbCheck ? "✓ vollständig" : "nicht ausgefüllt"}{fbCheck?.missing.length ? <><br /><span className="muted small">Kein Problem – im Willkommensschreiben kannst du anklicken, was {first} mitbringen soll.</span></> : null}</dd>
             <dt>Studio-Login</dt><dd>{[uid ? `NFC-Band${bandLabel ? ` (${bandLabel})` : ""}` : "", tpin ? "PIN" : ""].filter(Boolean).join(" + ") || "später"} · App immer</dd>
           </dl>
         )}
@@ -221,9 +271,9 @@ export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCr
         <div className="row wiz-nav">
           {pos > 0 && <Btn onClick={back}>‹ Zurück</Btn>}
           <span className="grow" />
-          {step === 5
+          {step === 6
             ? <Btn kind="primary" disabled={busy} onClick={create}>{busy ? "Lege an …" : "✓ Mitarbeiter/in anlegen"}</Btn>
-            : <Btn kind="primary" onClick={next}>{step === 4 && !uid && !tpin ? "Überspringen ›" : "Weiter ›"}</Btn>}
+            : <Btn kind="primary" onClick={next}>{step === 5 && !uid && !tpin ? "Überspringen ›" : "Weiter ›"}</Btn>}
         </div>
       </div>
     </Modal>
@@ -232,7 +282,14 @@ export default function MitarbeiterAssistent({ depts, defaultDays, onClose, onCr
 
 
 /** Willkommensschreiben zum Ausdrucken (öffnet ein eigenes Druckfenster). */
-export function WelcomeLetter({ name, email, pw, pin, onClose }: { name: string; email: string; pw: string; pin?: string; onClose: () => void }) {
+export function WelcomeLetter({ name, email, pw, pin, onClose, missingKeys: miss = [], bring, setBring }: {
+  name: string; email: string; pw: string; pin?: string; onClose: () => void;
+  missingKeys?: string[]; bring?: string[] | null; setBring?: (b: string[]) => void;
+}) {
+  const sel = bring ?? defaultBring(miss);
+  const [extra, setExtra] = useState("");
+  const toggle = (t: string) => setBring?.(sel.includes(t) ? sel.filter((x) => x !== t) : [...sel, t]);
+  const custom = sel.filter((t) => !BRING.some((b) => b.text === t));
   const { me } = useAuth();
   const company = useLoad(() => get<Record<string, string>>("/admin/settings").then((s) => s.company_name || "").catch(() => ""), []);
   const first = name.split(" ")[0];
@@ -256,6 +313,21 @@ export function WelcomeLetter({ name, email, pw, pin, onClose }: { name: string;
         <li>Mit E-Mail und Startpasswort anmelden.</li>
         <li>Beim ersten Anmelden legst du ein eigenes Passwort fest – das Startpasswort gilt danach nicht mehr.</li>
       </ol>
+      <div className="wl-bring">
+        <p><b>Bitte bring zu deinem ersten Arbeitstag mit:</b> <span className="wl-hint">(anklicken, was auf dem Brief stehen soll)</span></p>
+        <ul>
+          {[...BRING.map((b) => b.text), ...custom].map((t) => {
+            const isMissing = BRING.find((b) => b.text === t)?.keys.some((k) => miss.includes(k));
+            return (
+              <li key={t} className={sel.includes(t) ? "" : "wl-off"}>
+                <label><input type="checkbox" checked={sel.includes(t)} onChange={() => toggle(t)} /> {t}{isMissing && <span className="wl-miss"> fehlt noch</span>}</label>
+              </li>
+            );
+          })}
+        </ul>
+        <div className="wl-add"><input value={extra} placeholder="Eigener Punkt, z. B. Führungszeugnis" onChange={(e) => setExtra(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && extra.trim()) { setBring?.([...sel, extra.trim()]); setExtra(""); } }} />
+          <Btn disabled={!extra.trim()} onClick={() => { setBring?.([...sel, extra.trim()]); setExtra(""); }}>+ hinzufügen</Btn></div>
+      </div>
       <p><b>Stempeln im Studio:</b> NFC-Band an das Terminal am Empfang halten{pin ? " – oder ohne Band: Namen antippen und deine PIN eingeben" : ""}. 1× Kommen, 2× Pause, 3× Pause zurück. Unterwegs geht es auch in der App.</p>
       <p>Bei Fragen melde dich gern bei mir.</p>
       <p>Viele Grüße<br />{me?.name}<br />{firm}</p>
@@ -263,13 +335,17 @@ export function WelcomeLetter({ name, email, pw, pin, onClose }: { name: string;
     </>
   );
   const print = () => {
-    const el = document.getElementById("welcome-letter");
+    const src = document.getElementById("welcome-letter");
     const w = window.open("", "_blank", "width=800,height=1000");
-    if (!el || !w) return;
+    if (!src || !w) return;
+    const el = src.cloneNode(true) as HTMLElement;     // nur angeklickte Punkte drucken, ohne Kästchen und Hinweise
+    el.querySelectorAll(".wl-off, .wl-add, .wl-hint, .wl-miss").forEach((n) => n.remove());
+    el.querySelectorAll("input").forEach((n) => n.remove());
+    if (!el.querySelector(".wl-bring li")) el.querySelector(".wl-bring")?.remove();
     w.document.write(`<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Willkommen ${first}</title><style>
       body{font-family:Roboto,"Segoe UI",Arial,sans-serif;color:#1e2a30;margin:22mm 20mm;font-size:11.5pt;line-height:1.55}
       .wl-logo{max-height:56px;margin-bottom:12px}.wl-creds{border:2px dashed #9aa7ae;border-radius:10px;padding:10px 14px;margin:10px 0;display:grid;grid-template-columns:max-content 1fr;gap:4px 16px}
-      .wl-creds b{font-family:Consolas,monospace}</style></head><body>${el.innerHTML}</body></html>`);
+      .wl-creds b{font-family:Consolas,monospace}.wl-bring ul{list-style:disc;padding-left:22px;margin:4px 0 10px}</style></head><body>${el.innerHTML}</body></html>`);
     w.document.close();
     setTimeout(() => { w.focus(); w.print(); }, 400);   // kurz warten, bis das Logo geladen ist
   };
@@ -280,5 +356,48 @@ export function WelcomeLetter({ name, email, pw, pin, onClose }: { name: string;
         <div className="row"><Btn kind="primary" onClick={print}>🖨 Drucken</Btn><Btn onClick={onClose}>Schließen</Btn></div>
       </div>
     </Modal>
+  );
+}
+
+
+/** Personalfragebogen im Assistenten – alles abfragen, Fehlendes markieren. */
+function Fragebogen({ schema, values, onChange, check }: { schema: QSection[]; values: Record<string, string>; onChange: (v: Record<string, string>) => void; check: FbCheck | null }) {
+  const set = (k: string, v: string) => onChange({ ...values, [k]: v });
+  const hidden = (k: string) =>
+    (k === "befristet_bis" && values.befristet !== "ja") || (k === "gdb" && values.schwerbehindert !== "ja") ||
+    (k === "faktor" && values.steuerklasse !== "4") || (k === "rv_befreiung" && values.art !== "Minijob (geringfügig)") ||
+    (k === "kinder_unter_25" && values.elterneigenschaft !== "ja");
+  const missing = IMPORTANT.filter((k) => !String(values[k] ?? "").trim());
+  return (
+    <div className="stack">
+      <p className="muted small">Alles für die Lohnabrechnung. Was {missing.length ? "noch fehlt, ist markiert" : "nötig ist, ist da"} – fehlende Angaben sind kein Hindernis:
+        Am Ende kannst du im Willkommensschreiben anklicken, welche Unterlagen die Person mitbringen soll.</p>
+      {missing.length > 0 && <p className="notice">⚠ Es fehlen noch {missing.length} wichtige Angaben: {missing.map((k) => schema.flatMap((s) => s.fields).find((f) => f.key === k)?.label ?? k).join(", ")}</p>}
+      {(check?.hints ?? []).map((h) => <p key={h} className="notice">⚠ {h}</p>)}
+      {schema.map((sec, si) => {
+        const miss = sec.fields.filter((f) => IMPORTANT.includes(f.key) && !String(values[f.key] ?? "").trim()).length;
+        return (
+          <details key={sec.id} className="fb-sec" open={si === 0}>
+            <summary><b>{sec.title}</b> {miss > 0 ? <span className="badge warn">{miss} fehlt</span> : <span className="badge ok">✓</span>}</summary>
+            <div className="fb-grid">
+              {sec.fields.filter((f) => !hidden(f.key)).map((f) => {
+                const v = values[f.key] ?? "";
+                const need = IMPORTANT.includes(f.key) && !String(v).trim();
+                const input = f.type === "select"
+                  ? <select value={v} onChange={(e) => set(f.key, e.target.value)}><option value="">—</option>{f.options!.map((o) => <option key={o}>{o}</option>)}</select>
+                  : f.type === "combo" ? <ComboSelect value={v} options={f.options ?? []} placeholder={f.placeholder} onChange={(x) => set(f.key, x)} />
+                  : f.type === "textarea" ? <textarea rows={2} value={v} onChange={(e) => set(f.key, e.target.value)} />
+                  : <input type={f.type === "date" ? "date" : "text"} inputMode={f.type === "number" ? "decimal" : undefined} value={v} placeholder={f.placeholder} onChange={(e) => set(f.key, e.target.value)} />;
+                return (
+                  <div key={f.key} className={`${f.type === "textarea" ? "wide" : ""} ${need ? "fb-need" : ""}`}>
+                    <Field label={`${f.label}${f.sensitive ? " (freiwillig)" : ""}`} hint={need ? "fehlt noch" : undefined}>{input}</Field>
+                  </div>
+                );
+              })}
+            </div>
+          </details>
+        );
+      })}
+    </div>
   );
 }
