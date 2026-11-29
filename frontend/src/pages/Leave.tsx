@@ -351,17 +351,16 @@ function MeinUrlaub() {
             <ErrorBox error={mine.error} onRetry={mine.reload} />
             {(mine.data ?? []).length === 0 && !mine.loading && <Empty>Noch keine Anträge.</Empty>}
             {(mine.data ?? []).map((l) => (
-              <div className="list-item" key={l.id}>
-                <span><b>{fmtRange(l.start_date, l.end_date)}</b> <span className="muted">({tage(l.days)})</span><br />
-                  <span className="badge">{KIND_LABEL[l.kind] ?? l.kind}</span>
-                  {l.status === "pending" && <><br /><LiegtBei l={l} /></>}
-                  {l.decision_comment && <><br /><span className="muted small">{l.decision_comment}</span></>}
-                  <br /><button className="link small" onClick={() => setShowHist(showHist === l.id ? 0 : l.id)}>{showHist === l.id ? "Verlauf ausblenden" : "Verlauf"}</button>
-                  {showHist === l.id && <Verlauf id={l.id} />}</span>
-                <span className="row nowrap"><StatusBadge status={l.status} />
+              <div className="list-item antrag" key={l.id}>
+                <div className="antrag-top"><span><b>{fmtRange(l.start_date, l.end_date)}</b> <span className="muted">({tage(l.days)})</span></span><StatusBadge status={l.status} /></div>
+                <div className="antrag-meta"><span className="badge">{KIND_LABEL[l.kind] ?? l.kind}</span> <LiegtBei l={l} /></div>
+                {l.decision_comment && <p className="muted small">„{l.decision_comment}“</p>}
+                <div className="antrag-actions">
+                  <button className="link small" onClick={() => setShowHist(showHist === l.id ? 0 : l.id)}>{showHist === l.id ? "Verlauf ausblenden" : "Verlauf"}</button>
+                  {l.status === "approved" && can("shifts.view") && <Link className="small" to={`/plan?datum=${l.start_date}`}>Im Dienstplan →</Link>}
                   {(l.status === "pending" || l.status === "approved") && l.start_date > today && <Btn onClick={() => cancel(l.id)}>Stornieren</Btn>}
-                </span>
-                {l.status === "approved" && can("shifts.view") && <Link className="small" to={`/plan?datum=${l.start_date}`}>Im Dienstplan →</Link>}
+                </div>
+                {showHist === l.id && <Verlauf id={l.id} />}
               </div>
             ))}
           </Card>
@@ -478,8 +477,7 @@ export function Verlauf({ id }: { id: number }) {
           <li key={i} className={`v-${e.action}`}>
             <span className="v-ico" aria-hidden>{ICON[e.action] ?? "•"}</span>
             <span>
-              <b>{e.label}</b>{e.action === "forwarded" && e.to ? <> an <b>{e.to}</b></> : e.action === "created" && e.to ? <> · an <b>{e.to}</b></> : null}
-              {e.by && <span className="muted"> · {e.by}</span>}
+              <b>{e.label}</b>{e.by && <> von {e.by}</>}{e.to && (e.action === "forwarded" || e.action === "created") && <> → <b>{e.to}</b></>}
               {e.at && <span className="muted"> · {fmtDate(e.at)}</span>}
               {e.comment && <><br /><span className="muted small">„{e.comment}“</span></>}
             </span>

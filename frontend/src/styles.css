@@ -753,3 +753,10 @@ details.forward[open] summary { margin-bottom: .6rem; }
 .verlauf .v-approved .v-ico { background: color-mix(in srgb, var(--ok) 18%, transparent); }
 .verlauf .v-rejected .v-ico { background: color-mix(in srgb, var(--bad) 18%, transparent); color: var(--bad); }
 .verlauf .v-forwarded .v-ico { background: color-mix(in srgb, var(--info) 18%, transparent); color: var(--info); }
+.list-item.antrag { display: block; }
+.antrag-top { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.antrag-meta { margin-top: .3rem; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.antrag-meta .liegt-bei { margin: 0; }
+.antrag-actions { display: flex; align-items: center; gap: .9rem; margin-top: .4rem; flex-wrap: wrap; }
+.antrag-actions .btn { margin-left: auto; padding: .3rem .7rem; }
+.list-item.antrag .verlauf { margin-top: .5rem; }
