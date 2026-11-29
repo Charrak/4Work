@@ -22,6 +22,10 @@ export default function Swaps() {
   // Nur Anfragen, die ich auch annehmen darf (an alle oder gezielt an mich)
   const forMe = list.filter((s) => s.status === "open" && s.from_user_id !== me!.id && (s.to_user_id === null || s.to_user_id === me!.id));
   const mine = list.filter((s) => s.from_user_id === me!.id);
+  // Eine gemeinsame Liste: eigene laufende Anfragen + Anfragen von Kollegen, die ich übernehmen kann
+  const board = [...mine.filter((s) => s.status === "open" || s.status === "accepted"), ...forMe]
+    .sort((a, b) => a.shift_start.localeCompare(b.shift_start));
+  const history = mine.filter((s) => s.status !== "open" && s.status !== "accepted");
   const approvals = list.filter((s) => s.status === "accepted");
   const activeSwapShifts = new Set(list.filter((s) => s.status === "open" || s.status === "accepted").map((s) => s.shift_id));
   const myShifts = (open.data ?? []).filter((s) => s.user_id === me!.id && s.published && new Date(s.start) > now && !activeSwapShifts.has(s.id));
@@ -45,14 +49,23 @@ export default function Swaps() {
           ))}
         </Card>
       )}
-      <Card title="Kollegen suchen Ersatz">
-        {forMe.length === 0 && <Empty>Aktuell sucht niemand Ersatz.</Empty>}
-        {forMe.map((s) => (
-          <div className="list-item" key={s.id}>
-            <span><b>{when(s)}</b><br />{s.from_user_name}{s.to_user_id === me!.id && <> <span className="badge info">an dich</span></>}</span>
-            {can("swap.request") && <Btn kind="primary" onClick={() => act(() => post(`/swaps/${s.id}/accept`), "Angenommen – wartet auf Freigabe")}>Übernehmen</Btn>}
-          </div>
-        ))}
+      <Card title="Tauschbörse – Schichten suchen Ersatz">
+        {board.length === 0 && <Empty>Aktuell sucht niemand Ersatz. Eigene Schichten können Sie unten zum Tausch anbieten.</Empty>}
+        {board.map((s) => {
+          const own = s.from_user_id === me!.id;
+          return (
+            <div className={`list-item ${own ? "own" : ""}`} key={s.id}>
+              <span><b>{when(s)}</b><br />
+                {own
+                  ? <><span className="badge muted">Ihre Anfrage</span> {s.status === "accepted" ? `${s.to_user_name} übernimmt – wartet auf Freigabe` : s.to_user_name ? `an ${s.to_user_name}` : "an alle Kollegen"}</>
+                  : <>{s.from_user_name} sucht Ersatz{s.to_user_id === me!.id && <> <span className="badge info">an dich</span></>}</>}
+              </span>
+              {own
+                ? <span className="row"><StatusBadge status={s.status} /><Btn onClick={() => act(() => post(`/swaps/${s.id}/cancel`), "Storniert")}>Stornieren</Btn></span>
+                : can("swap.request") && <Btn kind="primary" onClick={() => act(() => post(`/swaps/${s.id}/accept`), "Angenommen – wartet auf Freigabe")}>Übernehmen</Btn>}
+            </div>
+          );
+        })}
       </Card>
       {can("swap.request") && (
         <Card title="Eigene Schicht zum Tausch anbieten">
@@ -65,17 +78,6 @@ export default function Swaps() {
           ))}
         </Card>
       )}
-      <Card title="Meine Tauschanfragen">
-        {mine.length === 0 && <Empty>Sie haben keine Tauschanfragen. Tippen Sie im Dienstplan auf Ihre Schicht, um einen Tausch anzufragen.</Empty>}
-        {mine.map((s) => (
-          <div className="list-item" key={s.id}>
-            <span><b>{when(s)}</b><br />{s.to_user_name ? `mit ${s.to_user_name}` : "an alle"}</span>
-            <span className="row"><StatusBadge status={s.status} />
-              {(s.status === "open" || s.status === "accepted") && <Btn onClick={() => act(() => post(`/swaps/${s.id}/cancel`), "Storniert")}>Stornieren</Btn>}
-            </span>
-          </div>
-        ))}
-      </Card>
       <Card title="Offene Schichten">
         {openShifts.length === 0 && <Empty>Es gibt keine offenen Schichten.</Empty>}
         {openShifts.map((s) => (
@@ -88,6 +90,17 @@ export default function Swaps() {
           </div>
         ))}
       </Card>
+      {history.length > 0 && (
+        <details className="card history">
+          <summary>Erledigte Tauschanfragen ({history.length})</summary>
+          {history.map((s) => (
+            <div className="list-item" key={s.id}>
+              <span><b>{when(s)}</b><br />{s.to_user_name ? `mit ${s.to_user_name}` : "an alle"}</span>
+              <StatusBadge status={s.status} />
+            </div>
+          ))}
+        </details>
+      )}
     </>
   );
 }
