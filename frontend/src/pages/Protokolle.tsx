@@ -42,7 +42,7 @@ export const ACTIONS: Record<string, string> = {
   "document.upload": "Dokument hochgeladen", "document.download": "Dokument heruntergeladen", "document.delete": "Dokument gelöscht",
   "role.update": "Rechte einer Rolle geändert", "settings.update": "Einstellungen geändert", "settings.logo": "Logo geändert",
   "backup.create": "Backup erstellt", "backup.download": "Backup heruntergeladen",
-  "report.export": "Bericht exportiert", "print": "Seite gedruckt",
+  "report.export": "Bericht exportiert", "print": "Ausdruck",
 };
 
 const GROUPS: [string, string][] = [
@@ -70,11 +70,25 @@ const utcToLocal = (v: string) => {
   return d.toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 };
 
+const PAGES: Record<string, string> = {
+  "/": "Startseite", "/plan": "Dienstplan", "/zeit": "Zeiterfassung / Stundenzettel", "/urlaub": "Urlaub", "/aufgaben": "Aufgaben",
+  "/berichte": "Berichte / Stundenübersicht", "/verwaltung": "Verwaltung", "/tausch": "Tausch", "/dokumente": "Dokumente", "/profil": "Profil",
+};
+/** Ausdruck: „/zeit Stundenzettel · Alle Mitarbeiter · …“. Ältere Einträge enthalten nur Seite und Fenstertitel. */
+export function printDetail(d: string): string {
+  const sp = d.indexOf(" ");
+  const path = sp < 0 ? d : d.slice(0, sp);
+  const info = sp < 0 ? "" : d.slice(sp + 1).trim();
+  const page = PAGES[path] ?? (path.startsWith("/personal/") ? "Personalakte" : path);
+  if (!info || (!info.includes("·") && !info.includes("→"))) return `${page} – Inhalt wurde bei diesem älteren Ausdruck noch nicht erfasst`;
+  return info;
+}
+
 /** „user=3 vorher: in=2026-11-28 23:30:00 approved=True“ → lesbarer Text mit Namen und deutscher Zeit. */
 export function prettyDetail(r: AuditRow): string {
   let d = (r.detail ?? "").trim();
   if (!d) return "";
-  if (r.action === "print") return `Seite ${d.split(" ")[0]}`;
+  if (r.action === "print") return printDetail(d);
   d = d.replace(/(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?)/g, (m) => utcToLocal(m));
   d = d.replace(/\buser=(\d+)/g, (_, id) => `Mitarbeiter: ${r.refs?.[id] ?? `#${id}`}`);
   d = d.replace(/\b(fields|felder)=([\w,]+)/g, (_, k, v: string) =>

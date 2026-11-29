@@ -1,3 +1,4 @@
+import { usePrintInfo } from "../printinfo";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { del, get, getBytes, post, put, uploadBytes, uploadFile } from "../api";
 import { fillPdf, openPdfTab, savePdf, type TplField } from "../pdf";
@@ -26,6 +27,7 @@ export function FragebogenTab({ userId, name }: { userId: number; name: string }
   const [error, setError] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const logo = useLogo();
+  usePrintInfo("Personalfragebogen mit Steuer-ID, SV-Nummer und Bankverbindung");
 
   useEffect(() => {
     if (rec.data) {
@@ -314,6 +316,7 @@ function ContractView({ userId, c, onBack, onEdit, onChanged }: {
   const [apply, setApply] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const draft = c.status === "entwurf";
+  usePrintInfo(`${c.kind_label} (${STATUS[c.status][0]}) ab ${fmtDate(c.start_date)} – Vertrag #${c.id}`);
   const blocks = useMemo(() => (c.text ?? "").split("\n"), [c.text]);
   const isPdf = !c.is_text;
   const [pdf, setPdf] = useState<Uint8Array | null>(null);

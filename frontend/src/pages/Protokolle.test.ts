@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseLog, prettyDetail, type AuditRow } from "./Protokolle";
+import { parseLog, prettyDetail, printDetail, type AuditRow } from "./Protokolle";
 
 const row = (action: string, detail: string, refs: Record<string, string> = {}): AuditRow =>
   ({ id: 1, user_id: 1, user_name: "Soufian", action, detail, ip: null, refs, created_at: "2026-11-29T09:48:00Z" });
@@ -32,5 +32,15 @@ describe("parseLog", () => {
     expect(e[0].level).toBe("ERROR");
     expect(e[0].more).toEqual(["Traceback (most recent call last):"]);
     expect(e[1].time?.toISOString()).toBe("2026-11-29T09:48:29.000Z");
+  });
+});
+
+describe("printDetail", () => {
+  it("zeigt den erfassten Inhalt des Ausdrucks", () => {
+    expect(printDetail("/zeit Stundenzettel · Alle Mitarbeiter · 15.11.–14.12.2026 · 2 Personen: Anna, Ben · 14 Stempelungen"))
+      .toBe("Stundenzettel · Alle Mitarbeiter · 15.11.–14.12.2026 · 2 Personen: Anna, Ben · 14 Stempelungen");
+  });
+  it("kennzeichnet ältere Einträge ohne Inhaltsangabe", () => {
+    expect(printDetail("/zeit physio & fit Dienstplan")).toBe("Zeiterfassung / Stundenzettel – Inhalt wurde bei diesem älteren Ausdruck noch nicht erfasst");
   });
 });

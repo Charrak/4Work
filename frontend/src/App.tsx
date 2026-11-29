@@ -1,3 +1,4 @@
+import { currentPrintInfo } from "./printinfo";
 import { ReactNode, useEffect, useState } from "react";
 import { Navigate, NavLink, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { post, queueLength } from "./api";
@@ -158,7 +159,7 @@ function PrintGuard({ name }: { name: string }) {
   useEffect(() => {
     const h = () => {
       setAt(new Date());
-      post("/print-log", { page: loc.pathname, detail: document.title }).catch(() => { /* offline: Druck trotzdem erlauben */ });
+      post("/print-log", { page: loc.pathname, detail: currentPrintInfo() || document.title }).catch(() => { /* offline: Druck trotzdem erlauben */ });
     };
     window.addEventListener("beforeprint", h);
     return () => window.removeEventListener("beforeprint", h);

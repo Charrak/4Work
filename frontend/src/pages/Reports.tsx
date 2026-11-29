@@ -1,3 +1,4 @@
+import { count, nameList, usePrintInfo } from "../printinfo";
 import { Fragment, useMemo, useState } from "react";
 import { get } from "../api";
 import { useAuth } from "../context";
@@ -108,6 +109,7 @@ export default function Reports() {
   const isOn = (id: number) => selected === null || selected.has(id);
   const csvHref = valid ? `/api/reports/payroll.csv?${q}` : undefined;
   const deptName = dept === "" ? "" : depts.data?.find((d) => d.id === dept)?.name ?? "";
+  usePrintInfo(`Stundenübersicht · ${fmtPeriod(period)}${deptName ? ` · ${deptName}` : ""} · ${count(rows.length, "Person", "Personen")}: ${nameList(rows.map((r) => r.name))}${rep.data?.wages_visible ? " · mit Lohnangaben" : ""}`);
 
   return (
     <>
