@@ -653,3 +653,13 @@ details.card.history summary { cursor: pointer; font-weight: 500; padding: .2rem
 /* Listen: lange Wörter umbrechen statt über den Rand laufen; Zeilenumbrüche in Notizen erhalten */
 .list-item > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .list-item .note { white-space: pre-line; }
+
+/* ---------- Protokolle ---------- */
+.log-filter { flex-wrap: wrap; gap: .8rem; margin-bottom: .8rem; }
+.log-filter .field { min-width: 160px; }
+.log-day h3 { font-size: 1rem; font-weight: 600; margin: 1.2rem 0 .4rem; color: var(--teal, #2b6a74); }
+.log-table td.num { white-space: nowrap; width: 1%; }
+.log-table tr.log-warn td { background: #fff4f2; }
+.log-table tr.log-quiet td { color: var(--muted); }
+.log-ok { background: #eaf6ee; border: 1px solid #b9e0c5; color: #1d6b37; border-radius: 6px; padding: .6rem .9rem; font-weight: 500; }
+.log-pre { white-space: pre-wrap; font-size: .75rem; max-height: 300px; overflow: auto; background: #f6f7f8; padding: .5rem; border-radius: 4px; }

@@ -1,6 +1,7 @@
+import re
 import shutil
 import time
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
@@ -29,15 +30,33 @@ ALLOWED_SETTINGS = {"company_name": 200, "timezone": 64, "default_vacation_days"
 @router.get("/audit")
 def audit_log(limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0),
               action: Optional[str] = None, user_id: Optional[int] = None,
+              since: Optional[date] = None, until: Optional[date] = None,
               user: User = Depends(require("admin.audit")), db: Session = Depends(get_db)):
+    """Aktionsprotokoll. Liefert zusätzlich den Namen der handelnden Person (user_name) und
+    die Namen der im Detail genannten Mitarbeiter (refs: {"3": "Anna Muster"})."""
     q = select(AuditLog).where(AuditLog.tenant_id == user.tenant_id)
     if action:
         q = q.where(AuditLog.action.like(f"{action}%"))
     if user_id:
         q = q.where(AuditLog.user_id == user_id)
+    if since:
+        q = q.where(AuditLog.created_at >= datetime.combine(since, datetime.min.time()) - timedelta(hours=14))
+    if until:
+        q = q.where(AuditLog.created_at < datetime.combine(until + timedelta(days=1), datetime.min.time()) + timedelta(hours=14))
     rows = db.scalars(q.order_by(AuditLog.id.desc()).limit(limit).offset(offset)).all()
-    return [{"id": r.id, "user_id": r.user_id, "action": r.action, "detail": r.detail, "ip": r.ip,
-             "created_at": r.created_at.isoformat() + "Z"} for r in rows]
+    ids = {r.user_id for r in rows if r.user_id}
+    for r in rows:
+        ids |= {int(m) for m in re.findall(r"\buser=(\d+)", r.detail or "")}
+    names = {u.id: u.name for u in db.scalars(select(User).where(User.id.in_(ids or {0}),
+                                                                User.tenant_id == user.tenant_id))}
+    out = []
+    for r in rows:
+        refs = {str(i): names.get(i, "gelöschter Mitarbeiter")
+                for i in {int(m) for m in re.findall(r"\buser=(\d+)", r.detail or "")}}
+        out.append({"id": r.id, "user_id": r.user_id, "user_name": names.get(r.user_id) if r.user_id else None,
+                    "action": r.action, "detail": r.detail, "ip": r.ip, "refs": refs,
+                    "created_at": r.created_at.isoformat() + "Z"})
+    return out
 
 
 @router.get("/settings")
