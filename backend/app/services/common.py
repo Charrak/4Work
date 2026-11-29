@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from ..hub import hub
-from ..models import (Department, LeaveRequest, PushSubscription, RolePermission, Shift, User)
+from ..models import (Department, LeaveRequest, PushSubscription, RolePermission, Shift, User, UserPermission)
 from ..permissions import ALL_PERMISSIONS, DEFAULT_ROLE_PERMISSIONS
 from . import push
 
@@ -13,9 +13,18 @@ from . import push
 def permissions_for(db, user: User) -> set[str]:
     if user.role == "admin":
         return set(ALL_PERMISSIONS)
-    rows = db.scalars(select(RolePermission.permission).where(
-        RolePermission.tenant_id == user.tenant_id, RolePermission.role == user.role)).all()
-    return set(rows)
+    rows = set(db.scalars(select(RolePermission.permission).where(
+        RolePermission.tenant_id == user.tenant_id, RolePermission.role == user.role)).all())
+    # Feinere Rechte pro Person: zusätzlich erlauben oder trotz Rolle verbieten
+    for perm, allow in db.execute(select(UserPermission.permission, UserPermission.allow).where(
+            UserPermission.user_id == user.id)).all():
+        if perm not in ALL_PERMISSIONS:
+            continue
+        if allow:
+            rows.add(perm)
+        else:
+            rows.discard(perm)
+    return rows
 
 
 def seed_role_permissions(db, tenant_id: int) -> None:

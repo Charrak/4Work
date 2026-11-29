@@ -33,6 +33,9 @@ interface AuthState {
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
+  /** Admin-Vorschau: App so ansehen, wie eine andere Rolle sie sieht (nur Anzeige, Server-Rechte bleiben) */
+  viewAs: string | null;
+  setViewAs: (role: string | null) => Promise<void>;
 }
 const AuthCtx = createContext<AuthState>(null as unknown as AuthState);
 export const useAuth = () => useContext(AuthCtx);
@@ -79,20 +82,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = async () => {
     try { await post("/auth/logout"); } catch { /* egal */ }
     try { navigator.serviceWorker?.controller?.postMessage("clear-api-cache"); const keys = await caches.keys(); await Promise.all(keys.filter((k) => k.startsWith("api-")).map((k) => caches.delete(k))); } catch { /* egal */ }
+    sessionStorage.removeItem("viewAs");
     const dropped = clearQueue();
     if (dropped) toast(`${dropped} nicht gesendete Aktion(en) wurden beim Abmelden verworfen.`, "error");
     setMe(null);
   };
-  const can = (perm: string) => !!me && me.permissions.includes(perm);
+  const [viewAs, setViewAsRaw] = useState<string | null>(() => sessionStorage.getItem("viewAs"));
+  const [rolePerms, setRolePerms] = useState<string[] | null>(null);
+  const setViewAs = async (role: string | null) => {
+    if (!role || role === "admin") { sessionStorage.removeItem("viewAs"); setViewAsRaw(null); setRolePerms(null); return; }
+    const r = await get<{ roles: Record<string, string[]> }>("/roles");
+    setRolePerms(r.roles[role] ?? []);
+    sessionStorage.setItem("viewAs", role); setViewAsRaw(role);
+  };
+  useEffect(() => {
+    if (me?.role === "admin" && viewAs && !rolePerms) setViewAs(viewAs).catch(() => setViewAs(null));
+    if (me && me.role !== "admin" && viewAs) setViewAs(null);
+  }, [me?.id]);
+  const previewing = me?.role === "admin" && !!viewAs && !!rolePerms;
+  const can = (perm: string) => !!me && (previewing ? rolePerms!.includes(perm) : me.permissions.includes(perm));
 
-  return <AuthCtx.Provider value={{ me, can, login, logout, refresh }}>{children}</AuthCtx.Provider>;
+  return <AuthCtx.Provider value={{ me, can, login, logout, refresh, viewAs: previewing ? viewAs : null, setViewAs }}>{children}</AuthCtx.Provider>;
 }
 
 // ---------- Theme ----------
 export function useTheme(): [string, () => void] {
   const [theme, setTheme] = useState<string>(() => localStorage.getItem("theme") || "auto");
   useEffect(() => {
-    if (theme === "auto") document.documentElement.removeAttribute("data-theme");
+    // Mit Expert-Design ist die App immer hell (sonnig)
+    if (document.documentElement.hasAttribute("data-design")) document.documentElement.setAttribute("data-theme", "light");
+    else if (theme === "auto") document.documentElement.removeAttribute("data-theme");
     else document.documentElement.setAttribute("data-theme", theme);
     localStorage.setItem("theme", theme);
   }, [theme]);

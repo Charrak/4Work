@@ -100,6 +100,8 @@ export default function Schedule() {
   // Link aus der Urlaubsverwaltung: /plan?datum=JJJJ-MM-TT öffnet die passende Woche
   const linked = /^\d{4}-\d{2}-\d{2}$/.test(params.get("datum") ?? "") ? new Date(`${params.get("datum")}T12:00`) : null;
   const [view, setView] = useState<"week" | "day">(narrow ? "day" : "week");
+  const [asList, setAsList] = useState(() => localStorage.getItem("plan.list") === "1");
+  useEffect(() => { try { localStorage.setItem("plan.list", asList ? "1" : "0"); } catch { /* egal */ } }, [asList]);
   const [anchor, setAnchor] = useState(() => { const d = linked ?? new Date(); return narrow ? d : startOfWeek(d); });
   const [dept, setDept] = useState<number | "">("");
   const [hidden, setHidden] = useState<number[]>(readHidden);
@@ -257,10 +259,11 @@ export default function Schedule() {
           {manage && !sideOpen && <button className="btn primary small" onClick={newShift}>＋ Schicht</button>}
           <span className="grow" />
           <div className="seg" role="group" aria-label="Ansicht">
-            <button type="button" className={view === "week" ? "on" : ""} onClick={() => { setView("week"); setAnchor(startOfWeek(start)); }}>Woche</button>
-            <button type="button" className={view === "day" ? "on" : ""} onClick={() => { setView("day"); setAnchor(ymd(startOfWeek(new Date())) === ymd(start) ? new Date() : start); }}>Tag</button>
+            <button type="button" className={view === "week" && !asList ? "on" : ""} onClick={() => { setAsList(false); setView("week"); setAnchor(startOfWeek(start)); }}>Woche</button>
+            <button type="button" className={view === "day" && !asList ? "on" : ""} onClick={() => { setAsList(false); setView("day"); setAnchor(ymd(startOfWeek(new Date())) === ymd(start) ? new Date() : start); }}>Tag</button>
+            <button type="button" className={asList ? "on" : ""} title="Liste nach Uhrzeit mit Details – gut zum Drucken" onClick={() => setAsList(true)}>Liste</button>
           </div>
-          <button className="btn small" onClick={() => window.print()} title="Drucken" aria-label="Drucken">🖨</button>
+          <button className="btn small" onClick={() => window.print()} title={asList ? "Liste drucken" : "Kalender drucken (für die Liste mit allen Details: Ansicht „Liste“)"} aria-label="Drucken">🖨</button>
           {manage && <button className={`btn small ${marking ? "on-toggle" : ""}`} aria-pressed={marking} onClick={() => (marking ? stopMarking() : setMarking(true))} title="Mehrere Schichten markieren, um sie zu kopieren oder über mehrere Wochen zu planen">☑ Markieren</button>}
           {manage && <Btn onClick={publish} kind={drafts ? "primary" : undefined}>Veröffentlichen{drafts ? ` (${drafts})` : ""}</Btn>}
           {(manage || can("availability.manage")) && (
@@ -282,7 +285,9 @@ export default function Schedule() {
         {shifts.loading && !shifts.data && <Spinner />}
         {columns.length === 0 && !shifts.loading && <p className="muted pad">Keine Mitarbeiter ausgewählt.</p>}
 
-        {columns.length > 0 && (
+        {asList && <PlanList days={days} shifts={list.filter((x) => x.user_id === null || shown.some((p) => p.id === x.user_id))} absences={abs.data ?? []}
+          people={shown} deptName={deptName} onOpen={(x) => (marking ? toggleMark(x) : setEdit({ shift: x }))} />}
+        {columns.length > 0 && !asList && (
           <div className="cal-scroll">
             <div className="cal-grid" style={{ gridTemplateColumns: `56px repeat(${days.length * columns.length}, minmax(${view === "day" ? 150 : 104}px, 1fr))` }}>
               {/* Kopf: Tage */}
@@ -298,7 +303,10 @@ export default function Schedule() {
               )))}
               {/* Zeitachse */}
               <div className="cal-times" style={{ height }}>
-                {hours.map((h) => <div key={h} style={{ top: (h - minM) * PPM }}>{hm2(h)}</div>)}
+                {hours.map((h) => {
+                  const n = view === "day" ? new Set(list.filter((x) => x.user_id !== null && minutesOfDay(x.start, days[0]) < h + 60 && minutesOfDay(x.end, days[0]) > h).map((x) => x.user_id)).size : 0;
+                  return <div key={h} style={{ top: (h - minM) * PPM }}>{hm2(h)}{n > 0 && <small className="staff" title={`${n} ${n === 1 ? "Person" : "Personen"} im Dienst`}>👤{n}</small>}</div>;
+                })}
               </div>
               {/* Spalten mit Schichten */}
               {days.flatMap((d) => columns.map((p, ci) => {
@@ -666,5 +674,56 @@ function ShiftModal({ shift, day, blank, preset, depts, users, manage, defaultDe
         </div>
       </div>
     </Modal>
+  );
+}
+
+
+/** Liste nach Uhrzeit (Bildschirm und Druck): je Tag alle Schichten mit Dauer, Pause, Abteilung, Notiz – plus Abwesenheiten und Wochenstunden. */
+function PlanList({ days, shifts, absences, people, deptName, onOpen }: {
+  days: Date[]; shifts: Shift[]; absences: Absence[]; people: Person[]; deptName: (id: number) => string; onOpen: (s: Shift) => void;
+}) {
+  const net = (x: Shift) => Math.max(0, (new Date(x.end).getTime() - new Date(x.start).getTime()) / 60000 - x.break_minutes);
+  const hh = (m: number) => `${Math.floor(m / 60)}:${String(Math.round(m % 60)).padStart(2, "0")}`;
+  const totals = new Map<number, { name: string; n: number; min: number }>();
+  for (const x of shifts) if (x.user_id) {
+    const t = totals.get(x.user_id) ?? { name: x.user_name ?? "", n: 0, min: 0 };
+    t.n++; t.min += net(x); totals.set(x.user_id, t);
+  }
+  return (
+    <div className="plan-list">
+      {days.map((d) => {
+        const items = shifts.filter((x) => ymd(new Date(x.start)) === ymd(d)).sort((a, b) => a.start.localeCompare(b.start) || (a.user_name ?? "").localeCompare(b.user_name ?? ""));
+        const away = absences.filter((a) => a.start_date <= ymd(d) && a.end_date >= ymd(d) && people.some((p) => p.id === a.user_id));
+        const sum = items.filter((x) => x.user_id).reduce((m, x) => m + net(x), 0);
+        return (
+          <section key={ymd(d)} className="pl-day">
+            <h3>{DAY_NAMES[(d.getDay() + 6) % 7]}, {fmtDate(d)} <span className="muted small">· {items.length} {items.length === 1 ? "Schicht" : "Schichten"}{sum ? ` · ${hh(sum)} h` : ""}</span></h3>
+            {away.length > 0 && <p className="pl-away">🌴 Abwesend: {away.map((a) => `${a.user_name} (${a.kind === "absent" ? "abwesend" : KIND_LABEL[a.kind] ?? a.kind})`).join(", ")}</p>}
+            {items.length === 0 ? <p className="muted small">Keine Schichten.</p> : (
+              <table className="pl-table">
+                <thead><tr><th>Uhrzeit</th><th>Dauer</th><th>Person</th><th>Abteilung</th><th>Pause</th><th>Notiz / Status</th></tr></thead>
+                <tbody>{items.map((x) => (
+                  <tr key={x.id} className={`${x.user_id === null ? "open" : ""} ${x.published ? "" : "draft"}`} onClick={() => onOpen(x)}>
+                    <td className="pl-time">{fmtTime(x.start)}–{fmtTime(x.end)}</td>
+                    <td className="num">{hh(net(x))} h</td>
+                    <td><b>{x.user_name ?? "— offen —"}</b></td>
+                    <td>{deptName(x.department_id)}</td>
+                    <td className="num">{x.break_minutes ? `${x.break_minutes} min` : "–"}</td>
+                    <td>{[x.note, x.published ? "" : "Entwurf", x.change_pending ? "Änderung angefragt" : "", x.pending_claims ? `${x.pending_claims} Anfrage(n)` : ""].filter(Boolean).join(" · ")}</td>
+                  </tr>))}</tbody>
+              </table>
+            )}
+          </section>
+        );
+      })}
+      {totals.size > 0 && days.length > 1 && (
+        <section className="pl-day pl-sum">
+          <h3>Wochenstunden</h3>
+          <table className="pl-table"><thead><tr><th>Person</th><th className="num">Schichten</th><th className="num">Stunden (ohne Pause)</th></tr></thead>
+            <tbody>{[...totals.values()].sort((a, b) => a.name.localeCompare(b.name, "de")).map((t) => <tr key={t.name}><td>{t.name}</td><td className="num">{t.n}</td><td className="num">{hh(t.min)} h</td></tr>)}</tbody>
+          </table>
+        </section>
+      )}
+    </div>
   );
 }

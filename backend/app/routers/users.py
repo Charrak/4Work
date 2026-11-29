@@ -3,6 +3,7 @@ import secrets
 from datetime import date
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -298,6 +299,11 @@ def delete_user(user_id: int, request: Request, delete_documents: bool = False,
     target.token_version += 1
     target.departments = []
     target.deleted_at = now
+    from ..models import NfcTag, UserPermission
+    for t in db.scalars(select(NfcTag).where(NfcTag.user_id == target.id)).all():
+        db.delete(t)
+    for up in db.scalars(select(UserPermission).where(UserPermission.user_id == target.id)).all():
+        db.delete(up)
     db.execute(delete(Message).where(Message.user_id == target.id))
     db.execute(delete(Availability).where(Availability.user_id == target.id))
     # Offene Aufgaben dieser Person werden frei (gehen an die Abteilung bzw. alle); erledigte bleiben für die Statistik (Name anonymisiert)
@@ -438,3 +444,46 @@ def delete_department(dept_id: int, request: Request, user: User = Depends(requi
     db.delete(d)
     audit(db, user, "department.delete", f"department={dept_id}", request)
     db.commit()
+
+
+# ---------- Rechte pro Person ----------
+class OverridesIn(BaseModel):
+    overrides: dict[str, bool] = {}
+
+
+@router.get("/{user_id}/rechte")
+def get_user_rights(user_id: int, user: User = Depends(require("roles.manage")), db: Session = Depends(get_db)):
+    from ..models import UserPermission
+    target = get_user_or_404(db, user.tenant_id, user_id)
+    role_perms = sorted(ALL_PERMISSIONS) if target.role == "admin" else sorted(db.scalars(select(RolePermission.permission).where(
+        RolePermission.tenant_id == user.tenant_id, RolePermission.role == target.role)).all())
+    ov = {p: a for p, a in db.execute(select(UserPermission.permission, UserPermission.allow).where(
+        UserPermission.user_id == target.id)).all()}
+    return {"user_id": target.id, "role": target.role, "role_permissions": role_perms, "overrides": ov,
+            "effective": sorted(permissions_for(db, target)), "permissions": ALL_PERMISSIONS}
+
+
+@router.put("/{user_id}/rechte")
+def set_user_rights(user_id: int, body: OverridesIn, request: Request, user: User = Depends(require("roles.manage")),
+                    db: Session = Depends(get_db)):
+    from ..models import UserPermission
+    target = get_user_or_404(db, user.tenant_id, user_id)
+    if target.role == "admin":
+        raise HTTPException(422, "Administratoren haben immer alle Rechte")
+    unknown = set(body.overrides) - set(ALL_PERMISSIONS)
+    if unknown:
+        raise HTTPException(422, f"Unbekannte Berechtigungen: {', '.join(sorted(unknown))}")
+    if user.role != "admin":
+        own = permissions_for(db, user)
+        extra = {p for p, a in body.overrides.items() if a and p not in own}
+        if extra:
+            raise HTTPException(403, f"Sie dürfen nur Rechte vergeben, die Sie selbst haben ({', '.join(sorted(extra))})")
+        if target.id == user.id:
+            raise HTTPException(403, "Eigene Rechte kann nur ein Administrator ändern")
+    db.execute(delete(UserPermission).where(UserPermission.user_id == target.id))
+    for p, allow in sorted(body.overrides.items()):
+        db.add(UserPermission(user_id=target.id, tenant_id=user.tenant_id, permission=p, allow=bool(allow)))
+    audit(db, user, "user.rights", f"user={target.id} " + ",".join(f"{'+' if a else '-'}{p}" for p, a in sorted(body.overrides.items()))[:380], request)
+    db.commit()
+    changed(user.tenant_id, "users")
+    return get_user_rights(target.id, user, db)

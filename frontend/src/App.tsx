@@ -5,6 +5,11 @@ import { post, queueLength } from "./api";
 import { useLogo } from "./branding";
 import { AuthProvider, ToastProvider, useAuth, useTheme } from "./context";
 import { useOnline } from "./hooks";
+import { useDesign } from "./design";
+import DesignPage from "./pages/DesignPage";
+import HelpBuddy from "./HelpBuddy";
+import TerminalPage from "./pages/TerminalPage";
+import { ROLE_LABEL } from "./types";
 import { Spinner } from "./ui";
 import { Login, ResetConfirm, ResetRequest } from "./pages/Login";
 import Dashboard from "./pages/Dashboard";
@@ -50,8 +55,9 @@ function Protected() {
 }
 
 function Layout() {
-  const { me, can, logout } = useAuth();
+  const { me, can, logout, viewAs, setViewAs } = useAuth();
   const [theme, nextTheme] = useTheme();
+  const design = useDesign(!!me);
   const manage = can("users.manage") || can("settings.manage") || can("admin.audit") || can("admin.backup") || can("roles.manage") || can("contracts.templates");
   const items: { to: string; label: string; icon: string; show: boolean; mobile: boolean }[] = [
     { to: "/", label: "Start", icon: "🏠", show: true, mobile: true },
@@ -87,10 +93,20 @@ function Layout() {
         <div className="topbar-right">
           <Dropdown align="right" label={<><span className="avatar" aria-hidden>{initials}</span><span className="sr-only">Benutzermenü</span></>}
             items={[
-              { header: me!.name },
+              { custom: <div className="dd-who"><span className="avatar" aria-hidden>{initials}</span><span><b>{me!.name}</b><br /><small>{ROLE_LABEL[me!.role]}{viewAs ? ` · Ansicht: ${ROLE_LABEL[viewAs as keyof typeof ROLE_LABEL]}` : ""}</small></span></div> },
+              ...(me!.role === "admin" ? [
+                { custom: <div className="dd-sub">Ansicht als</div> },
+                ...(["admin", "mitarbeiter", "benutzer"] as const).map((r) => ({
+                  onClick: () => { setViewAs(r).catch(() => undefined); },
+                  label: <span className="dd-role">{ROLE_LABEL[r]}{(viewAs ?? "admin") === r && <span className="chk">✓</span>}</span>,
+                })),
+                { custom: <div className="dd-sub">Konto</div> },
+              ] : []),
               { to: "/profil", label: "Profil & Passwort" },
               { to: "/datenschutz", label: "Datenschutz" },
-              { onClick: nextTheme, label: `${themeIcon} Darstellung: ${themeLabel}` },
+              ...(can("design.expert") ? [{ to: "/design", label: "🎨 Expert-Design" }] : []),
+              design ? { onClick: () => undefined, label: "☀️ Darstellung: sonnig (Design)" } : { onClick: nextTheme, label: `${themeIcon} Darstellung: ${themeLabel}` },
+              { onClick: () => window.dispatchEvent(new Event("hanti-open")), label: "❓ Hilfe (Hanti)" },
               { onClick: () => { if (window.confirm("Wirklich abmelden?")) logout(); }, label: "Abmelden" },
             ]} />
         </div>
@@ -98,10 +114,17 @@ function Layout() {
       <header className="mobilebar">
         <img src="/icons/icon-192.png" alt="" />
         <b className="grow">Dienstplan</b>
-        <button className="icon" onClick={nextTheme} aria-label={`Darstellung: ${themeLabel}`} style={{ color: "#fff" }}>{themeIcon}</button>
+        {!design && <button className="icon" onClick={nextTheme} aria-label={`Darstellung: ${themeLabel}`} style={{ color: "#fff" }}>{themeIcon}</button>}
         <NavLink to="/profil" className="avatar" aria-label="Profil">{initials}</NavLink>
       </header>
+      {viewAs && (
+        <div className="viewas-bar no-print" role="status">
+          👀 Vorschau: So sieht ein/e <b>{ROLE_LABEL[viewAs as keyof typeof ROLE_LABEL]}</b> die App. Nur Anzeige – deine Admin-Rechte bleiben.
+          <button className="btn small" onClick={() => setViewAs(null)}>Zurück zur Admin-Ansicht</button>
+        </div>
+      )}
       <main className="content"><Outlet /></main>
+      <HelpBuddy />
       <PrintGuard name={me!.name} />
       <nav className="tabbar" aria-label="Hauptnavigation">
         {visible.filter((i) => i.mobile).map((i) => (
@@ -115,7 +138,7 @@ function Layout() {
   );
 }
 
-type DDItem = { to?: string; label?: ReactNode; onClick?: () => void; header?: string };
+type DDItem = { to?: string; label?: ReactNode; onClick?: () => void; header?: string; custom?: ReactNode };
 
 /** Aufklappmenü in der oberen Leiste (schließt bei Klick daneben, Escape oder Seitenwechsel). */
 function Dropdown({ label, items, align = "left" }: { label: ReactNode; items: DDItem[]; align?: "left" | "right" }) {
@@ -138,7 +161,9 @@ function Dropdown({ label, items, align = "left" }: { label: ReactNode; items: D
       </button>
       {open && (
         <div className="dd-menu" role="menu">
-          {items.map((i, n) => i.header
+          {items.map((i, n) => i.custom
+            ? <div key={n}>{i.custom}</div>
+            : i.header
             ? <div key={n} className="dd-head">{i.header}</div>
             : i.to
               ? <NavLink key={n} to={i.to} role="menuitem">{i.label}</NavLink>
@@ -185,6 +210,7 @@ export default function App() {
         <OfflineBanner />
         <Routes>
           <Route path="/login" element={<Login />} />
+          <Route path="/terminal" element={<TerminalPage />} />
           <Route path="/passwort-vergessen" element={<ResetRequest />} />
           <Route path="/passwort-zuruecksetzen" element={<ResetConfirm />} />
           <Route element={<Protected />}>
@@ -204,6 +230,7 @@ export default function App() {
             <Route path="/datenschutz" element={<Privacy />} />
             <Route path="/mehr" element={<More />} />
             <Route path="/profil" element={<Profile />} />
+            <Route path="/design" element={<Guard perm={["design.expert"]}><DesignPage /></Guard>} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
