@@ -12,11 +12,11 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import get_current_user, require
-from ..models import LeaveAdjustment, LeaveRequest, Shift, User
+from ..models import LeaveAdjustment, LeaveRequest, Shift, SwapRequest, User
 from ..schemas import AbsenceOut, LeaveBalance, LeaveCreate, LeaveDecision, LeaveOut
 from ..services.audit import audit
 from ..services.common import changed, get_user_or_404, notify_users, permissions_for
-from ..utils import parse_work_days, to_local, workdays
+from ..utils import local_tz, parse_work_days, to_local, workdays
 
 router = APIRouter(prefix="/api/leave", tags=["leave"])
 
@@ -120,6 +120,30 @@ def list_leave(all: bool = False, status: Optional[str] = None, start: Optional[
 WD = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
 
 
+def _utc_midnight(d: date) -> datetime:
+    """Mitternacht (deutsche Zeit) als naive UTC-Zeit."""
+    from datetime import timezone
+    return datetime.combine(d, datetime.min.time(), tzinfo=local_tz()).astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def release_shifts(db: Session, r: LeaveRequest) -> list[Shift]:
+    """Genehmigte Abwesenheit in den Dienstplan übertragen: Schichten der Person im Zeitraum werden
+    zu offenen Schichten (Ersatz kann sich melden), offene Tauschanfragen dazu werden zurückgezogen."""
+    a, b = _utc_midnight(r.start_date), _utc_midnight(r.end_date + timedelta(days=1))
+    rows = list(db.scalars(select(Shift).where(Shift.tenant_id == r.tenant_id, Shift.user_id == r.user_id,
+                                               Shift.start < b, Shift.end > a)).all())
+    label = KIND_DE.get(r.kind, "Abwesenheit")
+    for s in rows:
+        s.user_id = None
+        hint = f"frei durch {label}"
+        s.note = (f"{s.note} · {hint}" if s.note and hint not in s.note else (s.note or hint))[:500]
+    if rows:
+        for sw in db.scalars(select(SwapRequest).where(SwapRequest.shift_id.in_([s.id for s in rows]),
+                                                        SwapRequest.status.in_(("open", "accepted")))).all():
+            sw.status = "cancelled"
+    return rows
+
+
 def _no_workday_msg(work_days: str, a: date, b: date) -> str:
     wd = sorted(parse_work_days(work_days))
     plan = ", ".join(WD[i] for i in wd)
@@ -166,7 +190,7 @@ def absences(start: date, end: date, user: User = Depends(require("shifts.view")
             continue
         shown = r.kind if (manage or u.id == user.id) else "absent"
         out.append(AbsenceOut(user_id=u.id, user_name=u.name, start_date=r.start_date,
-                              end_date=r.end_date, kind=shown))
+                              end_date=r.end_date, kind=shown, leave_id=r.id if (manage or u.id == user.id) else None))
     return out
 
 
@@ -183,15 +207,21 @@ def decide(leave_id: int, body: LeaveDecision, request: Request,
     r.status = "approved" if body.approve else "rejected"
     r.decided_by = user.id
     r.decision_comment = body.comment
-    audit(db, user, "leave.decide", f"leave={r.id} approve={body.approve}", request)
+    released = release_shifts(db, r) if body.approve else []
+    audit(db, user, "leave.decide", f"leave={r.id} approve={body.approve}"
+          + (f" schichten_frei={','.join(str(s.id) for s in released)}" if released else ""), request)
     db.commit()
     changed(user.tenant_id, "leave")
+    if released:
+        changed(user.tenant_id, "shifts")
     notify_users(db, user.tenant_id, [r.user_id],
                  "Urlaub genehmigt" if body.approve else "Urlaub abgelehnt",
                  f"Dein Urlaub {r.start_date:%d.%m.%Y} bis {r.end_date:%d.%m.%Y} wurde "
                  f"{'genehmigt' if body.approve else 'abgelehnt'}.")
     _u = db.get(User, r.user_id)
-    return _out(db, r, _u.name, _u.work_days)
+    out = _out(db, r, _u.name, _u.work_days)
+    out.released_shifts = len(released)
+    return out
 
 
 @router.post("/{leave_id}/cancel", response_model=LeaveOut)
