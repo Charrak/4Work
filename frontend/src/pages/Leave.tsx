@@ -14,6 +14,7 @@ interface Buchung { id: number; year: number; days: number; reason: string; part
 const STATUS_LABEL: Record<string, string> = { pending: "beantragt", approved: "genehmigt", rejected: "abgelehnt", cancelled: "storniert" };
 const pct = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 100) : 0);
 const tage = (n: number) => `${n} ${Math.abs(n) === 1 ? "Tag" : "Tage"}`;
+export const fmtRange = (a: string, b: string) => (a === b ? fmtDate(a) : `${fmtDate(a)} – ${fmtDate(b)}`);
 const toCal = (l: LeaveT): CalItem => ({ key: `l${l.id}`, id: l.id, user_name: l.user_name, start: l.start_date, end: l.end_date, kind: l.kind, status: l.status });
 
 export default function Leave() {
@@ -135,7 +136,7 @@ function Verwaltung() {
                   <tbody>{list.map((l) => (
                     <tr key={l.id} className="clickable" onClick={() => setOpen(l)}>
                       <td>{l.user_name}</td><td>{KIND_LABEL[l.kind] ?? l.kind}</td>
-                      <td>{fmtDate(l.start_date)} – {fmtDate(l.end_date)}</td><td className="num">{l.days}</td>
+                      <td>{fmtRange(l.start_date, l.end_date)}</td><td className="num">{l.days}</td>
                       <td><StatusBadge status={l.status} /></td>
                       <td onClick={(e) => e.stopPropagation()}>{l.status === "pending" && l.user_id !== me?.id && <span className="row nowrap">
                         <Btn kind="primary" onClick={() => decide(l, true)}>✓</Btn><Btn onClick={() => decide(l, false)}>✕</Btn></span>}</td>
@@ -155,7 +156,7 @@ function Verwaltung() {
               <div className="list-item" key={l.id}>
                 <button className="link-plain" onClick={() => setOpen(l)}>
                   <b>{l.user_name}</b> <span className="badge info">{KIND_LABEL[l.kind] ?? l.kind}</span><br />
-                  <span className="muted small">{fmtDate(l.start_date)} – {fmtDate(l.end_date)} · {tage(l.days)}</span>
+                  <span className="muted small">{fmtRange(l.start_date, l.end_date)} · {tage(l.days)}</span>
                 </button>
                 {l.user_id !== me?.id && <span className="row nowrap">
                   <Btn kind="primary" onClick={() => decide(l, true)}>✓</Btn><Btn onClick={() => decide(l, false)}>✕</Btn></span>}
@@ -168,7 +169,7 @@ function Verwaltung() {
       {open && (
         <Modal title={`${KIND_LABEL[open.kind] ?? open.kind} · ${open.user_name}`} onClose={() => setOpen(null)}>
           <div className="stack">
-            <p><b>{fmtDate(open.start_date)} – {fmtDate(open.end_date)}</b> · {tage(open.days)} <StatusBadge status={open.status} /></p>
+            <p><b>{fmtRange(open.start_date, open.end_date)}</b> · {tage(open.days)} <StatusBadge status={open.status} /></p>
             {open.note && <p><span className="muted">Notiz:</span> {open.note}</p>}
             {open.decision_comment && <p><span className="muted">Kommentar:</span> {open.decision_comment}</p>}
             {open.status === "pending" && (open.user_id === me?.id
@@ -310,7 +311,7 @@ function MeinUrlaub() {
             {(mine.data ?? []).length === 0 && !mine.loading && <Empty>Noch keine Anträge.</Empty>}
             {(mine.data ?? []).map((l) => (
               <div className="list-item" key={l.id}>
-                <span><b>{fmtDate(l.start_date)} – {fmtDate(l.end_date)}</b> <span className="muted">({tage(l.days)})</span><br />
+                <span><b>{fmtRange(l.start_date, l.end_date)}</b> <span className="muted">({tage(l.days)})</span><br />
                   <span className="badge">{KIND_LABEL[l.kind] ?? l.kind}</span>
                   {l.decision_comment && <><br /><span className="muted small">{l.decision_comment}</span></>}</span>
                 <span className="row nowrap"><StatusBadge status={l.status} />

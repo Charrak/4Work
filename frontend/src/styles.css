@@ -726,3 +726,5 @@ b.neg { color: var(--bad); } b.pos { color: var(--ok); }
   .lcal-bar b { display: none; }
   .lcal-day { padding: .2rem .25rem; }
 }
+.leave-side .list-item { flex-wrap: nowrap; }
+.leave-side .list-item .btn { padding: .35rem .65rem; }
