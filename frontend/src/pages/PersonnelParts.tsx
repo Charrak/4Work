@@ -233,13 +233,13 @@ function ContractForm({ userId, row, defaults, onDone }: { userId: number; row: 
     <Card title={row ? "Vertragsentwurf bearbeiten" : "Neuer Vertrag"}>
       <div className="stack">
         <ErrorBox error={error} />
-        <Field label="Vertrag erstellen aus">
+        <div className="field"><span>Vertrag erstellen aus</span>
           <div className="seg">
             <button type="button" className={source === "text" ? "on" : ""} onClick={() => setSource("text")}>Mustervertrag der App</button>
             <button type="button" className={source === "vorlage" ? "on" : ""} onClick={() => setSource("vorlage")}>Eigene PDF-Vorlage</button>
             <button type="button" className={source === "pdf" ? "on" : ""} onClick={() => setSource("pdf")}>Fertiges PDF hochladen</button>
           </div>
-        </Field>
+        </div>
         {source === "vorlage" && (fitting.length
           ? <Field label="Vorlage" hint="Die Ausfüllfelder werden mit den Angaben aus Personalfragebogen und den Vertragsdaten unten gefüllt.">
               <select value={tplId ?? ""} onChange={(e) => setTplId(Number(e.target.value) || null)}><option value="">– bitte wählen –</option>
@@ -247,10 +247,10 @@ function ContractForm({ userId, row, defaults, onDone }: { userId: number; row: 
           : <p className="notice">Noch keine passende PDF-Vorlage. Vorlagen lädt hoch, wer das Recht „Vertragsvorlagen“ hat: Verwaltung → Vertragsvorlagen.</p>)}
         {source === "pdf" && <Field label="PDF-Datei" hint="z. B. ein vom Steuerbüro erstellter Vertrag. Die Daten unten dienen dann nur der Übernahme in die Mitarbeiterdaten.">
           <input ref={file} type="file" accept="application/pdf,.pdf" /></Field>}
-        <Field label="Vertragsart">
+        <div className="field"><span>Vertragsart</span>
           <div className="seg">{(Object.keys(KIND_LABEL) as Kind[]).map((k) =>
             <button key={k} type="button" className={kind === k ? "on" : ""} onClick={() => setKind(k)}>{KIND_LABEL[k]}</button>)}</div>
-        </Field>
+        </div>
         <div className="row">
           <div className="grow"><Field label={isChange ? "Gültig ab" : "Beginn"}><input type="date" value={start} onChange={(e) => setStart(e.target.value)} /></Field></div>
           {kind === "befristet" && <div className="grow"><Field label="Befristet bis"><input type="date" value={end} onChange={(e) => setEnd(e.target.value)} /></Field></div>}
@@ -268,18 +268,18 @@ function ContractForm({ userId, row, defaults, onDone }: { userId: number; row: 
         <Field label="Aufgaben (optional)"><textarea rows={2} value={t.duties ?? ""} maxLength={1000} onChange={(e) => set("duties", e.target.value)} /></Field>
         <div className="row">
           <div><Field label="Wochenstunden"><input inputMode="decimal" style={{ width: "7rem" }} value={t.weekly_hours ?? ""} onChange={(e) => set("weekly_hours", num(e.target.value))} /></Field></div>
-          <div className="grow"><Field label="Arbeitstage">
+          <div className="grow"><div className="field"><span>Arbeitstage</span>
             <div className="weekday-pick">{WEEKDAYS.map((w, i) => { const d = String(i + 1); return (
               <button key={d} type="button" className={days.includes(d) ? "on" : ""} onClick={() => toggleDay(d)}>{w.slice(0, 2)}</button>); })}</div>
-          </Field></div>
+          </div></div>
           <div><Field label="Urlaubstage / Jahr"><input inputMode="numeric" style={{ width: "6rem" }} value={t.vacation_days ?? ""} onChange={(e) => set("vacation_days", num(e.target.value))} /></Field></div>
         </div>
         <div className="row">
-          <div><Field label="Vergütung">
+          <div><div className="field"><span>Vergütung</span>
             <div className="seg">
               <button type="button" className={t.pay_type !== "monthly" ? "on" : ""} onClick={() => set("pay_type", "hourly")}>Stundenlohn</button>
               <button type="button" className={t.pay_type === "monthly" ? "on" : ""} onClick={() => set("pay_type", "monthly")}>Monatslohn</button>
-            </div></Field></div>
+            </div></div></div>
           <div className="grow">{t.pay_type === "monthly"
             ? <Field label="Monatslohn brutto (€)"><input inputMode="decimal" value={t.monthly_salary ?? ""} onChange={(e) => set("monthly_salary", num(e.target.value))} /></Field>
             : <Field label="Stundenlohn brutto (€)"><input inputMode="decimal" value={t.hourly_rate ?? ""} onChange={(e) => set("hourly_rate", num(e.target.value))} /></Field>}</div>
