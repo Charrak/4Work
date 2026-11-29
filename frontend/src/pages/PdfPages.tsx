@@ -7,10 +7,13 @@ export type Viewport = ReturnType<PDFPageProxy["getViewport"]>;
 export interface PageInfo { index: number; viewport: Viewport }
 
 /** Zeigt alle Seiten eines PDFs untereinander an; optional mit Ebene für Felder und Klick-Auswertung (PDF-Punkte). */
-export function PdfPages({ bytes, maxWidth = 820, overlay, onPageClick }: {
+export function PdfPages({ bytes, maxWidth = 820, overlay, onPageClick, onPageDraw }: {
   bytes: Uint8Array; maxWidth?: number; overlay?: (p: PageInfo) => ReactNode;
   onPageClick?: (p: PageInfo, x: number, y: number) => void;
+  /** Rechteck aufgezogen (PDF-Punkte, Ursprung unten links) */
+  onPageDraw?: (p: PageInfo, rect: { x: number; y: number; w: number; h: number }) => void;
 }) {
+  const [draw, setDraw] = useState<{ page: number; x0: number; y0: number; x1: number; y1: number } | null>(null);
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
   const [pages, setPages] = useState<{ page: PDFPageProxy; info: PageInfo }[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -41,14 +44,30 @@ export function PdfPages({ bytes, maxWidth = 820, overlay, onPageClick }: {
       {!doc && !error && <Spinner />}
       {pages.map(({ page, info }) => (
         <div key={info.index} className="pdf-page" style={{ width: info.viewport.width, height: info.viewport.height }}
-          onClick={onPageClick ? (e) => {
+          onPointerDown={onPageClick || onPageDraw ? (e) => {
+            if (e.button !== 0) return;
             if (e.target !== e.currentTarget && !(e.target as HTMLElement).classList.contains("pdf-canvas")) return;
             const r = e.currentTarget.getBoundingClientRect();
-            const [x, y] = info.viewport.convertToPdfPoint(e.clientX - r.left, e.clientY - r.top);
-            onPageClick(info, x, y);
-          } : undefined}>
+            e.currentTarget.setPointerCapture(e.pointerId);
+            setDraw({ page: info.index, x0: e.clientX - r.left, y0: e.clientY - r.top, x1: e.clientX - r.left, y1: e.clientY - r.top });
+          } : undefined}
+          onPointerMove={(e) => {
+            if (!draw || draw.page !== info.index) return;
+            const r = e.currentTarget.getBoundingClientRect();
+            setDraw({ ...draw, x1: Math.max(0, Math.min(r.width, e.clientX - r.left)), y1: Math.max(0, Math.min(r.height, e.clientY - r.top)) });
+          }}
+          onPointerUp={() => {
+            if (!draw || draw.page !== info.index) return;
+            const d = draw; setDraw(null);
+            const [ax, ay] = info.viewport.convertToPdfPoint(d.x0, d.y0);
+            const [bx, by] = info.viewport.convertToPdfPoint(d.x1, d.y1);
+            if (Math.abs(d.x1 - d.x0) < 6 && Math.abs(d.y1 - d.y0) < 6) onPageClick?.(info, ax, ay);
+            else onPageDraw?.(info, { x: Math.min(ax, bx), y: Math.min(ay, by), w: Math.abs(bx - ax), h: Math.abs(by - ay) });
+          }}>
           <PageCanvas page={page} viewport={info.viewport} />
           {overlay?.(info)}
+          {draw && draw.page === info.index && <div className="pdf-draw" style={{ left: Math.min(draw.x0, draw.x1), top: Math.min(draw.y0, draw.y1),
+            width: Math.abs(draw.x1 - draw.x0), height: Math.abs(draw.y1 - draw.y0) }} />}
           {pages.length > 1 && <span className="pdf-page-no no-print">Seite {info.index + 1}</span>}
         </div>
       ))}
