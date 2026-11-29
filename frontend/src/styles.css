@@ -794,3 +794,7 @@ details.forward[open] summary { margin-bottom: .6rem; }
 .copy-table tr.conf td { background: color-mix(in srgb, var(--bad) 7%, transparent); }
 .copy-table tr.skip td { opacity: .5; }
 .copy-table .badge { margin-right: .25rem; }
+.modal.wide:has(.copy-table) { max-width: 1040px; }
+.copy-table select.timeq { min-width: 0; width: 5.2rem; }
+.copy-table td:nth-child(4) { min-width: 16rem; }
+.mark-bar { width: min(900px, calc(100vw - 1.5rem)); }

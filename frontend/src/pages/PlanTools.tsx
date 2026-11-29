@@ -19,6 +19,13 @@ export function range(date: string, from: string, to: string) {
   return { start: s.toISOString(), end: e.toISOString() };
 }
 
+/** Uhrzeit im 24-Stunden-Format in 15-Minuten-Schritten (Browser zeigen <input type=time> sonst teils mit AM/PM) */
+const QUARTERS = Array.from({ length: 96 }, (_, i) => `${pad(Math.floor(i / 4))}:${pad((i % 4) * 15)}`);
+export function TimeQ({ value, onChange, disabled, label }: { value: string; onChange: (v: string) => void; disabled?: boolean; label: string }) {
+  const opts = QUARTERS.includes(value) ? QUARTERS : [...QUARTERS, value].sort();
+  return <select className="timeq" aria-label={label} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>{opts.map((q) => <option key={q} value={q}>{q}</option>)}</select>;
+}
+
 /* ---------------- ⋮-Menü an einer Schicht ---------------- */
 export interface MenuState { shift: Shift; x: number; y: number }
 
@@ -68,8 +75,8 @@ export function ChangeRequestModal({ shift, onClose, onDone }: { shift: Shift; o
         <p className="small">Bisher: <b>{dayLabel(shift.start)}, {fmtTime(shift.start)}–{fmtTime(shift.end)}</b>{shift.break_minutes ? ` · ${shift.break_minutes} min Pause` : ""}</p>
         <div className="row">
           <div className="grow"><Field label="Neues Datum"><input type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} /></Field></div>
-          <div><Field label="Von"><input type="time" step={900} value={from} onChange={(e) => setFrom(e.target.value)} /></Field></div>
-          <div><Field label="Bis"><input type="time" step={900} value={to} onChange={(e) => setTo(e.target.value)} /></Field></div>
+          <div><Field label="Von"><TimeQ label="Von" value={from} onChange={setFrom} /></Field></div>
+          <div><Field label="Bis"><TimeQ label="Bis" value={to} onChange={setTo} /></Field></div>
           <div><Field label="Pause (min)"><input type="number" min={0} max={240} step={5} style={{ width: "5.5rem" }} value={brk} onChange={(e) => setBrk(Number(e.target.value))} /></Field></div>
         </div>
         <Field label="Nachricht (optional)"><textarea rows={2} maxLength={500} value={msg} placeholder="z. B. Kurs fällt aus – kannst du stattdessen später kommen?" onChange={(e) => setMsg(e.target.value)} /></Field>
@@ -255,9 +262,9 @@ export function CopyDialog({ shifts, users, onClose, onDone }: { shifts: Shift[]
                     <tr key={r.key} className={`${r.skip ? "skip" : ""} ${r.blocking && !r.dirty && !r.skip ? "conf" : ""}`}>
                       <td className="nowrap">{dayLabel(r.start)}</td>
                       <td className="nowrap">
-                        <input type="time" step={900} value={hm(r.start)} disabled={r.skip} onChange={(e) => upd(r.key, range(date, e.target.value, hm(r.end)))} />
+                        <TimeQ label="Beginn" value={hm(r.start)} disabled={r.skip} onChange={(v) => upd(r.key, range(date, v, hm(r.end)))} />
                         {" – "}
-                        <input type="time" step={900} value={hm(r.end)} disabled={r.skip} onChange={(e) => upd(r.key, range(date, hm(r.start), e.target.value))} />
+                        <TimeQ label="Ende" value={hm(r.end)} disabled={r.skip} onChange={(v) => upd(r.key, range(date, hm(r.start), v))} />
                       </td>
                       <td>
                         <select value={r.user_id ?? 0} disabled={r.skip} onChange={(e) => { const id = Number(e.target.value) || null; upd(r.key, { user_id: id, user_name: people.find((p) => p.id === id)?.name ?? null }); }}>
