@@ -29,7 +29,7 @@ const ACTION: Record<string, string> = {
   "user.wage_below_minimum": "Stundensatz unter Mindestlohn bestätigt", "personnel.update": "Personalakte geändert",
   "document.upload": "Dokument hochgeladen", "personnel.fragebogen_update": "Personalfragebogen geändert",
   "personnel.fragebogen_view": "Personalfragebogen angesehen", "contract.create": "Vertrag angelegt", "contract.update": "Vertragsentwurf geändert",
-  "contract.delete": "Vertragsentwurf gelöscht", "contract.sign": "Vertrag unterschrieben", "contract.view": "Vertrag angesehen", "personnel.view": "Akte angesehen", "document.delete": "Dokument gelöscht", "shift.warning_ignored": "Planungshinweis übergangen",
+  "contract.delete": "Vertragsentwurf gelöscht", "contract.pdf": "Vertrags-PDF gespeichert", "contract.fill": "Vertragsvorlage ausgefüllt", "contract.pdf_view": "Vertrags-PDF angesehen", "contract.sign": "Vertrag unterschrieben", "contract.view": "Vertrag angesehen", "personnel.view": "Akte angesehen", "document.delete": "Dokument gelöscht", "shift.warning_ignored": "Planungshinweis übergangen",
 };
 
 type Tab = "uebersicht" | "fragebogen" | "vertraege" | "lohn" | "dokumente" | "verlauf";

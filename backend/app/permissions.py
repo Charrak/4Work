@@ -11,6 +11,7 @@ ALL_PERMISSIONS = {
     "time.approve": "Arbeitszeiten prüfen und freigeben",
     "users.view": "Mitarbeiterliste ansehen",
     "users.manage": "Mitarbeiter und Personalakten verwalten",
+    "contracts.templates": "Vertragsvorlagen (PDF) hochladen und Ausfüllfelder festlegen",
     "roles.manage": "Rollen und Rechte verwalten",
     "reports.view": "Berichte und Lohnvorbereitung (Stunden)",
     "reports.wages": "Lohnkosten in Berichten und CSV sehen (Bruttobeträge)",

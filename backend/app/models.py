@@ -333,6 +333,26 @@ class Contract(Base):
     terms: Mapped[str] = mapped_column(EncryptedText, default="{}")      # Vertragsdaten (JSON)
     text: Mapped[str] = mapped_column(EncryptedText, default="")         # erzeugter Vertragstext
     signed_at: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    template_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)          # PDF-Vorlage, falls verwendet
+    document_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)          # erzeugtes / hochgeladenes PDF
+    signed_document_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)   # eingescanntes, unterschriebenes PDF
     created_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class ContractTemplate(Base):
+    """Leerer Arbeitsvertrag als PDF mit Ausfüllfeldern (Position + Datenquelle aus Personalfragebogen/Vertrag)."""
+    __tablename__ = "contract_templates"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    stored_name: Mapped[str] = mapped_column(String(64), unique=True)
+    size: Mapped[int] = mapped_column(Integer)
+    fields: Mapped[str] = mapped_column(Text, default="[]")
+    created_by: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)

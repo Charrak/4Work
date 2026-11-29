@@ -1,5 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
-import { del, get, post, put } from "../api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { del, get, getBytes, post, put, uploadBytes, uploadFile } from "../api";
+import { fillPdf, openPdfTab, savePdf, type TplField } from "../pdf";
+import { PdfPages } from "./PdfPages";
+import type { Template } from "./Vertragsvorlagen";
 import { useToast } from "../context";
 import { useLoad } from "../hooks";
 import { fmtDate } from "../dates";
@@ -115,7 +118,19 @@ interface Terms {
   hourly_rate?: number; monthly_salary?: number; vacation_days?: number; probation_months?: number; fixed_term_reason?: string; extra?: string;
 }
 interface ContractRow { id: number; kind: Kind; kind_label: string; status: "entwurf" | "unterschrieben" | "beendet"; start_date: string;
-  end_date: string | null; signed_at: string | null; terms: Terms; created_at: string; text?: string }
+  end_date: string | null; signed_at: string | null; terms: Terms; created_at: string; text?: string;
+  source: "text" | "vorlage" | "pdf"; template_id: number | null; has_pdf: boolean; has_signed_pdf: boolean }
+type Source = ContractRow["source"];
+
+/** PDF-Vorlage mit den Daten des Vertrags ausfüllen und an den Vertrag hängen. */
+async function generateFromTemplate(userId: number, c: ContractRow): Promise<ContractRow> {
+  const d = await get<{ values: Record<string, string>; template: { id: number; fields: TplField[] } | null }>(
+    `/personnel/${userId}/vertraege/${c.id}/felddaten`);
+  if (!d.template) throw new Error("Die Vorlage wurde entfernt.");
+  const tpl = await getBytes(`/vertragsvorlagen/${d.template.id}/pdf`);
+  const filled = await fillPdf(tpl, d.template.fields, d.values);
+  return uploadBytes<ContractRow>(`/personnel/${userId}/vertraege/${c.id}/pdf?art=vertrag`, filled, `vertrag-${c.id}.pdf`);
+}
 interface ContractList { contracts: ContractRow[]; defaults: Terms; employer: { name: string; address: string; representative: string } }
 
 const KIND_LABEL: Record<Kind, string> = {
@@ -159,7 +174,7 @@ export function VertraegeTab({ userId }: { userId: number }) {
           <div className="list-item clickable" key={c.id} onClick={() => open(c)} role="button" tabIndex={0}
             onKeyDown={(e) => { if (e.key === "Enter") open(c); }}>
             <span>
-              <b>{c.kind_label}</b> <Badge kind={STATUS[c.status][1]}>{STATUS[c.status][0]}</Badge><br />
+              <b>{c.kind_label}</b> <Badge kind={STATUS[c.status][1]}>{STATUS[c.status][0]}</Badge>{c.source !== "text" && <> <Badge kind="muted">PDF</Badge></>}{c.has_signed_pdf && <> <Badge kind="ok">unterschrieben eingescannt</Badge></>}<br />
               <span className="muted small">
                 ab {fmtDate(c.start_date)}{c.end_date ? ` bis ${fmtDate(c.end_date)}` : ""}
                 {c.terms.weekly_hours ? ` · ${c.terms.weekly_hours} h/Woche` : ""}
@@ -187,6 +202,11 @@ function ContractForm({ userId, row, defaults, onDone }: { userId: number; row: 
   const [end, setEnd] = useState(row?.end_date ?? "");
   const [t, setT] = useState<Terms>(row?.terms ?? { ...defaults });
   const [error, setError] = useState<string | null>(null);
+  const [source, setSource] = useState<Source>(row?.source ?? "text");
+  const [tplId, setTplId] = useState<number | null>(row?.template_id ?? null);
+  const tpls = useLoad(() => get<Template[]>("/vertragsvorlagen").catch(() => [] as Template[]), []);
+  const file = useRef<HTMLInputElement>(null);
+  const fitting = (tpls.data ?? []).filter((x) => !x.kind || x.kind === kind);
   const set = <K extends keyof Terms>(k: K, v: Terms[K]) => setT((x) => ({ ...x, [k]: v }));
   const num = (v: string) => (v === "" ? undefined : Number(v.replace(",", ".")));
   const days = t.work_days ?? "12345";
@@ -195,10 +215,16 @@ function ContractForm({ userId, row, defaults, onDone }: { userId: number; row: 
 
   const submit = async () => {
     setError(null);
-    const body = { kind, start_date: start, end_date: kind === "befristet" ? end || null : null, terms: t };
+    const f = file.current?.files?.[0];
+    if (source === "vorlage" && !tplId) { setError("Bitte eine Vorlage auswählen."); return; }
+    if (source === "pdf" && !f && !row?.has_pdf) { setError("Bitte die PDF-Datei auswählen."); return; }
+    const body = { kind, start_date: start, end_date: kind === "befristet" ? end || null : null, terms: t,
+      source, template_id: source === "vorlage" ? tplId : null };
     try {
-      const c = row ? await put<ContractRow>(`/personnel/${userId}/vertraege/${row.id}`, body)
+      let c = row ? await put<ContractRow>(`/personnel/${userId}/vertraege/${row.id}`, body)
         : await post<ContractRow>(`/personnel/${userId}/vertraege`, body);
+      if (source === "vorlage") c = await generateFromTemplate(userId, c);
+      if (source === "pdf" && f) c = await uploadFile<ContractRow>(`/personnel/${userId}/vertraege/${c.id}/pdf?art=vertrag`, f);
       onDone(c);
     } catch (e) { setError((e as Error).message); }
   };
@@ -207,6 +233,20 @@ function ContractForm({ userId, row, defaults, onDone }: { userId: number; row: 
     <Card title={row ? "Vertragsentwurf bearbeiten" : "Neuer Vertrag"}>
       <div className="stack">
         <ErrorBox error={error} />
+        <Field label="Vertrag erstellen aus">
+          <div className="seg">
+            <button type="button" className={source === "text" ? "on" : ""} onClick={() => setSource("text")}>Mustervertrag der App</button>
+            <button type="button" className={source === "vorlage" ? "on" : ""} onClick={() => setSource("vorlage")}>Eigene PDF-Vorlage</button>
+            <button type="button" className={source === "pdf" ? "on" : ""} onClick={() => setSource("pdf")}>Fertiges PDF hochladen</button>
+          </div>
+        </Field>
+        {source === "vorlage" && (fitting.length
+          ? <Field label="Vorlage" hint="Die Ausfüllfelder werden mit den Angaben aus Personalfragebogen und den Vertragsdaten unten gefüllt.">
+              <select value={tplId ?? ""} onChange={(e) => setTplId(Number(e.target.value) || null)}><option value="">– bitte wählen –</option>
+                {fitting.map((x) => <option key={x.id} value={x.id}>{x.name} ({x.fields.length} Felder)</option>)}</select></Field>
+          : <p className="notice">Noch keine passende PDF-Vorlage. Vorlagen lädt hoch, wer das Recht „Vertragsvorlagen“ hat: Verwaltung → Vertragsvorlagen.</p>)}
+        {source === "pdf" && <Field label="PDF-Datei" hint="z. B. ein vom Steuerbüro erstellter Vertrag. Die Daten unten dienen dann nur der Übernahme in die Mitarbeiterdaten.">
+          <input ref={file} type="file" accept="application/pdf,.pdf" /></Field>}
         <Field label="Vertragsart">
           <div className="seg">{(Object.keys(KIND_LABEL) as Kind[]).map((k) =>
             <button key={k} type="button" className={kind === k ? "on" : ""} onClick={() => setKind(k)}>{KIND_LABEL[k]}</button>)}</div>
@@ -247,7 +287,7 @@ function ContractForm({ userId, row, defaults, onDone }: { userId: number; row: 
         <Field label="Besondere Vereinbarungen (optional)" hint="z. B. Fahrtkostenzuschuss, Fortbildungen, Dienstkleidung">
           <textarea rows={3} value={t.extra ?? ""} maxLength={3000} onChange={(e) => set("extra", e.target.value)} /></Field>
         <div className="row">
-          <Btn kind="primary" onClick={submit}>{row ? "Speichern und Text neu erzeugen" : "Vertrag erzeugen"}</Btn>
+          <Btn kind="primary" onClick={submit}>{source === "pdf" ? "Speichern" : row ? "Speichern und neu erzeugen" : "Vertrag erzeugen"}</Btn>
           <Btn kind="ghost" onClick={() => onDone()}>Abbrechen</Btn>
         </div>
       </div>
@@ -267,12 +307,40 @@ function ContractView({ userId, c, onBack, onEdit, onChanged }: {
   const [error, setError] = useState<string | null>(null);
   const draft = c.status === "entwurf";
   const blocks = useMemo(() => (c.text ?? "").split("\n"), [c.text]);
+  const isPdf = c.source !== "text";
+  const [pdf, setPdf] = useState<Uint8Array | null>(null);
+  const [signed, setSigned] = useState<Uint8Array | null>(null);
+  const [showSigned, setShowSigned] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const signedFile = useRef<HTMLInputElement>(null);
+  const base = `/personnel/${userId}/vertraege/${c.id}`;
+  useEffect(() => {
+    setPdf(null); setSigned(null);
+    if (c.has_pdf) getBytes(`${base}/pdf?art=vertrag`).then(setPdf).catch((e) => setError((e as Error).message));
+    if (c.has_signed_pdf) getBytes(`${base}/pdf?art=unterschrieben`).then(setSigned).catch((e) => setError((e as Error).message));
+  }, [base, c.has_pdf, c.has_signed_pdf]);
+  const shown = showSigned && signed ? signed : pdf;
+  const regenerate = async () => {
+    setError(null); setBusy(true);
+    try { onChanged({ ...(await generateFromTemplate(userId, c)), text: c.text }); toast("Vertrag mit den aktuellen Daten neu ausgefüllt"); }
+    catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
+  const uploadSigned = async () => {
+    const f = signedFile.current?.files?.[0];
+    if (!f) return;
+    setError(null);
+    try {
+      const r = await uploadFile<ContractRow>(`${base}/pdf?art=unterschrieben`, f);
+      onChanged({ ...r, text: c.text }); setShowSigned(true); toast("Unterschriebener Vertrag gespeichert");
+    } catch (e) { setError((e as Error).message); }
+    if (signedFile.current) signedFile.current.value = "";
+  };
 
   const saveText = async () => {
     setError(null);
     try {
       const r = await put<ContractRow>(`/personnel/${userId}/vertraege/${c.id}`,
-        { kind: c.kind, start_date: c.start_date, end_date: c.end_date, terms: c.terms, text });
+        { kind: c.kind, start_date: c.start_date, end_date: c.end_date, terms: c.terms, text, source: "text" });
       setEditText(false); onChanged(r); toast("Vertragstext gespeichert");
     } catch (e) { setError((e as Error).message); }
   };
@@ -298,15 +366,21 @@ function ContractView({ userId, c, onBack, onEdit, onChanged }: {
         <button className="link" onClick={onBack}>← Alle Verträge</button>
         <div className="row">
           {draft && !editText && <Btn onClick={onEdit}>Daten ändern</Btn>}
-          {draft && !editText && <Btn onClick={() => { setText(c.text ?? ""); setEditText(true); }}>Text bearbeiten</Btn>}
+          {draft && !editText && !isPdf && <Btn onClick={() => { setText(c.text ?? ""); setEditText(true); }}>Text bearbeiten</Btn>}
+          {draft && c.source === "vorlage" && <Btn onClick={regenerate} disabled={busy}>Neu ausfüllen</Btn>}
           {draft && <Btn kind="danger" onClick={remove}>Löschen</Btn>}
-          <Btn kind="primary" onClick={() => window.print()}>Drucken</Btn>
+          <input ref={signedFile} type="file" accept="application/pdf,.pdf" hidden onChange={uploadSigned} />
+          <Btn onClick={() => signedFile.current?.click()}>{c.has_signed_pdf ? "Unterschriebenes PDF ersetzen" : "Unterschriebenes PDF hochladen"}</Btn>
+          {shown && <Btn onClick={() => savePdf(shown, `vertrag-${c.id}${showSigned ? "-unterschrieben" : ""}.pdf`)}>Herunterladen</Btn>}
+          {isPdf || showSigned
+            ? <Btn kind="primary" disabled={!shown} onClick={() => shown && openPdfTab(shown)}>Drucken</Btn>
+            : <Btn kind="primary" onClick={() => window.print()}>Drucken</Btn>}
         </div>
       </div>
       <ErrorBox error={error} />
       {draft && (
         <Card title="Unterschrift">
-          <p className="small">Vertrag zweimal ausdrucken, beide Seiten unterschreiben lassen, ein Exemplar für die Akte einscannen (Dokumente).</p>
+          <p className="small">Vertrag zweimal ausdrucken, beide Seiten unterschreiben lassen und das unterschriebene Exemplar einscannen und hier hochladen.</p>
           <div className="row" style={{ alignItems: "flex-end" }}>
             <Field label="Unterschrieben am"><input type="date" value={signDate} onChange={(e) => setSignDate(e.target.value)} /></Field>
             <label className="row small" style={{ gap: ".4rem" }}><input type="checkbox" checked={apply} onChange={(e) => setApply(e.target.checked)} />
@@ -316,7 +390,17 @@ function ContractView({ userId, c, onBack, onEdit, onChanged }: {
           {c.kind === "befristet" && signDate > c.start_date && <p className="notice">Achtung: Unterschrift nach Arbeitsbeginn – die Befristung wäre unwirksam (§ 14 Abs. 4 TzBfG).</p>}
         </Card>
       )}
-      {editText ? (
+      {c.has_signed_pdf && (
+        <div className="seg no-print" style={{ marginBottom: ".7rem" }}>
+          <button className={!showSigned ? "on" : ""} onClick={() => setShowSigned(false)}>Vertrag</button>
+          <button className={showSigned ? "on" : ""} onClick={() => setShowSigned(true)}>Unterschriebene Fassung</button>
+        </div>
+      )}
+      {(isPdf || showSigned) ? (
+        shown ? <div className="contract-pdf"><PdfPages bytes={shown} /></div>
+          : (showSigned ? c.has_signed_pdf : c.has_pdf) ? <Spinner />
+            : <p className="notice">Noch kein PDF vorhanden.{draft && c.source === "vorlage" ? " Mit „Neu ausfüllen“ erzeugen." : draft ? " Über „Daten ändern“ eine PDF-Datei auswählen." : ""}</p>
+      ) : editText ? (
         <Card title="Vertragstext bearbeiten">
           <textarea className="contract-edit" value={text} onChange={(e) => setText(e.target.value)} />
           <div className="row" style={{ marginTop: ".6rem" }}><Btn kind="primary" onClick={saveText}>Text speichern</Btn><Btn kind="ghost" onClick={() => setEditText(false)}>Abbrechen</Btn></div>
