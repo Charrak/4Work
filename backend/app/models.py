@@ -88,6 +88,42 @@ class User(Base):
         return bool(self.locked_until and self.locked_until > utcnow())
 
 
+class UserPermission(Base):
+    """Recht pro Person: zusätzlich erlauben (allow=True) oder trotz Rolle verbieten (allow=False)."""
+    __tablename__ = "user_permissions"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    permission: Mapped[str] = mapped_column(String(60), primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
+    allow: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class NfcTag(Base):
+    """NFC-Armband einer Person (nur der Hash der Kennung wird gespeichert)."""
+    __tablename__ = "nfc_tags"
+    __table_args__ = (UniqueConstraint("tenant_id", "uid_hash"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    uid_hash: Mapped[str] = mapped_column(String(64))
+    label: Mapped[str] = mapped_column(String(80), default="")
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_used: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
+class Terminal(Base):
+    """Studio-Terminal (Tablet am Empfang): stempelt per NFC-Band, ohne persönliche Anmeldung."""
+    __tablename__ = "terminals"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_seen: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
 class Shift(Base):
     __tablename__ = "shifts"
     __table_args__ = (Index("ix_shifts_tenant_start", "tenant_id", "start"),)

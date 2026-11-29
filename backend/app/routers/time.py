@@ -131,6 +131,11 @@ def break_end(request: Request, user: User = Depends(require("time.clock")), db:
 @router.post("/clock-in", response_model=TimeEntryOut, status_code=201)
 def clock_in(body: ClockIn, request: Request, user: User = Depends(require("time.clock")),
              db: Session = Depends(get_db)):
+    return _out(perform_clock_in(db, user, request, body), user.name)
+
+
+def perform_clock_in(db: Session, user: User, request: Request, body: ClockIn, via: str = "") -> TimeEntry:
+    """Einstempeln (App oder Studio-Terminal)."""
     if _open_entry(db, user):
         raise HTTPException(409, "Sie sind bereits eingestempelt")
     now = utcnow()
@@ -157,10 +162,10 @@ def clock_in(body: ClockIn, request: Request, user: User = Depends(require("time
                   clock_in=now, lat=lat, lon=lon)
     db.add(e)
     db.flush()
-    audit(db, user, "time.clock_in", f"entry={e.id}", request)
+    audit(db, user, "time.clock_in", f"entry={e.id}{via}", request)
     db.commit()
     changed(user.tenant_id, "time")
-    return _out(e, user.name)
+    return e
 
 
 @router.post("/clock-out", response_model=TimeEntryOut)
