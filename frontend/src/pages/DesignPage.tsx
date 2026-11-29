@@ -13,7 +13,11 @@ export default function DesignPage() {
   const [error, setError] = useState<string | null>(null);
   useEffect(() => { if (st.data) setD(st.data.mine ?? st.data.company ?? PRESETS[0]); }, [st.data]);
   // „Live testen“: ganze App sofort umfärben; beim Verlassen wieder das gespeicherte Design
-  useEffect(() => { if (live) applyDesign(d); }, [live, d]);
+  useEffect(() => {
+    if (!live) return;
+    // Ungültige (dunkle/unlesbare) Farben werden nie live angewendet
+    applyDesign(problems(d).length ? st.data?.effective ?? null : d);
+  }, [live, d]);
   useEffect(() => () => { get<DesignState>("/design").then((s) => applyDesign(s.effective)).catch(() => undefined); }, []);
   const warn = problems(d);
   const vars = useMemo(() => cssVars(d) as CSSProperties, [d]);
