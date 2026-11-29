@@ -210,7 +210,7 @@ function TemplateEditor({ tpl, groups, onClose }: { tpl: Template; groups: Sourc
               return (
                 <div key={`a-${a.name}-${i}`} className={`acro-box ${m ? "mapped" : ""} ${selAcro === a.name ? "sel" : ""}`} style={r}
                   title={`Formularfeld „${a.name}“${m ? ` → ${tag(m)}` : " – noch nicht zugeordnet"}`}
-                  onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); setSelAcro(a.name); setSel(null); }}>
+                  onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); setSelAcro(a.name); setSel(null); document.querySelector(".tpl-side")?.scrollTo({ top: 0 }); }}>
                   {a.type === "check" ? (m ? "☒" : "") : m ? tag(m) : ""}
                 </div>
               );
