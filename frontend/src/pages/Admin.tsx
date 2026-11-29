@@ -9,7 +9,8 @@ import { ROLE_LABEL, WEEKDAYS, type Wage, type BackupInfo, type Dept, type Role,
 import { Badge, Btn, Card, Empty, ErrorBox, Field, Modal, Spinner } from "../ui";
 import VertragsVorlagen from "./Vertragsvorlagen";
 import MitarbeiterAssistent from "./Assistent";
-import { NfcModal, RightsModal, TerminalCard } from "./PersonalTools";
+import { FeiertagListe, InvitesCard, MailCard, NfcModal, RightsModal, TerminalCard } from "./PersonalTools";
+import { BUNDESLAENDER } from "../types";
 import { AuditTab, LogsTab } from "./Protokolle";
 
 type Tab = "users" | "roles" | "depts" | "templates" | "vertraege" | "settings" | "system" | "audit" | "logs" | "backups";
@@ -106,6 +107,7 @@ function Users() {
           </tbody>
         </table>
       </div>
+      <InvitesCard users={users.data ?? []} onChanged={() => users.reload()} />
       {wizard && <MitarbeiterAssistent depts={depts.data ?? []} defaultDays={prefs.data?.default_vacation_days} onClose={() => setWizard(false)} onCreated={() => users.reload()} />}
       {rights && <RightsModal user={rights} onClose={() => { setRights(null); users.reload(); }} />}
       {band && <NfcModal user={band} onClose={() => setBand(null)} />}
@@ -373,6 +375,7 @@ function SettingsTab() {
   const [addr, setAddr] = useState<string | null>(null);
   const [rep, setRep] = useState<string | null>(null);
   const [bnr, setBnr] = useState<string | null>(null);
+  const [land, setLand] = useState<string | null>(null);
   const save = async () => {
     const values: Record<string, string> = {};
     if (company !== null) values.company_name = company;
@@ -390,6 +393,7 @@ function SettingsTab() {
     if (addr !== null) values.company_address = addr;
     if (rep !== null) values.company_representative = rep;
     if (bnr !== null) values.company_betriebsnummer = bnr.replace(/\s/g, "");
+    if (land !== null) values.bundesland = land;
     try { await put("/admin/settings", { values }); toast("Gespeichert"); s.reload(); } catch (e) { toast((e as Error).message, "error"); }
   };
   if (s.loading && !s.data) return <Spinner />;
@@ -401,6 +405,12 @@ function SettingsTab() {
       <div className="stack">
         <Field label="Firmenname"><input value={company ?? s.data?.company_name ?? ""} onChange={(e) => setCompany(e.target.value)} /></Field>
         <Field label="Firmenanschrift" hint="Für den Kopf von Arbeitsverträgen, z. B. Marktplatz 1, 52249 Eschweiler"><input value={addr ?? s.data?.company_address ?? ""} maxLength={300} onChange={(e) => setAddr(e.target.value)} /></Field>
+        <Field label="Bundesland (für Feiertage)" hint="Bestimmt die gesetzlichen Feiertage für Urlaubstage, Zuschläge und den Dienstplan.">
+          <select value={land ?? s.data?.bundesland ?? "NW"} onChange={(e) => setLand(e.target.value)}>
+            {Object.entries(BUNDESLAENDER).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        </Field>
+        <FeiertagListe land={land ?? s.data?.bundesland ?? "NW"} saved={(s.data?.bundesland ?? "NW") === (land ?? s.data?.bundesland ?? "NW")} />
         <Field label="Betriebsnummer" hint="8 Ziffern, von der Bundesagentur für Arbeit – für Minijob- und Sozialversicherungsformulare"><input inputMode="numeric" value={bnr ?? s.data?.company_betriebsnummer ?? ""} maxLength={9} onChange={(e) => setBnr(e.target.value)} /></Field>
         <Field label="Vertreten durch (Inhaber/in, Geschäftsführung)" hint="Erscheint in Arbeitsverträgen"><input value={rep ?? s.data?.company_representative ?? ""} maxLength={200} onChange={(e) => setRep(e.target.value)} /></Field>
         <Field label="Standard-Urlaubstage pro Jahr" hint="Vorgabe für neue Mitarbeiter"><input inputMode="numeric" value={vac ?? s.data?.default_vacation_days ?? "30"} onChange={(e) => setVac(e.target.value)} /></Field>
@@ -424,6 +434,7 @@ function SettingsTab() {
         <Btn kind="primary" onClick={save}>Speichern</Btn>
       </div>
     </Card>
+    <MailCard />
     <TerminalCard />
     </>
   );

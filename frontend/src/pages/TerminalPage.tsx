@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Hanti } from "../HelpBuddy";
 
 /**
@@ -12,7 +12,20 @@ interface Result { action: string; name?: string; message: string; at?: string; 
 const ICON: Record<string, string> = { in: "👋", break_start: "☕", break_end: "💪", out: "🏠", ignored: "👍" };
 const TITLE: Record<string, string> = { in: "Kommen", break_start: "Pause", break_end: "Pause zurück", out: "Gehen", ignored: "Schon erfasst" };
 
+/** Vorschau (Admin, Gerät nicht eingerichtet): nichts wird gestempelt, Antworten sind Beispiele. */
+let PREVIEW = false;
+const DEMO: Record<string, unknown> = {
+  "/terminal/info": { name: "Vorschau", company: "Studio-Terminal" },
+  "/terminal/personen": [{ id: 1, label: "Anna S." }, { id: 2, label: "Max M." }, { id: 3, label: "Lena H." }],
+};
+let demoStep = 0;
 async function call<T>(path: string, body?: unknown): Promise<T> {
+  if (PREVIEW) {
+    if (path in DEMO) return DEMO[path] as T;
+    if (path === "/terminal/gehen") return { action: "out", name: "Anna", message: "Feierabend – bis bald! (Vorschau)", at: "17:00", worked: "8:00 h" } as T;
+    const seq = [{ action: "in", message: "Willkommen! Du bist eingestempelt. (Vorschau – nichts gespeichert)" }, { action: "break_start", message: "Pause gestartet – guten Appetit! (Vorschau)", can_go: true }, { action: "break_end", message: "Pause beendet – weiter geht's! (Vorschau)" }];
+    return { ...seq[demoStep++ % 3], name: "Anna", at: new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) } as T;
+  }
   const res = await fetch("/api" + path, {
     method: body ? "POST" : "GET", headers: { "Content-Type": "application/json", "X-Terminal-Token": localStorage.getItem(KEY) ?? "" },
     body: body ? JSON.stringify(body) : undefined, credentials: "omit",
@@ -23,6 +36,8 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
 }
 
 export default function TerminalPage() {
+  const [sp] = useSearchParams();
+  PREVIEW = sp.get("vorschau") === "1" && !localStorage.getItem(KEY);
   const [info, setInfo] = useState<{ name: string; company: string } | null>(null);
   const [setupError, setSetupError] = useState<string | null>(null);
   const [now, setNow] = useState(new Date());
@@ -41,7 +56,7 @@ export default function TerminalPage() {
 
   useEffect(() => { const t = setInterval(() => setNow(new Date()), 1000); return () => clearInterval(t); }, []);
   useEffect(() => {
-    if (!localStorage.getItem(KEY)) { setSetupError("none"); return; }
+    if (!PREVIEW && !localStorage.getItem(KEY)) { setSetupError("none"); return; }
     call<{ name: string; company: string }>("/terminal/info").then(setInfo).catch((e) => setSetupError(e.status === 401 ? "revoked" : "offline"));
   }, []);
   // Ergebnis nach einigen Sekunden ausblenden (bei „Pause“ etwas länger, damit „Feierabend“ wählbar ist)
@@ -126,6 +141,7 @@ export default function TerminalPage() {
   }
   return (
     <div className={`terminal ${res ? `r-${res.error ? "error" : res.action}` : ""}`}>
+      {PREVIEW && <div className="viewas-bar" style={{ top: 0 }}>👀 Vorschau des Studio-Terminals – hier wird nichts gestempelt. Tippe „Ohne Band“ oder eine beliebige Taste + Enter. <Link className="btn small" to="/">Zurück zur App</Link> <Link className="btn small" to="/verwaltung">Terminal einrichten</Link></div>}
       <header className="term-head">
         <span>{info?.company}</span><span className="muted">{info?.name}</span>
       </header>

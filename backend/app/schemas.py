@@ -75,6 +75,7 @@ class UserOut(ORM):
 
 class MeOut(UserOut):
     permissions: list[str]
+    must_change_password: bool = False
 
 
 # ---------- Benutzer ----------

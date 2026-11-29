@@ -142,7 +142,7 @@ function SvInfo({ value }: { value: string }) {
 }
 
 /** Aufklappliste mit festen Einträgen und „andere …“ für freie Eingabe (z. B. Krankenkasse). */
-function ComboSelect({ value, options, placeholder, onChange }: { value: string; options: string[]; placeholder?: string; onChange: (v: string) => void }) {
+export function ComboSelect({ value, options, placeholder, onChange }: { value: string; options: string[]; placeholder?: string; onChange: (v: string) => void }) {
   const OTHER = "__andere__";
   const known = options.includes(value);
   const [other, setOther] = useState(!known && value !== "");

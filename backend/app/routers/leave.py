@@ -451,3 +451,16 @@ def history(leave_id: int, user: User = Depends(get_current_user), db: Session =
             out.append({"action": r.status, "label": ACTION_DE[r.status], "at": None, "by": names.get(r.decided_by), "to": None,
                         "comment": r.decision_comment})
     return out
+
+
+@router.get("/feiertage")
+def public_holidays(start: date, end: date, user: User = Depends(get_current_user)):
+    """Gesetzliche Feiertage im Zeitraum für das eingestellte Bundesland."""
+    from ..holidays import STATES, current_state, holidays_for
+    if end < start or (end - start).days > 400:
+        raise HTTPException(422, "Zeitraum ungültig")
+    st = current_state()
+    days = []
+    for y in range(start.year, end.year + 1):
+        days += [{"date": d.isoformat(), "name": n} for d, n in holidays_for(y, st).items() if start <= d <= end]
+    return {"state": st, "state_name": STATES[st], "days": days}

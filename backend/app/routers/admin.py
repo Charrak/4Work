@@ -7,6 +7,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -24,7 +25,7 @@ STARTED = time.time()
 ALLOWED_SETTINGS = {"company_name": 200, "timezone": 64, "default_vacation_days": 3, "privacy_contact": 300, "company_address": 300, "company_representative": 200, "company_betriebsnummer": 8,
                     "minimum_wage": 8, "max_daily_hours": 5, "max_weekly_hours": 5,
                     "surcharge_night_pct": 6, "surcharge_sunday_pct": 6, "surcharge_holiday_pct": 6,
-                    "minijob_limit": 8, "block_clock_over_limit": 1, "period_start_day": 2}
+                    "minijob_limit": 8, "block_clock_over_limit": 1, "period_start_day": 2, "bundesland": 2}
 
 
 @router.get("/audit")
@@ -62,7 +63,8 @@ def audit_log(limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0
 @router.get("/settings")
 def get_settings(user: User = Depends(require("settings.manage")), db: Session = Depends(get_db)):
     rows = db.scalars(select(Setting).where(Setting.tenant_id == user.tenant_id)).all()
-    return {r.key: r.value for r in rows if not r.key.startswith("logo_")}   # Logo hat eigene Endpunkte
+    return {r.key: r.value for r in rows
+            if not r.key.startswith(("logo_", "smtp_"))}   # Logo und E-Mail haben eigene Endpunkte (Passwort nie ausliefern)
 
 
 @router.put("/settings")
@@ -77,6 +79,10 @@ def put_settings(body: SettingsIn, request: Request, user: User = Depends(requir
             raise HTTPException(422, "default_vacation_days muss eine Zahl bis 365 sein")
         if key == "company_betriebsnummer" and value and not (value.isdigit() and len(value) == 8):
             raise HTTPException(422, "Die Betriebsnummer hat genau 8 Ziffern")
+        if key == "bundesland":
+            from ..holidays import STATES
+            if value not in STATES:
+                raise HTTPException(422, "Bitte ein Bundesland aus der Liste wählen")
         if key == "period_start_day":
             if not (value.isdigit() and 1 <= int(value) <= 28):
                 raise HTTPException(422, "period_start_day muss eine Zahl von 1 bis 28 sein")
@@ -102,6 +108,9 @@ def put_settings(body: SettingsIn, request: Request, user: User = Depends(requir
             db.add(Setting(tenant_id=user.tenant_id, key=key, value=value))
     audit(db, user, "settings.update", ",".join(sorted(body.values)), request)
     db.commit()
+    if "bundesland" in body.values:
+        from ..holidays import set_state
+        set_state(body.values["bundesland"])
     return {"ok": True}
 
 
@@ -177,3 +186,69 @@ def download_backup(name: str, request: Request, user: User = Depends(require("a
     audit(db, user, "backup.download", name, request)
     db.commit()
     return FileResponse(path, filename=name, media_type="application/octet-stream")
+
+
+# ---------- E-Mail-Versand (in der App einstellbar) ----------
+class MailIn(BaseModel):
+    host: str = Field(default="", max_length=200)
+    port: int = Field(default=587, ge=1, le=65535)
+    user: str = Field(default="", max_length=200)
+    password: Optional[str] = Field(default=None, max_length=300)   # None = unverändert lassen
+    sender: str = Field(default="", max_length=200)
+    sender_name: str = Field(default="", max_length=120)
+
+
+def _mail_out(db: Session, tenant_id: int) -> dict:
+    from ..config import settings as cfg
+    from ..services.mailer import load_config
+    c = load_config(tenant_id)
+    has_pw = bool(db.scalar(select(Setting.value).where(Setting.tenant_id == tenant_id, Setting.key == "smtp_password")))
+    return {"configured": bool(c.host), "source": c.source, "host": c.host, "port": c.port, "user": c.user,
+            "from": c.sender, "from_name": c.sender_name, "password_set": has_pw if c.source == "app" else bool(c.password),
+            "app_url": cfg.app_url}
+
+
+@router.get("/mail")
+def mail_status(user: User = Depends(require("settings.manage")), db: Session = Depends(get_db)):
+    return _mail_out(db, user.tenant_id)
+
+
+@router.put("/mail")
+def mail_save(body: MailIn, request: Request, user: User = Depends(require("settings.manage")), db: Session = Depends(get_db)):
+    """Zugangsdaten speichern – nur Administratoren (das Passwort wird verschlüsselt abgelegt und nie zurückgegeben)."""
+    import re as _re
+    from ..services.crypto import encrypt_field
+    if user.role != "admin":
+        raise HTTPException(403, "Die E-Mail-Zugangsdaten darf nur ein Administrator ändern")
+    host = body.host.strip()
+    if host and not _re.fullmatch(r"[A-Za-z0-9.-]+", host):
+        raise HTTPException(422, "Mailserver bitte ohne http:// angeben, z. B. smtpout.secureserver.net")
+    if body.port == 25:
+        raise HTTPException(422, "Port 25 ist bei Oracle Cloud gesperrt – bitte 465 oder 587 verwenden")
+    for k, v in (("sender", body.sender), ("user", body.user)):
+        if v and k == "sender" and not _re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", v.strip()):
+            raise HTTPException(422, "Absender bitte als E-Mail-Adresse angeben")
+    values = {"smtp_host": host, "smtp_port": str(body.port), "smtp_user": body.user.strip(),
+              "smtp_from": body.sender.strip(), "smtp_from_name": body.sender_name.strip()}
+    if body.password is not None:
+        values["smtp_password"] = encrypt_field(body.password) if body.password else ""
+    for k, v in values.items():
+        row = db.get(Setting, (user.tenant_id, k))
+        if row:
+            row.value = v
+        else:
+            db.add(Setting(tenant_id=user.tenant_id, key=k, value=v))
+    audit(db, user, "mail.settings", f"server={host or '-'}:{body.port}" + (" passwort" if body.password is not None else ""), request)
+    db.commit()
+    return _mail_out(db, user.tenant_id)
+
+
+@router.post("/mail/test")
+def mail_test(request: Request, user: User = Depends(require("settings.manage")), db: Session = Depends(get_db)):
+    from ..services.mailer import load_config, send_mail_detail
+    ok, msg = send_mail_detail(user.email, "Test-E-Mail aus dem Dienstplan",
+                               f"Hallo {user.name},\n\ndiese Test-E-Mail zeigt: Der E-Mail-Versand funktioniert.\n\nDein Dienstplan",
+                               load_config(user.tenant_id))
+    audit(db, user, "mail.test", "ok" if ok else "fehler", request)
+    db.commit()
+    return {"ok": ok, "message": msg if not ok else f"Test-E-Mail an {user.email} gesendet – bitte Posteingang (und Spam) prüfen."}

@@ -130,7 +130,7 @@ def create_user(body: UserCreate, request: Request, user: User = Depends(require
     rate = _salary_rate(salary, body.weekly_hours) if salary else body.hourly_rate
     _check_wage(db, user, rate, body.ignore_warnings)
     new = User(tenant_id=user.tenant_id, email=body.email, name=body.name,
-               password_hash=hash_password(body.password), role=body.role,
+               password_hash=hash_password(body.password), role=body.role, must_change_password=True,
                hourly_rate=rate, monthly_salary=salary, vacation_days=body.vacation_days, work_days=body.work_days,
                weekly_hours=body.weekly_hours, is_minor=body.is_minor, is_minijob=body.is_minijob, is_casual=body.is_casual,
                minijob_limit=body.minijob_limit if body.is_minijob else None,
@@ -255,6 +255,7 @@ def set_password(user_id: int, body: SetPassword, request: Request,
     target = get_user_or_404(db, user.tenant_id, user_id)
     _admin_only(user, target.role)
     target.password_hash = hash_password(body.password)
+    target.must_change_password = target.id != user.id   # fremdes Passwort gesetzt → beim nächsten Login ändern
     target.token_version += 1
     audit(db, user, "user.set_password", f"user={target.id}", request)
     db.commit()
@@ -487,3 +488,47 @@ def set_user_rights(user_id: int, body: OverridesIn, request: Request, user: Use
     db.commit()
     changed(user.tenant_id, "users")
     return get_user_rights(target.id, user, db)
+
+
+# ---------- Willkommensschreiben ----------
+class WelcomeIn(BaseModel):
+    start_password: Optional[str] = None
+    pin: Optional[str] = None
+    bring: list[str] = []          # „Bitte mitbringen“ – im Assistenten angeklickt
+
+
+def welcome_text(db: Session, sender: User, target: User, pw: Optional[str], pin: Optional[str],
+                 bring: Optional[list[str]] = None) -> tuple[str, str]:
+    from ..config import settings as cfg
+    from ..models import Setting, Tenant
+    company = db.scalar(select(Setting.value).where(Setting.tenant_id == sender.tenant_id, Setting.key == "company_name")) \
+        or (db.get(Tenant, sender.tenant_id).name if db.get(Tenant, sender.tenant_id) else "unserem Studio")
+    first = target.name.split(" ")[0]
+    lines = [f"Hallo {first},", "",
+             f"herzlich willkommen im Team von {company}! In unserer App findest du ab sofort deinen Dienstplan, "
+             "deine Arbeitszeiten und deine Urlaubsanträge.", "",
+             "So meldest du dich an:",
+             f"1. Öffne {cfg.app_url} – am Handy im Browser öffnen und „Zum Startbildschirm hinzufügen“.",
+             f"2. E-Mail: {target.email}"]
+    if pw:
+        lines.append(f"   Startpasswort: {pw}")
+    lines += ["3. Beim ersten Anmelden legst du ein eigenes Passwort fest.", ""]
+    lines.append("Stempeln im Studio: mit deinem NFC-Band am Terminal" + (f" – oder ohne Band: Namen antippen und PIN {pin} eingeben." if pin else "") + " Unterwegs geht es auch in der App.")
+    items = [b.strip()[:200] for b in (bring or []) if b and b.strip()][:20]
+    if items:
+        lines += ["", "Bitte bring zu deinem ersten Arbeitstag mit:"] + [f"  • {b}" for b in items]
+    lines += ["", "Bei Fragen melde dich gern bei mir.", "", "Viele Grüße", sender.name, company]
+    return f"Willkommen bei {company} – deine Zugangsdaten", "\n".join(lines)
+
+
+@router.post("/{user_id}/willkommen")
+def send_welcome(user_id: int, body: WelcomeIn, request: Request, user: User = Depends(require("users.manage")),
+                 db: Session = Depends(get_db)):
+    """Willkommens-E-Mail mit Zugangsdaten. Startpasswort/PIN kommen vom Assistenten (sie werden nicht gespeichert)."""
+    from ..services.mailer import load_config, send_mail_detail
+    target = get_user_or_404(db, user.tenant_id, user_id)
+    subject, text = welcome_text(db, user, target, body.start_password, body.pin, body.bring)
+    ok, msg = send_mail_detail(target.email, subject, text, load_config(user.tenant_id))
+    audit(db, user, "user.welcome_mail", f"user={target.id} {'gesendet' if ok else 'fehlgeschlagen'}", request)
+    db.commit()
+    return {"ok": ok, "message": f"Willkommens-E-Mail an {target.email} gesendet." if ok else msg}

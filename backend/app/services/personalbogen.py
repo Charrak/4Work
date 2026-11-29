@@ -165,6 +165,19 @@ SECTIONS = [
 ]
 FIELDS = {f["key"]: f for s in SECTIONS for f in s["fields"]}
 
+# Legt der Arbeitgeber fest – wird der neuen Person im Fragebogen-Link nicht gezeigt und von dort nicht übernommen
+EMPLOYER_ONLY = {"eintrittsdatum", "ersteintritt", "taetigkeit", "arbeitsort", "art", "wochenstunden", "befristet", "befristet_bis"}
+
+
+def self_service_sections() -> list:
+    """Fragebogen für die (künftige) Person selbst: ohne Angaben, die der Arbeitgeber festlegt (Vertrag, Stunden, Eintritt)."""
+    out = []
+    for s in SECTIONS:
+        fields = [f for f in s["fields"] if f["key"] not in EMPLOYER_ONLY]
+        if fields:
+            out.append({**s, "title": "Ausbildung & weitere Jobs" if s["id"] == "beschaeftigung" else s["title"], "fields": fields})
+    return out
+
 
 def _steuer_id_ok(v: str) -> bool:
     """Prüfziffer der Steuer-ID (ISO 7064, MOD 11,10); erste Ziffer nicht 0."""

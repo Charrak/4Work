@@ -77,6 +77,7 @@ class User(Base):
     departments: Mapped[list["Department"]] = relationship(secondary=user_departments, lazy="selectin")
     supervisor_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)  # Vorgesetzte/r (Urlaubsanträge)
     design: Mapped[Optional[str]] = mapped_column(Text, nullable=True)   # eigenes Design (JSON), nur mit Recht design.expert
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)   # nach Erstanmeldung / Zurücksetzen
     terminal_pin_hash: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)   # Stempeln am Terminal ohne Band
     terminal_pin_fails: Mapped[int] = mapped_column(Integer, default=0)
     terminal_pin_locked_until: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
@@ -395,6 +396,23 @@ class Task(Base):
     version: Mapped[int] = mapped_column(Integer, default=1)
     deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
+
+
+class FragebogenInvite(Base):
+    """Personalfragebogen per E-Mail-Link: die (künftige) Person füllt selbst aus, die Leitung übernimmt die Daten."""
+    __tablename__ = "fragebogen_invites"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
+    user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)   # schon angelegt?
+    name: Mapped[str] = mapped_column(EncryptedText, default="")
+    email: Mapped[str] = mapped_column(EncryptedText, default="")
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    status: Mapped[str] = mapped_column(String(20), default="offen")   # offen|eingereicht|uebernommen|verworfen
+    data: Mapped[str] = mapped_column(EncryptedText, default="")       # verschlüsselt, nach Übernahme gelöscht
+    created_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    submitted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
 
 class PersonnelRecord(Base):

@@ -37,7 +37,7 @@ const MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "A
 /** Farben je Mitarbeiter (wie Terminfarben: hell, gut lesbar) */
 const PERSON_COLORS = ["#d9d0f0", "#d8efc6", "#fff3bf", "#cfe4f6", "#f6d4e1", "#fde1c4", "#cdeee8", "#e6e1d6"];
 const PPM = 1.4;                 // Pixel pro Minute im Zeitraster
-const SNAP = 15;                 // Klick ins Raster rundet auf 15 Minuten
+const SNAP = 15;                 // Raster für Ziehen/Ändern (Klick ins Raster: 10 Minuten)
 
 /** Kalenderwoche nach ISO 8601 (Montag = Wochenbeginn, KW 1 enthält den 4. Januar). */
 export function isoWeek(d: Date): number {
@@ -127,6 +127,8 @@ export default function Schedule() {
   const absRange = `start=${ymd(start)}&end=${ymd(addDays(end, -1))}`;
   const abs = useLoad(() => (can("shifts.view") ? get<Absence[]>(`/leave/absences?${absRange}`) : Promise.resolve([] as Absence[])), [absRange]);
   useLive(["leave.changed"], () => { abs.reload(); shifts.reload(); });
+  const hol = useLoad(() => get<{ days: { date: string; name: string }[] }>(`/leave/feiertage?${absRange}`).catch(() => ({ days: [] })), [absRange]);
+  const holidayOn = (d: Date) => (hol.data?.days ?? []).find((h) => h.date === ymd(d))?.name;
   const absentOn = (d: Date, uid: number | null) => (uid === null ? undefined
     : (abs.data ?? []).find((a) => a.user_id === uid && a.start_date <= ymd(d) && a.end_date >= ymd(d)));
   useEffect(() => { try { localStorage.setItem("plan.hidden", JSON.stringify(hidden)); } catch { /* egal */ } }, [hidden]);
@@ -212,12 +214,18 @@ export default function Schedule() {
   };
 
   /** Klick in eine leere Stelle: neue Schicht für diese Person ab der angeklickten Uhrzeit (2 h). */
+  // Über den Plan fahren: Linie mit Uhrzeit in 10-Minuten-Schritten (Klick legt dort eine Schicht an)
+  const HOVER_STEP = 10;
+  const [hover, setHover] = useState<{ key: string; m: number } | null>(null);
+  const slotMin = (e: RMouseEvent<HTMLDivElement>) => {
+    const y = e.clientY - e.currentTarget.getBoundingClientRect().top;
+    return Math.max(minM, Math.min(maxM - HOVER_STEP, minM + Math.round(y / PPM / HOVER_STEP) * HOVER_STEP));
+  };
   const clickSlot = (e: RMouseEvent<HTMLDivElement>, d: Date, p: Person) => {
     if (!manage || e.target !== e.currentTarget) return;
     const a = absentOn(d, p.id);
     if (a) { toast(`${p.name} ist an diesem Tag abwesend (${KIND_LABEL[a.kind] ?? a.kind}) und kann nicht eingeplant werden.`, "info"); return; }
-    const y = e.clientY - e.currentTarget.getBoundingClientRect().top;
-    const m = Math.max(minM, Math.min(maxM - SNAP, minM + Math.round(y / PPM / SNAP) * SNAP));
+    const m = slotMin(e);
     setEdit({ day: d, preset: { userId: p.id, from: hm2(m), to: hm2(Math.min(23 * 60 + 45, m + 240)) } });
   };
 
@@ -286,7 +294,7 @@ export default function Schedule() {
         {columns.length === 0 && !shifts.loading && <p className="muted pad">Keine Mitarbeiter ausgewählt.</p>}
 
         {asList && <PlanList days={days} shifts={list.filter((x) => x.user_id === null || shown.some((p) => p.id === x.user_id))} absences={abs.data ?? []}
-          people={shown} deptName={deptName} onOpen={(x) => (marking ? toggleMark(x) : setEdit({ shift: x }))} />}
+          people={shown} deptName={deptName} holidays={Object.fromEntries((hol.data?.days ?? []).map((h) => [h.date, h.name]))} onOpen={(x) => (marking ? toggleMark(x) : setEdit({ shift: x }))} />}
         {columns.length > 0 && !asList && (
           <div className="cal-scroll">
             <div className="cal-grid" style={{ gridTemplateColumns: `56px repeat(${days.length * columns.length}, minmax(${view === "day" ? 150 : 104}px, 1fr))` }}>
@@ -295,6 +303,7 @@ export default function Schedule() {
               {days.map((d, di) => (
                 <div key={ymd(d)} className={`cal-dayhead ${ymd(d) === today ? "today" : ""}`} style={{ gridColumn: `${2 + di * columns.length} / span ${columns.length}` }}>
                   <div className="cal-dayhead-in"><span>{DAY_NAMES[(d.getDay() + 6) % 7]}</span><b>{String(d.getDate()).padStart(2, "0")}</b></div>
+                  {holidayOn(d) && <div className="cal-holiday" title="Gesetzlicher Feiertag">🎉 {holidayOn(d)}</div>}
                 </div>
               ))}
               {/* Kopf: Mitarbeiter */}
@@ -307,6 +316,7 @@ export default function Schedule() {
                   const n = view === "day" ? new Set(list.filter((x) => x.user_id !== null && minutesOfDay(x.start, days[0]) < h + 60 && minutesOfDay(x.end, days[0]) > h).map((x) => x.user_id)).size : 0;
                   return <div key={h} style={{ top: (h - minM) * PPM }}>{hm2(h)}{n > 0 && <small className="staff" title={`${n} ${n === 1 ? "Person" : "Personen"} im Dienst`}>👤{n}</small>}</div>;
                 })}
+                {hover && <div className="hover-time" style={{ top: (hover.m - minM) * PPM }}>{hm2(hover.m)}</div>}
               </div>
               {/* Spalten mit Schichten */}
               {days.flatMap((d) => columns.map((p, ci) => {
@@ -316,7 +326,10 @@ export default function Schedule() {
                 return (
                   <div key={`c-${ymd(d)}-${p.id}`} className={`cal-col ${ci === 0 ? "first" : ""} ${ymd(d) === today ? "today" : ""} ${manage && !away ? "can-add" : ""} ${away ? `absent k-${away.kind}` : ""}`}
                     style={{ height, backgroundSize: `100% ${60 * PPM}px` }} onClick={(e) => clickSlot(e, d, p)}
+                    onMouseMove={manage && !away && !marking ? (e) => { const m = slotMin(e); const key = `${ymd(d)}-${p.id}`; if (hover?.key !== key || hover.m !== m) setHover({ key, m }); } : undefined}
+                    onMouseLeave={() => setHover(null)}
                     title={away ? `${p.name}: ${awayLabel} ${fmtDate(away.start_date)} – ${fmtDate(away.end_date)}` : manage ? "Klicken, um hier eine Schicht anzulegen" : undefined}>
+                    {hover?.key === `${ymd(d)}-${p.id}` && <div className="cal-hover" style={{ top: (hover.m - minM) * PPM }} aria-hidden><span>{hm2(hover.m)}</span></div>}
                     {away && (away.leave_id
                       ? <button type="button" className="cal-away" onClick={() => nav(`/urlaub?antrag=${away.leave_id}`)} title="Antrag in der Urlaubsverwaltung öffnen">
                           <span aria-hidden>{away.kind === "sick" ? "🤒" : "🌴"}</span> {awayLabel} <span className="go">→</span></button>
@@ -679,8 +692,8 @@ function ShiftModal({ shift, day, blank, preset, depts, users, manage, defaultDe
 
 
 /** Liste nach Uhrzeit (Bildschirm und Druck): je Tag alle Schichten mit Dauer, Pause, Abteilung, Notiz – plus Abwesenheiten und Wochenstunden. */
-function PlanList({ days, shifts, absences, people, deptName, onOpen }: {
-  days: Date[]; shifts: Shift[]; absences: Absence[]; people: Person[]; deptName: (id: number) => string; onOpen: (s: Shift) => void;
+function PlanList({ days, shifts, absences, people, deptName, onOpen, holidays }: {
+  holidays?: Record<string, string>; days: Date[]; shifts: Shift[]; absences: Absence[]; people: Person[]; deptName: (id: number) => string; onOpen: (s: Shift) => void;
 }) {
   const net = (x: Shift) => Math.max(0, (new Date(x.end).getTime() - new Date(x.start).getTime()) / 60000 - x.break_minutes);
   const hh = (m: number) => `${Math.floor(m / 60)}:${String(Math.round(m % 60)).padStart(2, "0")}`;
@@ -697,7 +710,7 @@ function PlanList({ days, shifts, absences, people, deptName, onOpen }: {
         const sum = items.filter((x) => x.user_id).reduce((m, x) => m + net(x), 0);
         return (
           <section key={ymd(d)} className="pl-day">
-            <h3>{DAY_NAMES[(d.getDay() + 6) % 7]}, {fmtDate(d)} <span className="muted small">· {items.length} {items.length === 1 ? "Schicht" : "Schichten"}{sum ? ` · ${hh(sum)} h` : ""}</span></h3>
+            <h3>{DAY_NAMES[(d.getDay() + 6) % 7]}, {fmtDate(d)} {holidays?.[ymd(d)] && <span className="cal-holiday inline">🎉 {holidays[ymd(d)]}</span>} <span className="muted small">· {items.length} {items.length === 1 ? "Schicht" : "Schichten"}{sum ? ` · ${hh(sum)} h` : ""}</span></h3>
             {away.length > 0 && <p className="pl-away">🌴 Abwesend: {away.map((a) => `${a.user_name} (${a.kind === "absent" ? "abwesend" : KIND_LABEL[a.kind] ?? a.kind})`).join(", ")}</p>}
             {items.length === 0 ? <p className="muted small">Keine Schichten.</p> : (
               <table className="pl-table">

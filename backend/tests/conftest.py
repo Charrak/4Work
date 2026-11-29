@@ -33,7 +33,14 @@ def client():
         yield c
 
 
-def login(c: TestClient, email: str, password: str = PW):
+def login(c: TestClient, email: str, password: str = PW, keep_pw_flag: bool = False):
+    if not keep_pw_flag:   # Testkonten: Pflicht zur Passwortänderung überspringen
+        from sqlalchemy import update
+        from app.db import SessionLocal
+        from app.models import User
+        with SessionLocal() as db:
+            db.execute(update(User).where(User.email == email.lower()).values(must_change_password=False))
+            db.commit()
     r = c.post("/api/auth/login", json={"email": email, "password": password})
     assert r.status_code == 200, r.text
     c.headers["X-CSRF-Token"] = c.cookies.get("csrf_token")
@@ -57,6 +64,12 @@ def world(client):
                                            "vacation_days": 10})
         assert r.status_code == 201, r.text
         ids[email.split("@")[0]] = r.json()["id"]
+    from sqlalchemy import update
+    from app.db import SessionLocal
+    from app.models import User
+    with SessionLocal() as db:   # Testkonten: keine Pflicht zur Passwortänderung
+        db.execute(update(User).values(must_change_password=False))
+        db.commit()
 
     def new_client(email):
         c = TestClient(app)
