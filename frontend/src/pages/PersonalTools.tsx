@@ -368,7 +368,7 @@ function InviteModal({ inv, users, onClose, onDone }: { inv: Invite; users: User
           <div className="inv-data">
             {(schema.data?.sections ?? []).map((s) => {
               const rows = s.fields.filter((f) => d.data!.data[f.key]);
-              return rows.length ? <section key={s.title}><b>{s.title}</b><dl>{rows.map((f) => <div key={f.key}><dt>{f.label}</dt><dd>{String(d.data!.data[f.key])}</dd></div>)}</dl></section> : null;
+              return rows.length ? <section key={s.title}><b>{s.title}</b><dl>{rows.map((f) => <div key={f.key}><dt>{f.label}</dt><dd>{/^\d{4}-\d{2}-\d{2}$/.test(String(d.data!.data[f.key])) ? fmtDate(String(d.data!.data[f.key])) : String(d.data!.data[f.key])}</dd></div>)}</dl></section> : null;
             })}
           </div>
         </>}
