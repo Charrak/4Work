@@ -65,7 +65,7 @@ def test_mail_status_and_test(world):
 def test_welcome_mail_without_smtp(world):
     admin, ids = world["admin"], world["ids"]
     r = admin.post(f"/api/users/{ids['anna']}/willkommen", json={"start_password": "abc-123-XYZ", "pin": "4711"})
-    assert r.status_code == 200 and r.json()["ok"] is False and "SMTP" in r.json()["message"]
+    assert r.status_code == 200 and r.json()["ok"] is False and "nicht eingerichtet" in r.json()["message"]
     from app.routers.users import welcome_text
     from app.db import SessionLocal
     from app.models import User
