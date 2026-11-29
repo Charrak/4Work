@@ -11,7 +11,8 @@ describe("prettyDetail", () => {
   it("übersetzt Zeiteintrag-Änderung mit deutscher Zeit", () => {
     const t = prettyDetail(row("time.edit", "entry=1 vorher: in=2026-11-28 23:30:00 out=2026-11-29 07:38:00 approved=True"));
     expect(t).toContain("Eintrag: #1");
-    expect(t).toContain("Kommen: 29.11., 00:30");
+    const local = new Date("2026-11-28T23:30:00Z").toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+    expect(t).toContain(`Kommen: ${local}`);   // in Berlin „29.11., 00:30“
     expect(t).toContain("freigegeben: ja");
   });
   it("übersetzt geänderte Felder und Rollen", () => {
