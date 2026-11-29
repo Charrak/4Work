@@ -373,7 +373,7 @@ function ContractView({ userId, c, onBack, onEdit, onChanged }: {
           <Btn onClick={() => signedFile.current?.click()}>{c.has_signed_pdf ? "Unterschriebenes PDF ersetzen" : "Unterschriebenes PDF hochladen"}</Btn>
           {shown && <Btn onClick={() => savePdf(shown, `vertrag-${c.id}${showSigned ? "-unterschrieben" : ""}.pdf`)}>Herunterladen</Btn>}
           {isPdf || showSigned
-            ? <Btn kind="primary" disabled={!shown} onClick={() => shown && openPdfTab(shown)}>Drucken</Btn>
+            ? <Btn kind="primary" disabled={!shown} onClick={() => { if (shown) openPdfTab(shown); }}>Drucken</Btn>
             : <Btn kind="primary" onClick={() => window.print()}>Drucken</Btn>}
         </div>
       </div>
