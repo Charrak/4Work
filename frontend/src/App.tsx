@@ -111,7 +111,7 @@ function Layout() {
               design ? { to: can("design.expert") ? "/design" : "/profil", label: <MI icon="☀️">Darstellung: sonnig</MI> } : { onClick: nextTheme, label: <MI icon={themeIcon}>Darstellung: {themeLabel}</MI> },
               { onClick: () => window.dispatchEvent(new Event("hanti-open")), label: <MI icon="❓">Hilfe (Hanti)</MI> },
               { custom: <div className="dd-sep" /> },
-              { onClick: () => { if (window.confirm("Wirklich abmelden?")) logout(); }, label: <MI icon="⎋">Abmelden</MI> },
+              { onClick: () => { if (window.confirm("Wirklich abmelden?")) logout(); }, label: <MI icon="🚪">Abmelden</MI> },
             ]} />
         </div>
       </header>
