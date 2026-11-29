@@ -182,6 +182,20 @@ function TemplateEditor({ tpl, groups, onClose }: { tpl: Template; groups: Sourc
   };
 
   const s = fields.find((f) => f.id === sel) ?? null;
+  // Entf-/Rücktaste löscht das ausgewählte Feld (nicht während man in ein Eingabefeld tippt)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      const t = e.target as HTMLElement;
+      if (t.closest("input, textarea, select, [contenteditable]")) return;
+      const target = sel ?? fields.find((f) => f.acro && f.acro === selAcro)?.id;
+      if (!target) return;
+      e.preventDefault();
+      removeField(target); setSelAcro(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [sel, selAcro, fields]);
   const preset = detectForm(acro.map((a) => a.name));
   const applyPreset = () => {
     if (!preset) return;
@@ -237,6 +251,11 @@ function TemplateEditor({ tpl, groups, onClose }: { tpl: Template; groups: Sourc
                 <p className="small"><b>{a.name}</b> <span className="muted">({a.type === "check" ? "Kästchen" : "Textfeld"})</span></p>
                 <Field label="Angabe aus"><SourceSelect value={m?.source ?? ""} empty="– nicht füllen (im PDF ausfüllbar) –" onChange={(v) => setAcroSource(a.name, a.type, v)} groups={groups} /></Field>
                 {m && a.type === "check" && <Field label="Kreuz setzen, wenn der Wert lautet"><input value={m.match ?? ""} maxLength={100} onChange={(e) => change(m.id, { match: e.target.value })} /></Field>}
+                <div className="row">
+                  {m && <Btn kind="danger" onClick={() => { removeField(m.id); setSelAcro(null); }}>Zuordnung löschen</Btn>}
+                  <Btn kind="ghost" onClick={() => setSelAcro(null)}>Schließen</Btn>
+                </div>
+                {m && <p className="muted small">Nach dem Löschen bleibt das Feld im fertigen PDF leer und ausfüllbar.</p>}
               </Card>
             );
           })()}
@@ -303,12 +322,16 @@ function TemplateEditor({ tpl, groups, onClose }: { tpl: Template; groups: Sourc
               })}
             </Card>
           )}
-          <Card title="Alle Felder">
+          <Card title="Alle Felder" actions={fields.length > 0 ? <Btn kind="ghost" onClick={() => {
+            if (!confirm(`Alle ${fields.length} Felder bzw. Zuordnungen entfernen? (Wird erst mit „Speichern“ endgültig.)`)) return;
+            setFields([]); setSel(null); setSelAcro(null); setDirty(true);
+          }}>Alle entfernen</Btn> : undefined}>
             {fields.length === 0 && <Empty>Noch keine Felder.</Empty>}
             {fields.map((f) => (
               <div key={f.id} className={`list-item clickable ${sel === f.id || (f.acro && selAcro === f.acro) ? "active" : ""}`} onClick={() => { if (f.acro) { setSelAcro(f.acro); setSel(null); } else { setSel(f.id); setSelAcro(null); } }}>
-                <span className="small">{tag(f)}</span>
-                <span className="muted small">{f.acro ? "Formularfeld" : `S. ${(f.page ?? 0) + 1}`}</span>
+                <span className="small">{tag(f)}<br /><span className="muted">{f.acro ? `Formularfeld „${f.acro}“` : `selbst gesetzt, Seite ${(f.page ?? 0) + 1}`}</span></span>
+                <button type="button" className="icon-del" title="Feld löschen" aria-label={`${tag(f)} löschen`}
+                  onClick={(e) => { e.stopPropagation(); removeField(f.id); if (f.acro && selAcro === f.acro) setSelAcro(null); }}>✕</button>
               </div>
             ))}
           </Card>
