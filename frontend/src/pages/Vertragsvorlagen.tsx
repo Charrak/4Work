@@ -4,6 +4,7 @@ import { useToast } from "../context";
 import { useLoad } from "../hooks";
 import { fmtDate } from "../dates";
 import { acroFields, fillPdf, openPdfTab, type TplField } from "../pdf";
+import { detectForm, presetFields } from "../formPresets";
 import { Badge, Btn, Card, Empty, ErrorBox, Field, Spinner } from "../ui";
 import { PdfPages, toScreen, type PageInfo } from "./PdfPages";
 
@@ -46,8 +47,14 @@ export default function VertragsVorlagen() {
     try {
       const q = new URLSearchParams({ filename: f.name, name: name.trim() });
       if (kind) q.set("kind", kind);
-      const t = await uploadFile<Template>(`/vertragsvorlagen?${q}`, f);
-      toast("Vorlage hochgeladen – jetzt die Ausfüllfelder setzen");
+      let t = await uploadFile<Template>(`/vertragsvorlagen?${q}`, f);
+      // Bekanntes Formular? Dann Felder gleich zuordnen.
+      const names = (await acroFields(new Uint8Array(await f.arrayBuffer()))).map((a) => a.name);
+      const preset = detectForm(names);
+      if (preset) {
+        t = await put<Template>(`/vertragsvorlagen/${t.id}`, { name: name.trim() || preset.name, kind: kind || preset.kind, fields: presetFields(preset, names) });
+        toast(`Formular erkannt: ${preset.name} – Felder wurden zugeordnet`);
+      } else toast("Vorlage hochgeladen – jetzt die Ausfüllfelder setzen");
       setName(""); setKind(""); if (file.current) file.current.value = "";
       setEdit(t);
     } catch (e) { setError((e as Error).message); }
@@ -166,6 +173,14 @@ function TemplateEditor({ tpl, groups, onClose }: { tpl: Template; groups: Sourc
   };
 
   const s = fields.find((f) => f.id === sel) ?? null;
+  const preset = detectForm(acro.map((a) => a.name));
+  const applyPreset = () => {
+    if (!preset) return;
+    const pf = presetFields(preset, acro.map((a) => a.name));
+    setFields((fs) => [...fs.filter((f) => !f.acro), ...pf]); setDirty(true);
+    if (!tpl.kind) { setKind(preset.kind); }
+    toast("Zuordnung übernommen – bitte prüfen und speichern");
+  };
   const placed = fields.filter((f) => !f.acro);
   const tag = (f: TplField) => (f.type === "fixed" ? `„${f.text}“` : f.type === "check" ? `☒ ${labels[f.source] ?? f.source}` : labels[f.source] ?? f.source);
 
@@ -229,15 +244,29 @@ function TemplateEditor({ tpl, groups, onClose }: { tpl: Template; groups: Sourc
               </div>
             </Card>
           )}
+          {preset && (
+            <Card title="Bekanntes Formular">
+              <p className="small"><b>{preset.name}</b></p>
+              <p className="muted small">{preset.hint}</p>
+              <Btn onClick={applyPreset}>Standard-Zuordnung übernehmen</Btn>
+            </Card>
+          )}
           {acro.length > 0 && (
             <Card title={`Formularfelder im PDF (${acro.length})`}>
-              <p className="muted small">Das PDF hat eigene Ausfüllfelder. Ordnen Sie ihnen die passende Angabe zu – sie werden beim Erzeugen gefüllt.</p>
-              {acro.map((a) => (
-                <Field key={a.name} label={a.name}>
-                  <SourceSelect value={fields.find((f) => f.acro === a.name)?.source ?? ""} empty="– nicht füllen –"
-                    onChange={(v) => setAcroSource(a.name, a.type, v)} groups={groups} />
-                </Field>
-              ))}
+              <p className="muted small">Das PDF hat eigene Ausfüllfelder. Ordnen Sie ihnen die passende Angabe zu – sie werden beim Erzeugen gefüllt.
+                Felder ohne Zuordnung bleiben im fertigen PDF ausfüllbar. Bei Kreuzchen-Feldern legt „Kreuz setzen, wenn“ den Wert fest.</p>
+              {acro.map((a) => {
+                const m = fields.find((f) => f.acro === a.name);
+                return (
+                  <div key={a.name} className="acro-row">
+                    <div className="field"><span>{a.type === "check" ? "☐ " : ""}{a.name}</span>
+                      <SourceSelect value={m?.source ?? ""} empty="– nicht füllen (im PDF ausfüllbar) –"
+                        onChange={(v) => setAcroSource(a.name, a.type, v)} groups={groups} /></div>
+                    {m && a.type === "check" && <label className="field small"><span>Kreuz setzen, wenn der Wert lautet</span>
+                      <input value={m.match ?? ""} maxLength={100} onChange={(e) => change(m.id, { match: e.target.value })} /></label>}
+                  </div>
+                );
+              })}
             </Card>
           )}
           <Card title="Alle Felder">

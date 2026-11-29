@@ -663,3 +663,5 @@ details.card.history summary { cursor: pointer; font-weight: 500; padding: .2rem
 .log-table tr.log-quiet td { color: var(--muted); }
 .log-ok { background: #eaf6ee; border: 1px solid #b9e0c5; color: #1d6b37; border-radius: 6px; padding: .6rem .9rem; font-weight: 500; }
 .log-pre { white-space: pre-wrap; font-size: .75rem; max-height: 300px; overflow: auto; background: #f6f7f8; padding: .5rem; border-radius: 4px; }
+.acro-row { border-bottom: 1px solid var(--border); padding: .4rem 0; }
+.acro-row .field span { word-break: break-word; }

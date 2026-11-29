@@ -91,3 +91,20 @@ def test_text_template_and_custom_agreement(world):
     # eigenes PDF mit Bezeichnung
     p = admin.post(base, json={"kind": "sonstiges", "start_date": "2027-01-04", "source": "pdf", "title": "Dienstwagen"}).json()
     assert p["kind_label"] == "Dienstwagen"
+
+
+def test_derived_sources_for_minijob_forms(world):
+    admin, uid = world["admin"], world["ids"]["anna"]
+    assert admin.put("/api/admin/settings", json={"values": {"company_betriebsnummer": "1234"}}).status_code == 422
+    admin.put("/api/admin/settings", json={"values": {"company_betriebsnummer": "12345678",
+                                                      "company_address": "Markt 1, 52249 Eschweiler"}})
+    admin.put(f"/api/personnel/{uid}/fragebogen", json={"data": {"vorname": "Anna", "nachname": "Muster",
+              "geburtsdatum": "1990-05-01", "geburtsort": "Köln", "kv_status": "familienversichert"}})
+    t = admin.post("/api/vertragsvorlagen?filename=v.pdf&kind=sonstiges", content=PDF).json()
+    c = admin.post(f"/api/personnel/{uid}/vertraege", json={"kind": "sonstiges", "start_date": "2027-01-04",
+                                                          "source": "vorlage", "template_id": t["id"]}).json()
+    assert c["kind_label"] == "v"
+    v = admin.get(f"/api/personnel/{uid}/vertraege/{c['id']}/felddaten").json()["values"]
+    assert v["ma.name_komma"] == "Muster, Anna" and v["ma.geburt"] == "01.05.1990, Köln"
+    assert v["firma.betriebsnummer"] == "12345678" and v["firma.ort"] == "Eschweiler" and v["ort_datum"].startswith("Eschweiler, ")
+    assert v["sv.kv_art"] == "familie" and v["sv.gesetzlich"] == "ja" and v["ma.weitere_beschaeftigung"] == "nein"

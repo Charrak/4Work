@@ -124,7 +124,11 @@ export async function fillPdf(bytes: Uint8Array, fields: TplField[], values: Rec
     });
   }
   if (formUsed) {
-    try { form.updateFieldAppearances(font); form.flatten(); } catch { /* Formular bleibt ausfüllbar */ }
+    // Sind alle Formularfelder zugeordnet, wird das PDF „flach“ gemacht. Sonst bleiben die übrigen Felder
+    // (z. B. Eingangsdatum, Unterschrift) im PDF-Programm ausfüllbar.
+    const mapped = new Set(fields.filter((f) => f.acro).map((f) => f.acro));
+    const allMapped = form.getFields().every((f) => mapped.has(f.getName()));
+    try { form.updateFieldAppearances(font); if (allMapped) form.flatten(); } catch { /* Formular bleibt ausfüllbar */ }
   }
   return doc.save();
 }

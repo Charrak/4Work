@@ -4,6 +4,7 @@ Jedes Feld einer Vorlage verweist auf einen Schlüssel aus QUELLEN. Die Werte we
 Personalfragebogen, Vertragsdaten und Firmeneinstellungen zusammengestellt und als Text geliefert
 (Datum TT.MM.JJJJ, Beträge 1.234,56 €).
 """
+import re
 from datetime import date
 from typing import Optional
 
@@ -12,7 +13,8 @@ from .vertraege import KINDS, WEEKDAY_NAMES, de_date, money
 
 GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
     ("Mitarbeiter/in", [
-        ("ma.name", "Vor- und Nachname"), ("ma.anschrift", "Anschrift (Straße, PLZ Ort)"),
+        ("ma.name", "Vor- und Nachname"), ("ma.name_komma", "Name, Vorname"), ("ma.anschrift", "Anschrift (Straße, PLZ Ort)"),
+        ("ma.geburt", "Geburtsdatum, Geburtsort"),
         ("ma.plz_ort", "PLZ und Ort"), ("ma.email", "E-Mail (Login)"),
     ]),
     ("Vertrag", [
@@ -25,8 +27,14 @@ GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
     ]),
     ("Firma", [
         ("firma.name", "Firmenname"), ("firma.anschrift", "Firmenanschrift"), ("firma.vertreten", "Vertreten durch"),
+        ("firma.betriebsnummer", "Betriebsnummer"), ("firma.ort", "Ort der Firma"),
     ]),
-    ("Sonstiges", [("heute", "Heutiges Datum")]),
+    ("Sozialversicherung (abgeleitet)", [
+        ("sv.gesetzlich", "Gesetzlich krankenversichert (ja/nein)"),
+        ("sv.kv_art", "Art der Krankenversicherung (eigene/familie/privat)"),
+        ("ma.weitere_beschaeftigung", "Weitere Beschäftigung vorhanden (ja/nein)"),
+    ]),
+    ("Sonstiges", [("heute", "Heutiges Datum"), ("ort_datum", "Ort, Datum (Firmenort, heute)")]),
 ]
 _FB = [(f"fb.{f['key']}", f["label"]) for s in personalbogen.SECTIONS for f in s["fields"]]
 GROUPS.insert(1, ("Personalfragebogen", _FB))
@@ -57,8 +65,21 @@ def werte(fb: dict, employee_name: str, email: str, kind: str, start: date, end:
     plz_ort = " ".join(x for x in (fb.get("plz"), fb.get("ort")) if x)
     days = [WEEKDAY_NAMES[int(c) - 1] for c in (terms.get("work_days") or "") if c in "1234567"]
     monthly = terms.get("pay_type") == "monthly"
+    firm_ort = ""
+    m = re.search(r"\b\d{5}\s+(.+)$", employer.get("address") or "")
+    if m:
+        firm_ort = m.group(1).strip()
+    kv = fb.get("kv_status") or ""
+    kv_art = ("privat" if kv.startswith("privat") else "familie" if kv.startswith("familien")
+              else "eigene" if kv.startswith("gesetzlich") else "")
     out.update({
         "ma.name": name, "ma.plz_ort": plz_ort, "ma.email": email,
+        "ma.name_komma": ", ".join(x for x in (fb.get("nachname"), fb.get("vorname")) if x) or employee_name,
+        "ma.geburt": ", ".join(x for x in (de_date(fb["geburtsdatum"]) if fb.get("geburtsdatum") else "", fb.get("geburtsort")) if x),
+        "sv.kv_art": kv_art, "sv.gesetzlich": ("ja" if kv_art in ("eigene", "familie") else "nein" if kv_art else ""),
+        "ma.weitere_beschaeftigung": ("ja" if (fb.get("weitere_beschaeftigungen") or "").strip() else "nein") if fb else "",
+        "firma.betriebsnummer": employer.get("betriebsnummer") or "", "firma.ort": firm_ort,
+        "ort_datum": ", ".join(x for x in (firm_ort, de_date(date.today())) if x),
         "ma.anschrift": ", ".join(x for x in (fb.get("strasse"), plz_ort) if x),
         "v.art": KINDS.get(kind, kind), "v.beginn": de_date(start), "v.ende": de_date(end) if end else "",
         "v.taetigkeit": terms.get("job_title") or fb.get("taetigkeit") or "",
