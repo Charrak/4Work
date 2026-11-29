@@ -1,12 +1,12 @@
 import { count, nameList, usePrintInfo } from "../printinfo";
 import { useEffect, useMemo, useState, type MouseEvent as RMouseEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError, del, get, patch, post } from "../api";
 import { useAuth, useToast } from "../context";
 import { useLoad } from "../hooks";
 import { useLive } from "../live";
 import { addDays, fmtDate, fmtDay, fmtTime, startOfWeek, ymd } from "../dates";
-import type { Claim, Dept, Shift, ShiftTemplate, User } from "../types";
+import { KIND_LABEL, type Absence, type Claim, type Dept, type Shift, type ShiftTemplate, type User } from "../types";
 import { Btn, ErrorBox, Field, Modal, Spinner } from "../ui";
 
 const WEEKDAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
@@ -94,8 +94,12 @@ export default function Schedule() {
   const toast = useToast();
   const manage = can("shifts.manage");
   const narrow = typeof window !== "undefined" && window.innerWidth < 800;
+  const nav = useNavigate();
+  const [params] = useSearchParams();
+  // Link aus der Urlaubsverwaltung: /plan?datum=JJJJ-MM-TT öffnet die passende Woche
+  const linked = /^\d{4}-\d{2}-\d{2}$/.test(params.get("datum") ?? "") ? new Date(`${params.get("datum")}T12:00`) : null;
   const [view, setView] = useState<"week" | "day">(narrow ? "day" : "week");
-  const [anchor, setAnchor] = useState(() => (narrow ? new Date() : startOfWeek(new Date())));
+  const [anchor, setAnchor] = useState(() => { const d = linked ?? new Date(); return narrow ? d : startOfWeek(d); });
   const [dept, setDept] = useState<number | "">("");
   const [hidden, setHidden] = useState<number[]>(readHidden);
   const [sideOpen, setSideOpen] = useState(!narrow);
@@ -110,6 +114,11 @@ export default function Schedule() {
   const range = `start=${encodeURIComponent(start.toISOString())}&end=${encodeURIComponent(end.toISOString())}${dept ? `&department_id=${dept}` : ""}`;
   const shifts = useLoad(() => get<Shift[]>(`/shifts?${range}`), [range]);
   useLive(["shifts.changed"], shifts.reload);
+  const absRange = `start=${ymd(start)}&end=${ymd(addDays(end, -1))}`;
+  const abs = useLoad(() => (can("shifts.view") ? get<Absence[]>(`/leave/absences?${absRange}`) : Promise.resolve([] as Absence[])), [absRange]);
+  useLive(["leave.changed"], () => { abs.reload(); shifts.reload(); });
+  const absentOn = (d: Date, uid: number | null) => (uid === null ? undefined
+    : (abs.data ?? []).find((a) => a.user_id === uid && a.start_date <= ymd(d) && a.end_date >= ymd(d)));
   useEffect(() => { try { localStorage.setItem("plan.hidden", JSON.stringify(hidden)); } catch { /* egal */ } }, [hidden]);
 
   const deptName = (id: number) => depts.data?.find((d) => d.id === id)?.name ?? "";
@@ -174,6 +183,8 @@ export default function Schedule() {
   /** Klick in eine leere Stelle: neue Schicht für diese Person ab der angeklickten Uhrzeit (2 h). */
   const clickSlot = (e: RMouseEvent<HTMLDivElement>, d: Date, p: Person) => {
     if (!manage || e.target !== e.currentTarget) return;
+    const a = absentOn(d, p.id);
+    if (a) { toast(`${p.name} ist an diesem Tag abwesend (${KIND_LABEL[a.kind] ?? a.kind}) und kann nicht eingeplant werden.`, "info"); return; }
     const y = e.clientY - e.currentTarget.getBoundingClientRect().top;
     const m = Math.max(minM, Math.min(maxM - SNAP, minM + Math.round(y / PPM / SNAP) * SNAP));
     setEdit({ day: d, preset: { userId: p.id, from: hm2(m), to: hm2(Math.min(23 * 60 + 45, m + 240)) } });
@@ -259,10 +270,16 @@ export default function Schedule() {
               {/* Spalten mit Schichten */}
               {days.flatMap((d) => columns.map((p, ci) => {
                 const items = list.filter((s) => ymd(new Date(s.start)) === ymd(d) && s.user_id === p.id);
+                const away = absentOn(d, p.id);
+                const awayLabel = away ? (away.kind === "absent" ? "Abwesend" : KIND_LABEL[away.kind] ?? away.kind) : "";
                 return (
-                  <div key={`c-${ymd(d)}-${p.id}`} className={`cal-col ${ci === 0 ? "first" : ""} ${ymd(d) === today ? "today" : ""} ${manage ? "can-add" : ""}`}
+                  <div key={`c-${ymd(d)}-${p.id}`} className={`cal-col ${ci === 0 ? "first" : ""} ${ymd(d) === today ? "today" : ""} ${manage && !away ? "can-add" : ""} ${away ? `absent k-${away.kind}` : ""}`}
                     style={{ height, backgroundSize: `100% ${60 * PPM}px` }} onClick={(e) => clickSlot(e, d, p)}
-                    title={manage ? "Klicken, um hier eine Schicht anzulegen" : undefined}>
+                    title={away ? `${p.name}: ${awayLabel} ${fmtDate(away.start_date)} – ${fmtDate(away.end_date)}` : manage ? "Klicken, um hier eine Schicht anzulegen" : undefined}>
+                    {away && (away.leave_id
+                      ? <button type="button" className="cal-away" onClick={() => nav(`/urlaub?antrag=${away.leave_id}`)} title="Antrag in der Urlaubsverwaltung öffnen">
+                          <span aria-hidden>{away.kind === "sick" ? "🤒" : "🌴"}</span> {awayLabel} <span className="go">→</span></button>
+                      : <span className="cal-away"><span aria-hidden>🌴</span> {awayLabel}</span>)}
                     {ymd(d) === today && nowM >= minM && nowM <= maxM && <div className="cal-now" style={{ top: (nowM - minM) * PPM }} />}
                     {items.map((s) => {
                       const a = Math.max(minM, minutesOfDay(s.start, d)), b = Math.min(maxM, minutesOfDay(s.end, d));
@@ -287,7 +304,7 @@ export default function Schedule() {
           </div>
         )}
         <p className="muted small no-print" style={{ marginTop: ".6rem" }}>
-          {manage ? "Tipp: In eine freie Stelle klicken legt dort eine Schicht für diese Person an. " : ""}Gestrichelt = Entwurf (für Mitarbeiter noch nicht sichtbar). Grün umrandet = Ihre Schicht.
+          {manage ? "Tipp: In eine freie Stelle klicken legt dort eine Schicht für diese Person an. " : ""}Gestrichelt = Entwurf (für Mitarbeiter noch nicht sichtbar). Grün umrandet = Ihre Schicht. Schraffiert = genehmigter Urlaub/Abwesenheit (anklicken öffnet den Antrag).
         </p>
       </section>
 

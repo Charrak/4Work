@@ -730,3 +730,12 @@ b.neg { color: var(--bad); } b.pos { color: var(--ok); }
 .leave-side .list-item .btn { padding: .35rem .65rem; }
 .leave-side .list-item .row { flex-wrap: nowrap; flex-shrink: 0; gap: .35rem; }
 .leave-side .list-item.small { flex-direction: column; align-items: flex-start; gap: .2rem; }
+/* Urlaub im Dienstplan */
+.cal-col.absent { background-image: repeating-linear-gradient(135deg, color-mix(in srgb, var(--ok) 10%, transparent) 0 8px, transparent 8px 16px) !important; cursor: default; }
+.cal-col.absent.k-sick { background-image: repeating-linear-gradient(135deg, color-mix(in srgb, var(--warn) 12%, transparent) 0 8px, transparent 8px 16px) !important; }
+.cal-away { position: absolute; z-index: 2; left: 3px; right: 3px; top: 3px; display: flex; align-items: center; gap: .3rem; padding: .25rem .4rem; border: 0; border-left: 3px solid var(--ok); border-radius: 5px;
+  background: color-mix(in srgb, var(--ok) 16%, var(--surface)); color: var(--text); font: inherit; font-size: .74rem; font-weight: 700; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.k-sick .cal-away { border-left-color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, var(--surface)); }
+button.cal-away { cursor: pointer; } button.cal-away:hover { filter: brightness(.96); }
+.cal-away .go { margin-left: auto; opacity: .6; }
+@media print { .cal-col.absent { background-image: none !important; } .cal-away { border: 1px solid #000; background: none; } }

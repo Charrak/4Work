@@ -19,6 +19,8 @@ export interface Swap {
 export interface Leave {
   id: number; user_id: number; user_name: string; start_date: string; end_date: string;
   days: number; kind: string; note: string; status: string; decision_comment: string;
+  /** Nach Genehmigung: so viele Schichten wurden im Dienstplan frei */
+  released_shifts?: number;
 }
 export interface LeaveBalance { user_id: number; year: number; entitlement: number; used: number; pending: number; remaining: number }
 export interface TimeEntry {
@@ -40,7 +42,7 @@ export interface ReportRow {
 /** wages_visible = false: Geldbeträge sind null (nur mit Recht „reports.wages“ sichtbar) */
 export interface Report { rows: ReportRow[]; totals: Omit<ReportRow, "user_id" | "name" | "email">; wages_visible?: boolean }
 export interface Wage { id: number; hourly_rate: number; monthly_salary?: number | null; valid_from: string }
-export interface Absence { user_id: number; user_name: string; start_date: string; end_date: string; kind: string }
+export interface Absence { user_id: number; user_name: string; start_date: string; end_date: string; kind: string; leave_id?: number | null }
 export interface ShiftTemplate { id: number; name: string; department_id: number | null; start_time: string; end_time: string; break_minutes: number; note: string }
 export interface DocItem { id: number; user_id: number | null; user_name: string | null; category: string; title: string; filename: string; size: number; created_at: string }
 export interface Company { company_name: string; privacy_contact: string }

@@ -259,6 +259,7 @@ class LeaveOut(BaseModel):
     note: str
     status: str
     decision_comment: str
+    released_shifts: int = 0
 
 
 class LeaveBalance(BaseModel):
@@ -333,6 +334,7 @@ class AbsenceOut(BaseModel):
     start_date: date
     end_date: date
     kind: str   # für Kollegen ohne Genehmigungsrecht immer "absent" (Datenschutz)
+    leave_id: Optional[int] = None
 
 
 # ---------- Schichtvorlagen ----------
