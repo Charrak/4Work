@@ -31,6 +31,70 @@ function durationLabel(from: string, to: string): string {
   return `${Math.floor(m / 60)}:${pad2(m % 60)} h`;
 }
 
+// ---------- Pausen nach deutschem Recht ----------
+const toMin = (t: string) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
+const fromMin = (m: number) => `${pad2(Math.floor(((m % 1440) + 1440) % 1440 / 60))}:${pad2(((m % 60) + 60) % 60)}`;
+const spanMin = (from: string, to: string) => { let m = toMin(to) - toMin(from); if (m <= 0) m += 1440; return m; };
+/** Gesetzliche Mindestpause: § 4 ArbZG (> 6 h: 30, > 9 h: 45 min), Jugendliche § 11 JArbSchG (> 4,5 h: 30, > 6 h: 60 min). */
+export function requiredBreak(min: number, minor = false): number {
+  if (minor) return min > 360 ? 60 : min > 270 ? 30 : 0;
+  return min > 540 ? 45 : min > 360 ? 30 : 0;
+}
+export type Brk = { start: string; min: number };
+/** Vorschlag: gesetzliche Pause etwa in der Mitte, auf 15 Minuten gerundet (nie mehr als 6 h / Jugendliche 4,5 h am Stück). */
+export function suggestBreak(from: string, to: string, minor = false): Brk | null {
+  if (!from || !to) return null;
+  const dur = spanMin(from, to), need = requiredBreak(dur, minor);
+  if (!need) return null;
+  const offset = Math.max(60, Math.round((dur - need) / 2 / 15) * 15);
+  return { start: fromMin(toMin(from) + offset), min: need };
+}
+/** Hinweise zur Pause einer Schicht (Mindestdauer, nicht mehr als 6 h am Stück). */
+export function breakHints(from: string, to: string, brk: Brk | null, minor = false): string[] {
+  if (!from || !to) return [];
+  const dur = spanMin(from, to), need = requiredBreak(dur, minor);
+  const out: string[] = [];
+  if (need && (!brk || brk.min < need)) out.push(`Pause nötig: mind. ${need} Min. (${minor ? "§ 11 JArbSchG" : "§ 4 ArbZG"})`);
+  if (brk) {
+    const before = (toMin(brk.start) - toMin(from) + 1440) % 1440, after = dur - before - brk.min;
+    const limit = minor ? 270 : 360;
+    if (before <= 0 || after <= 0) out.push("Pause liegt außerhalb der Schicht");
+    else if (before > limit || after > limit) out.push(`Mehr als ${limit / 60} h am Stück ohne Pause`);
+  }
+  return out;
+}
+const breakIso = (day: Date, from: string, brk: Brk | null): string | null => {
+  if (!brk) return null;
+  const d = toMin(brk.start) < toMin(from) ? addDays(day, 1) : day;
+  return new Date(`${ymd(d)}T${brk.start}`).toISOString();
+};
+function BreakEditor({ value, onChange, minor, from, to }: { value: Brk | null; onChange: (b: Brk | null) => void; minor: boolean; from: string; to: string }) {
+  const hints = breakHints(from, to, value, minor);
+  if (!value) {
+    const s = suggestBreak(from, to, minor) ?? { start: fromMin(toMin(from) + Math.round(spanMin(from, to) / 2 / 15) * 15), min: 30 };
+    return (
+      <div className="brk-line">
+        <button type="button" className={`brk-add ${hints.length ? "need" : ""}`} onClick={() => onChange(s)}>☕ Pause {hints.length ? "eintragen" : "hinzufügen"}</button>
+        {hints.map((h) => <span key={h} className="brk-hint">⚠️ {h}</span>)}
+      </div>
+    );
+  }
+  const end = fromMin(toMin(value.start) + value.min);
+  return (
+    <div className="brk-line on">
+      <span className="brk-ico" aria-hidden>☕</span>
+      <TimeSelect label="Pause von" value={value.start} onChange={(v) => onChange({ ...value, start: v })} />
+      <span className="muted">–</span>
+      <b className="brk-end">{end}</b>
+      <select aria-label="Pausenlänge" value={value.min} onChange={(e) => onChange({ ...value, min: Number(e.target.value) })}>
+        {[...new Set([15, 30, 45, 60, 90, value.min])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n} Min.</option>)}
+      </select>
+      <button type="button" className="link small" aria-label="Pause entfernen" onClick={() => onChange(null)}>✕</button>
+      {hints.map((h) => <span key={h} className="brk-hint">⚠️ {h}</span>)}
+    </div>
+  );
+}
+
 // ---------- Kalender-Hilfen ----------
 const DAY_NAMES = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
 const MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
@@ -346,7 +410,7 @@ export default function Schedule() {
                           <span className="t">{fmtTime(s.start)} – {fmtTime(s.end)}</span>
                           {p.id === null && <span className="n">Offene Schicht</span>}
                           {s.note && <span className="d">{s.note}</span>}
-                          <span className="d">{deptName(s.department_id)}{s.break_minutes ? ` · ${s.break_minutes} min Pause` : ""}</span>
+                          <span className="d">{deptName(s.department_id)}{s.break_start ? ` · ☕ ${fmtTime(s.break_start)}–${fmtTime(new Date(new Date(s.break_start).getTime() + s.break_minutes * 60000).toISOString())}` : s.break_minutes ? ` · ${s.break_minutes} min Pause` : ""}</span>
                           {!s.published && <span className="tag">Entwurf</span>}
                           {s.pending_claims > 0 && <span className="tag warn">{s.pending_claims} Anfrage(n)</span>}
                           {s.change_pending && <span className="tag info">Änderung angefragt</span>}
@@ -456,9 +520,12 @@ function ShiftModal({ shift, day, blank, preset, depts, users, manage, defaultDe
   const [weeks, setWeeks] = useState(1);
   const [note, setNote] = useState(shift?.note ?? "");
   const [breakMin, setBreakMin] = useState<number>(shift?.break_minutes ?? 0);
+  // Pause mit Uhrzeit (Lage im Dienstplan). Bestehende Schicht: aus break_start; neue Schichten: je Tag
+  const [editBrk, setEditBrk] = useState<Brk | null | undefined>(shift ? (shift.break_start ? { start: hhmm(shift.break_start), min: shift.break_minutes } : undefined) : undefined);
+  const [dayBreaks, setDayBreaks] = useState<Record<number, Brk | null>>({});
   const [warnings, setWarnings] = useState<string[]>([]);
   const [pending, setPending] = useState<Pending[]>([]);
-  useEffect(() => { setWarnings([]); setPending([]); }, [date, from, to, userId, deptId, weekdays, weeks, dayTimes]);
+  useEffect(() => { setWarnings([]); setPending([]); }, [date, from, to, userId, deptId, weekdays, weeks, dayTimes, dayBreaks, editBrk]);
   const tpls = useLoad(() => (manage && !shift ? get<ShiftTemplate[]>("/shift-templates") : Promise.resolve([] as ShiftTemplate[])), [manage, shift?.id]);
   const [needsApproval, setNeedsApproval] = useState(shift?.claim_requires_approval ?? true);
   const [error, setError] = useState<string | null>(null);
@@ -466,6 +533,10 @@ function ShiftModal({ shift, day, blank, preset, depts, users, manage, defaultDe
   const claims = useLoad(() => (shift && manage && shift.user_id === null ? get<Claim[]>(`/shifts/${shift.id}/claims`) : Promise.resolve([] as Claim[])), [shift?.id]);
 
   const activeUsers = [...users.filter((u) => u.is_active)].sort((a, b) => a.name.localeCompare(b.name, "de"));
+  const minor = userId !== "" && !!users.find((u) => u.id === userId)?.is_minor;
+  // ohne eigene Eingabe: gesetzlich nötige Pause automatisch vorschlagen
+  const brkOf = (i: number): Brk | null => { const t = timeOf(i); return i in dayBreaks ? dayBreaks[i] : suggestBreak(t.from, t.to, minor); };
+  const editBrkNow: Brk | null = editBrk === undefined ? (shift && shift.break_minutes && !shift.break_start ? null : suggestBreak(from, to, minor)) : editBrk;
   /** Person wählen: Abteilung passt sich an, wenn die Person nicht in der gewählten Abteilung ist. */
   const pickUser = (v: string) => {
     const id = v ? Number(v) : "";
@@ -487,7 +558,11 @@ function ShiftModal({ shift, day, blank, preset, depts, users, manage, defaultDe
     setDayTimes((d) => { const n = { ...d }; for (const i of list) if (!n[i]) n[i] = { from, to }; return n; });
     setWeekdays(list);
   };
-  const copyToAll = (i: number) => { const t = timeOf(i); setDayTimes((d) => { const n = { ...d }; for (const k of weekdays) n[k] = t; return n; }); };
+  const copyToAll = (i: number) => {
+    const t = timeOf(i), b = brkOf(i);
+    setDayTimes((d) => { const n = { ...d }; for (const k of weekdays) n[k] = t; return n; });
+    setDayBreaks((d) => { const n = { ...d }; for (const k of weekdays) n[k] = b; return n; });
+  };
 
   const run = async (fn: () => Promise<unknown>, okMsg: string) => {
     setError(null);
@@ -503,11 +578,14 @@ function ShiftModal({ shift, day, blank, preset, depts, users, manage, defaultDe
   };
 
   const common = () => ({ department_id: deptId, user_id: userId === "" ? null : userId, note, break_minutes: breakMin, claim_requires_approval: needsApproval });
+  const withBreak = (day: Date, f: string, b: Brk | null) => (b ? { break_minutes: b.min, break_start: breakIso(day, f, b) } : { break_start: null });
 
   // Bestehende Schicht ändern
   const saveEdit = () => run(async () => {
-    const r = toRange(new Date(`${date}T00:00`), from, to);
-    await patch(`/shifts/${shift!.id}`, { ...common(), ...r, ignore_warnings: warnings.length > 0, version: shift!.version });
+    const day0 = new Date(`${date}T00:00`);
+    const r = toRange(day0, from, to);
+    const b = editBrkNow;
+    await patch(`/shifts/${shift!.id}`, { ...common(), ...r, ...(b ? withBreak(day0, from, b) : { break_start: null, break_minutes: shift!.break_start ? 0 : breakMin }), ignore_warnings: warnings.length > 0, version: shift!.version });
   }, "Gespeichert");
 
   // Neue Schichten: ausgewählte Wochentage × Anzahl Wochen
@@ -524,7 +602,7 @@ function ShiftModal({ shift, day, blank, preset, depts, users, manage, defaultDe
           const d = addDays(weekStart, w * 7 + wd);
           const t = timeOf(wd);
           if (!t.from || !t.to) { setError("Bitte für jeden gewählten Tag Uhrzeit von und bis angeben."); return; }
-          items.push({ label: `${fmtDay(d)}, ${t.from}–${t.to}`, body: { ...common(), ...toRange(d, t.from, t.to), ignore_warnings: false }, warnings: [] });
+          items.push({ label: `${fmtDay(d)}, ${t.from}–${t.to}`, body: { ...common(), ...toRange(d, t.from, t.to), ...withBreak(d, t.from, brkOf(wd)), ignore_warnings: false }, warnings: [] });
         }
       }
     }
@@ -556,7 +634,7 @@ function ShiftModal({ shift, day, blank, preset, depts, users, manage, defaultDe
       <Modal title="Schicht" onClose={onClose}>
         <div className="stack">
           <p><b>{fmtDay(new Date(s.start))}</b>, {fmtTime(s.start)}–{fmtTime(s.end)} Uhr<br />
-            {s.user_name ?? "Offene Schicht"}<br /><span className="muted">{depts.find((d) => d.id === s.department_id)?.name} {s.break_minutes > 0 && `· Pause ${s.break_minutes} min`} {s.note && `· ${s.note}`}</span></p>
+            {s.user_name ?? "Offene Schicht"}<br /><span className="muted">{depts.find((d) => d.id === s.department_id)?.name} {s.break_start ? `· Pause ${fmtTime(s.break_start)}–${fmtTime(new Date(new Date(s.break_start).getTime() + s.break_minutes * 60000).toISOString())}` : s.break_minutes > 0 && `· Pause ${s.break_minutes} min`} {s.note && `· ${s.note}`}</span></p>
           <ErrorBox error={error} />
           {s.user_id === null && can("swap.request") && <Btn kind="primary" onClick={() => run(async () => {
             const r = await post<{ status: string }>(`/shifts/${s.id}/claim`);
@@ -629,8 +707,11 @@ function ShiftModal({ shift, day, blank, preset, depts, users, manage, defaultDe
                         <span className="muted">–</span>
                         <TimeSelect label={`${DAY_NAMES[i]} bis`} value={t.to} onChange={(v) => setDayTime(i, { to: v })} />
                         <span className="muted small dur">{durationLabel(t.from, t.to)}</span>
-                        {weekdays.length > 1 && <button type="button" className="link small copy-all" title="Diese Zeit für alle gewählten Tage übernehmen" aria-label={`Zeit von ${DAY_NAMES[i]} für alle Tage übernehmen`} onClick={() => copyToAll(i)}>⇅</button>}
+                        {weekdays.length > 1 && <button type="button" className="link small copy-all" title="Diese Zeit (mit Pause) für alle gewählten Tage übernehmen" aria-label={`Zeit von ${DAY_NAMES[i]} für alle Tage übernehmen`} onClick={() => copyToAll(i)}>⇅</button>}
                       </div>
+                    ) : null}
+                    {on ? (
+                      <BreakEditor value={brkOf(i)} minor={minor} from={t.from} to={t.to} onChange={(b) => setDayBreaks((d) => ({ ...d, [i]: b }))} />
                     ) : <span className="muted small day-time-off">frei – antippen zum Planen</span>}
                   </div>
                 );
@@ -658,16 +739,16 @@ function ShiftModal({ shift, day, blank, preset, depts, users, manage, defaultDe
           </div>
         )}
 
-        <div className="row time-row">
-          {shift && <Field label="Von"><TimeSelect label="Von" value={from} onChange={setFrom} /></Field>}
-          {shift && <Field label="Bis"><TimeSelect label="Bis" value={to} onChange={setTo} /></Field>}
-          <Field label="Pause"><select value={breakMin} onChange={(e) => setBreakMin(Number(e.target.value))}>
-            {[...new Set([0, 15, 30, 45, 60, 90, breakMin])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n === 0 ? "automatisch" : `${n} Min.`}</option>)}
-          </select></Field>
-        </div>
-        <p className="muted small" style={{ marginTop: "-.3rem" }}>
-          {shift && <>Dauer <b>{durationLabel(from, to)}</b>{to && from && to <= from ? " · endet am nächsten Tag" : ""} · </>}Pause „automatisch“ = gesetzliche Mindestpause
-        </p>
+        {shift && <div className="row time-row">
+          <Field label="Von"><TimeSelect label="Von" value={from} onChange={setFrom} /></Field>
+          <Field label="Bis"><TimeSelect label="Bis" value={to} onChange={setTo} /></Field>
+        </div>}
+        {shift && <>
+          <p className="muted small" style={{ marginTop: "-.3rem" }}>Dauer <b>{durationLabel(from, to)}</b>{to && from && to <= from ? " · endet am nächsten Tag" : ""}</p>
+          <div className="field"><span>Pause (von–bis)</span>
+            <BreakEditor value={editBrkNow} minor={minor} from={from} to={to} onChange={(b) => setEditBrk(b)} /></div>
+        </>}
+        <p className="muted small">☕ Pausen werden nach {minor ? "Jugendarbeitsschutzgesetz (§ 11 JArbSchG)" : "Arbeitszeitgesetz (§ 4 ArbZG)"} vorgeschlagen und mit Uhrzeit in den Dienstplan geschrieben – Lage und Länge kannst du ändern.</p>
 
         <Field label="Notiz (optional)"><input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="z. B. Theke, Rehasport, Vertretung" /></Field>
 
@@ -756,7 +837,7 @@ function PlanList({ days, shifts, absences, people, deptName, onOpen, holidays }
                     <td className="num">{hh(net(x))} h</td>
                     <td><b>{x.user_name ?? "— offen —"}</b></td>
                     <td>{deptName(x.department_id)}</td>
-                    <td className="num">{x.break_minutes ? `${x.break_minutes} min` : "–"}</td>
+                    <td className="num">{x.break_start ? `${fmtTime(x.break_start)}–${fmtTime(new Date(new Date(x.break_start).getTime() + x.break_minutes * 60000).toISOString())}` : x.break_minutes ? `${x.break_minutes} min` : "–"}</td>
                     <td>{[x.note, x.published ? "" : "Entwurf", x.change_pending ? "Änderung angefragt" : "", x.pending_claims ? `${x.pending_claims} Anfrage(n)` : ""].filter(Boolean).join(" · ")}</td>
                   </tr>))}</tbody>
               </table>
