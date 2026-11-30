@@ -370,6 +370,8 @@ export default function HelpBuddy() {
             ))}
           </div>
           <div className="buddy-foot">
+            <Link className="small" to="/hilfe" onClick={() => setOpen(false)}>📖 Handbuch</Link>
+            <button className="link small" onClick={() => { setOpen(false); window.dispatchEvent(new Event("tour-start")); }}>🧭 Rundgang</button>
             <button className="link small" onClick={toggleAnim}>{animOn ? "🔇 Animation aus" : "✨ Animation an"}</button>
             <button className="link small" onClick={() => { localStorage.setItem("hanti", "aus"); setHidden(true); }}>Hanti ausblenden</button>
           </div>

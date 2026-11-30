@@ -1186,3 +1186,27 @@ pre { background: var(--surface2); border: 1px solid var(--border); border-radiu
 .sentences { display: flex; flex-direction: column; gap: .35rem; margin-top: .3rem; }
 .sentence { display: flex; gap: .4rem; align-items: center; }
 .sentence input { flex: 1; }
+
+/* Geführter Rundgang */
+.tour { position: fixed; inset: 0; z-index: 400; }
+.tour-dim { position: fixed; inset: 0; background: rgba(8, 22, 40, .55); }
+.tour-hole { position: fixed; border-radius: 12px; box-shadow: 0 0 0 9999px rgba(8, 22, 40, .55); outline: 3px solid var(--lime, #b5e800); outline-offset: 2px; transition: all .3s cubic-bezier(.2, .8, .2, 1); pointer-events: none; }
+.tour-card { position: fixed; background: var(--surface); color: var(--text); border-radius: 16px; padding: .9rem 1rem; box-shadow: 0 24px 60px -20px rgba(0, 0, 0, .55); animation: say-in .25s cubic-bezier(.2, .9, .3, 1.2); }
+.tour-card p { margin: .5rem 0 .6rem; line-height: 1.45; }
+.tour-head { display: flex; gap: .6rem; align-items: center; }
+.tour-dots { display: flex; gap: .3rem; justify-content: center; margin-bottom: .6rem; }
+.tour-dots span { width: 7px; height: 7px; border-radius: 99px; background: var(--border); }
+.tour-dots span.on { background: var(--primary); width: 18px; }
+.tour-actions { justify-content: space-between; }
+@media (prefers-reduced-motion: reduce) { .tour-hole, .tour-card { transition: none; animation: none; } }
+@media print { .tour { display: none !important; } }
+/* Hilfe & Handbuch */
+.hilfe-hero { display: flex; gap: 1rem; align-items: center; margin-bottom: 1rem; }
+.hilfe-hero h1 { margin: 0; }
+.hilfe-search { width: 100%; margin-bottom: .8rem; font-size: 1.05rem; }
+.hilfe-toc { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: 1rem; }
+.hilfe-toc a { padding: .35rem .75rem; border-radius: 999px; background: color-mix(in srgb, var(--primary) 8%, var(--surface)); border: 1px solid var(--border); text-decoration: none; color: var(--text); font-size: .92rem; }
+.hilfe-item { border-bottom: 1px solid var(--border); padding: .55rem 0; }
+.hilfe-item summary { cursor: pointer; font-weight: 600; }
+.hilfe-item p { margin: .4rem 0; color: var(--text); line-height: 1.5; }
+@media print { .hilfe-item { break-inside: avoid; } .hilfe-item > p { display: block !important; } details.hilfe-item:not([open]) > p { display: block; } }
