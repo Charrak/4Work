@@ -41,6 +41,36 @@ def uid_hash(tenant_id: int, uid: str) -> str:
     return hashlib.sha256(f"{tenant_id}:{norm_uid(uid)}".encode()).hexdigest()
 
 
+def uid_variants(uid: str) -> set[str]:
+    """Dieselbe Band-Kennung in den üblichen Schreibweisen: USB-Leser liefern oft eine Dezimalzahl
+    (z. B. 0123456789), das Handy-NFC Hex mit Doppelpunkten (04:A2:3B:…) – teils in umgekehrter Byte-Reihenfolge."""
+    u = norm_uid(uid)
+    out = {u}
+    try:
+        if u.isdigit() and len(u) <= 20:
+            n = int(u)
+            if n:
+                hx = format(n, "X")
+                hx = hx.zfill(len(hx) + len(hx) % 2)
+                b = bytes.fromhex(hx)
+                out |= {hx, b[::-1].hex().upper()}
+                if len(b) < 4:
+                    b4 = b.rjust(4, b"\0")
+                    out |= {b4.hex().upper(), b4[::-1].hex().upper()}
+        if all(c in "0123456789ABCDEF" for c in u) and len(u) % 2 == 0 and len(u) <= 20:
+            b = bytes.fromhex(u)
+            for n in (int.from_bytes(b, "big"), int.from_bytes(b[::-1], "big")):
+                out |= {str(n), str(n).zfill(10)}
+            out.add(b[::-1].hex().upper())
+    except ValueError:
+        pass
+    return {v for v in out if 4 <= len(v) <= 64}
+
+
+def uid_hashes(tenant_id: int, uid: str) -> set[str]:
+    return {hashlib.sha256(f"{tenant_id}:{v}".encode()).hexdigest() for v in uid_variants(uid)}
+
+
 def _tok(t: str) -> str:
     return hashlib.sha256(t.encode()).hexdigest()
 
@@ -67,7 +97,8 @@ def add_tag(user_id: int, body: TagIn, request: Request, user: User = Depends(re
             db: Session = Depends(get_db)):
     target = get_user_or_404(db, user.tenant_id, user_id)
     h = uid_hash(user.tenant_id, body.uid)
-    other = db.scalar(select(NfcTag).where(NfcTag.tenant_id == user.tenant_id, NfcTag.uid_hash == h))
+    other = db.scalar(select(NfcTag).where(NfcTag.tenant_id == user.tenant_id,
+                                           NfcTag.uid_hash.in_(uid_hashes(user.tenant_id, body.uid))).limit(1))
     if other:
         owner = db.get(User, other.user_id)
         raise HTTPException(409, f"Dieses Band ist bereits {owner.name if owner else 'jemandem'} zugeordnet")
@@ -149,8 +180,8 @@ class TapIn(BaseModel):
 
 
 def _person(db: Session, t: Terminal, uid: str) -> tuple[NfcTag, User]:
-    tag = db.scalar(select(NfcTag).where(NfcTag.tenant_id == t.tenant_id, NfcTag.uid_hash == uid_hash(t.tenant_id, uid),
-                                         NfcTag.active.is_(True)))
+    tag = db.scalar(select(NfcTag).where(NfcTag.tenant_id == t.tenant_id, NfcTag.uid_hash.in_(uid_hashes(t.tenant_id, uid)),
+                                         NfcTag.active.is_(True)).limit(1))
     if not tag:
         raise HTTPException(404, "Dieses Band ist nicht hinterlegt. Bitte bei der Studioleitung melden.")
     u = db.get(User, tag.user_id)

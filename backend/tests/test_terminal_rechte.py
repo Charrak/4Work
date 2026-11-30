@@ -90,3 +90,13 @@ def test_terminal_without_band_pin(world):
         dev.post("/api/terminal/pin", json={"user_id": ids["ben"], "pin": "1111"}, headers=h)
     assert dev.post("/api/terminal/pin", json={"user_id": ids["ben"], "pin": "8352"}, headers=h).status_code == 429
     assert anna.delete("/api/auth/terminal-pin").json()["has_pin"] is False
+
+
+def test_band_schreibweisen_usb_und_handy():
+    """USB-Leser (Dezimal, evtl. umgekehrte Bytes) und Handy-NFC (Hex mit Doppelpunkten) erkennen dasselbe Band."""
+    from app.routers.terminal import uid_variants
+    hexform = uid_variants("04:A2:3B:9C")
+    assert hexform & uid_variants(str(int("04A23B9C", 16)))              # Dezimal, gleiche Reihenfolge
+    assert hexform & uid_variants(str(int("9C3BA204", 16)).zfill(10))    # Dezimal, umgekehrt, 10-stellig
+    assert hexform & uid_variants("9C3BA204")                             # Hex umgekehrt
+    assert not (hexform & uid_variants("11:22:33:44"))

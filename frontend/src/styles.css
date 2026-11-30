@@ -1260,3 +1260,6 @@ pre { background: var(--surface2); border: 1px solid var(--border); border-radiu
 .when-picker input[type="datetime-local"] { min-height: 34px; padding: .15rem .3rem; font-size: .9rem; }
 .buddy-rem { margin: .5rem 0 .6rem; padding: .5rem .6rem; border: 1px solid var(--border); border-radius: 10px; }
 .rem-item { display: flex; gap: .4rem; align-items: center; padding: .3rem 0; border-top: 1px solid var(--border); font-size: .92rem; }
+
+.term-focus { margin-top: .8rem; border: 2px dashed #f59e0b; background: #fff7ed; color: #92400e; border-radius: 12px; padding: .6rem 1rem; font-weight: 700; cursor: pointer; animation: say-in .3s ease; }
+.term-raw { margin-top: .5rem; font-family: ui-monospace, monospace; }
