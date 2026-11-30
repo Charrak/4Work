@@ -38,7 +38,7 @@ services:
   # Virenscanner für hochgeladene Dokumente (aktualisiert seine Signaturen selbst, braucht ca. 1,5 GB RAM).
   # Ist er nicht erreichbar, werden Uploads abgelehnt statt ungeprüft gespeichert.
   clamav:
-    image: clamav/clamav:stable
+    image: clamav/clamav-debian:stable   # offizielles Multi-Arch-Image (amd64 + arm64/Oracle Ampere)
     restart: unless-stopped
     volumes:
       - clamav_db:/var/lib/clamav
