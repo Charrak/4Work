@@ -4,6 +4,7 @@ import { useAuth, useToast } from "../context";
 import { useLoad } from "../hooks";
 import { useLive } from "../live";
 import { Hanti } from "../HelpBuddy";
+import { textsFor, type HantiConfig } from "../hantiTexte";
 import { addDays, fmtDateTime, fromInput, toInput, ymd } from "../dates";
 import { PRIORITY_LABEL, WEEKDAYS, type Dept, type Task, type TaskStats, type TaskTemplate, type User } from "../types";
 import { Badge, Btn, Card, Empty, ErrorBox, Field, Modal, Spinner } from "../ui";
@@ -173,6 +174,7 @@ function TaskModal({ task, onClose, onSaved }: { task: Task | null; onClose: () 
     hanti: task?.hanti ?? true, hanti_note: task?.hanti_note ?? "",
   });
   const [error, setError] = useState<string | null>(null);
+  const hcfg = useLoad(() => get<HantiConfig>("/hanti/einstellungen"), []).data;
   const save = async () => {
     setError(null);
     const body = {
@@ -189,6 +191,14 @@ function TaskModal({ task, onClose, onSaved }: { task: Task | null; onClose: () 
   return (
     <Modal title={task ? "Aufgabe bearbeiten" : "Neue Aufgabe"} onClose={onClose}>
       <div className="stack">
+        {!task && (hcfg?.aufgaben ?? []).length > 0 && (
+          <Field label="📋 Vorschlag übernehmen">
+            <select value="" onChange={(e) => { const a = hcfg!.aufgaben[Number(e.target.value)]; if (a) setF({ ...f, title: a.titel, items: a.checkliste.join("\n"), priority: a.prioritaet }); }}>
+              <option value="">— Vorschlag wählen (aus Verwaltung → Hanti) —</option>
+              {hcfg!.aufgaben.map((a, i) => <option key={i} value={i}>{a.titel}{a.checkliste.length ? ` (${a.checkliste.length} Punkte)` : ""}</option>)}
+            </select>
+          </Field>
+        )}
         <Field label="Titel"><input value={f.title} maxLength={200} onChange={(e) => setF({ ...f, title: e.target.value })} autoFocus /></Field>
         <Field label="Beschreibung (optional)"><textarea rows={3} maxLength={2000} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
         <Field label="Zuweisen an Abteilung" hint="Alle Personen dieser Abteilung sehen die Aufgabe; wer zuerst abhakt, erledigt sie. Leer = alle.">
@@ -222,8 +232,9 @@ function TaskModal({ task, onClose, onSaved }: { task: Task | null; onClose: () 
               <label className="row"><input type="checkbox" checked={f.hanti} onChange={(e) => setF({ ...f, hanti: e.target.checked })} />
                 <b>Hanti informiert und motiviert {users.find((u) => u.id === f.assignee_id)?.name.split(" ")[0] ?? "die Person"}</b></label>
               {f.hanti && <>
-                <input maxLength={300} placeholder="Persönliche Nachricht (optional), z. B. „Danke, dass du das übernimmst!“" value={f.hanti_note}
+                <input maxLength={300} list="hanti-nachrichten" placeholder="Persönliche Nachricht (optional) – tippen oder Vorlage wählen" value={f.hanti_note}
                   onChange={(e) => setF({ ...f, hanti_note: e.target.value })} />
+                <datalist id="hanti-nachrichten">{textsFor(hcfg, "nachrichten").filter((x, i, a) => a.indexOf(x) === i).map((t) => <option key={t} value={t} />)}</datalist>
                 <span className="muted small">Beim nächsten Öffnen der App hüpft Hanti hervor, zeigt die Aufgabe mit Fälligkeit und feuert an. Beim Abhaken jubelt er mit.</span>
               </>}
             </div>

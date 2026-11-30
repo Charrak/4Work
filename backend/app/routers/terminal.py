@@ -138,7 +138,10 @@ def current_terminal(request: Request, db: Session = Depends(get_db)) -> Termina
 def terminal_info(t: Terminal = Depends(current_terminal), db: Session = Depends(get_db)):
     tenant = db.get(Tenant, t.tenant_id)
     db.commit()
-    return {"name": t.name, "company": tenant.name if tenant else ""}
+    from .hanti import load_config
+    cfg = load_config(db, t.tenant_id)
+    return {"name": t.name, "company": tenant.name if tenant else "",
+            "hanti": {k: cfg[k] for k in ("studio", "kommen", "pause", "gehen")} | {"nur_eigene": cfg["nur_eigene"]}}
 
 
 class TapIn(BaseModel):

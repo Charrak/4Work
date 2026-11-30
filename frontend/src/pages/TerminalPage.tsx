@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Hanti } from "../HelpBuddy";
+import { Hanti, HantiTrainer, type Mood } from "../HelpBuddy";
+import { sayFrom, textsFor, type HantiConfig, type HantiListKey } from "../hantiTexte";
 
 /**
  * Studio-Terminal (Tablet am Empfang). Mitarbeiter halten ihr NFC-Band an das Lesegerät:
@@ -10,12 +11,13 @@ import { Hanti } from "../HelpBuddy";
 const KEY = "terminal_token";
 interface Result { action: string; name?: string; message: string; at?: string; can_go?: boolean; worked?: string; error?: boolean }
 const ICON: Record<string, string> = { in: "👋", break_start: "☕", break_end: "💪", out: "🏠", ignored: "👍" };
+const HANTI_REACT: Record<string, [Mood, HantiListKey]> = { in: ["wave", "kommen"], break_start: ["stretch", "pause"], break_end: ["flex", "studio"], out: ["love", "gehen"] };
 const TITLE: Record<string, string> = { in: "Kommen", break_start: "Pause", break_end: "Pause zurück", out: "Gehen", ignored: "Schon erfasst" };
 
 /** Vorschau (Admin, Gerät nicht eingerichtet): nichts wird gestempelt, Antworten sind Beispiele. */
 let PREVIEW = false;
 const DEMO: Record<string, unknown> = {
-  "/terminal/info": { name: "Vorschau", company: "Studio-Terminal" },
+  "/terminal/info": { name: "Vorschau", company: "Studio-Terminal", hanti: {} },
   "/terminal/personen": [{ id: 1, label: "Anna S." }, { id: 2, label: "Max M." }, { id: 3, label: "Lena H." }],
 };
 let demoStep = 0;
@@ -38,7 +40,7 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
 export default function TerminalPage() {
   const [sp] = useSearchParams();
   PREVIEW = sp.get("vorschau") === "1" && !localStorage.getItem(KEY);
-  const [info, setInfo] = useState<{ name: string; company: string } | null>(null);
+  const [info, setInfo] = useState<{ name: string; company: string; hanti?: Partial<HantiConfig> } | null>(null);
   const [setupError, setSetupError] = useState<string | null>(null);
   const [now, setNow] = useState(new Date());
   const [res, setRes] = useState<Result | null>(null);
@@ -57,7 +59,7 @@ export default function TerminalPage() {
   useEffect(() => { const t = setInterval(() => setNow(new Date()), 1000); return () => clearInterval(t); }, []);
   useEffect(() => {
     if (!PREVIEW && !localStorage.getItem(KEY)) { setSetupError("none"); return; }
-    call<{ name: string; company: string }>("/terminal/info").then(setInfo).catch((e) => setSetupError(e.status === 401 ? "revoked" : "offline"));
+    call<{ name: string; company: string; hanti?: Partial<HantiConfig> }>("/terminal/info").then(setInfo).catch((e) => setSetupError(e.status === 401 ? "revoked" : "offline"));
   }, []);
   // Ergebnis nach einigen Sekunden ausblenden (bei „Pause“ etwas länger, damit „Feierabend“ wählbar ist)
   useEffect(() => {
@@ -127,6 +129,10 @@ export default function TerminalPage() {
   };
   const webNfc = "NDEFReader" in window;
 
+  const reactText = useMemo(() => (res && !res.error && HANTI_REACT[res.action]
+    ? sayFrom(info?.hanti, HANTI_REACT[res.action][1], (res.name ?? "").split(" ")[0]) : ""), [res, info]);
+  const studioTexts = useMemo(() => textsFor(info?.hanti, "studio"), [info]);
+
   if (setupError) {
     return (
       <div className="terminal setup">
@@ -168,7 +174,7 @@ export default function TerminalPage() {
         <main className="term-idle">
           <div className="term-clock">{now.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}</div>
           <div className="term-date">{now.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" })}</div>
-          <div className="term-wave"><span className="ring" /><span className="ring r2" /><Hanti size={120} /></div>
+          <div className="term-wave"><span className="ring" /><span className="ring r2" /><HantiTrainer size={140} texts={studioTexts} /></div>
           <h1>Band an das Lesegerät halten</h1>
           <p className="term-steps"><span>1× <b>Kommen</b></span><span>2× <b>Pause</b></span><span>3× <b>Pause zurück</b></span></p>
           {webNfc && !nfcOn && <button className="btn primary" onClick={startNfc}>📳 NFC dieses Geräts verwenden</button>}
@@ -178,6 +184,12 @@ export default function TerminalPage() {
       ) : (
         <main className="term-result" aria-live="assertive">
           <div className="term-icon">{res.error ? "⚠️" : ICON[res.action] ?? "✅"}</div>
+          {!res.error && HANTI_REACT[res.action] && (
+            <div className="term-hanti">
+              <Hanti size={96} mood={HANTI_REACT[res.action][0]} />
+              <div className="buddy-say">{reactText}</div>
+            </div>
+          )}
           {!res.error && <div className="term-action">{TITLE[res.action] ?? ""}{res.at ? ` · ${res.at} Uhr` : ""}</div>}
           <h1>{res.error ? "Das hat nicht geklappt" : `${res.action === "out" ? "Tschüss" : "Hallo"} ${res.name ?? ""}!`}</h1>
           <p className="term-msg">{res.message}{res.worked ? ` Heute gearbeitet: ${res.worked}.` : ""}</p>

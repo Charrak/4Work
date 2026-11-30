@@ -80,3 +80,78 @@ def gesehen(body: SeenIn, user: User = Depends(get_current_user), db: Session = 
             t.hanti_seen_at = t.hanti_seen_at or utcnow()
         db.commit()
     return {"ok": True}
+
+
+# ---------- Einstellungen (Verwaltung → Hanti) ----------
+import json as _json
+
+from fastapi import HTTPException, Request
+
+from ..models import Setting
+from ..services.audit import audit
+
+CONFIG_KEY = "hanti_config"
+TEXT_LISTS = ("begruessung", "motivation", "jubel", "zwischendurch", "studio", "kommen", "pause", "gehen", "nachrichten")
+FREQ = ("aus", "selten", "normal", "oft")
+
+
+def load_config(db: Session, tenant_id: int) -> dict:
+    row = db.get(Setting, (tenant_id, CONFIG_KEY))
+    try:
+        cfg = _json.loads(row.value) if row and row.value else {}
+    except ValueError:
+        cfg = {}
+    out = {k: [str(x) for x in cfg.get(k, []) if str(x).strip()] for k in TEXT_LISTS}
+    out["aufgaben"] = [a for a in cfg.get("aufgaben", []) if isinstance(a, dict) and a.get("titel")]
+    out["haeufigkeit"] = cfg.get("haeufigkeit") if cfg.get("haeufigkeit") in FREQ else "normal"
+    out["nur_eigene"] = bool(cfg.get("nur_eigene", False))
+    return out
+
+
+class AufgabeVorschlag(BaseModel):
+    titel: str = Field(min_length=1, max_length=200)
+    checkliste: list[str] = Field(default_factory=list, max_length=30)
+    prioritaet: int = Field(default=1, ge=0, le=2)
+
+
+class ConfigIn(BaseModel):
+    begruessung: list[str] = Field(default_factory=list, max_length=60)
+    motivation: list[str] = Field(default_factory=list, max_length=60)
+    jubel: list[str] = Field(default_factory=list, max_length=60)
+    zwischendurch: list[str] = Field(default_factory=list, max_length=60)
+    studio: list[str] = Field(default_factory=list, max_length=60)
+    kommen: list[str] = Field(default_factory=list, max_length=60)
+    pause: list[str] = Field(default_factory=list, max_length=60)
+    gehen: list[str] = Field(default_factory=list, max_length=60)
+    nachrichten: list[str] = Field(default_factory=list, max_length=60)
+    aufgaben: list[AufgabeVorschlag] = Field(default_factory=list, max_length=80)
+    haeufigkeit: str = "normal"
+    nur_eigene: bool = False
+
+
+@router.get("/einstellungen")
+def get_config(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return load_config(db, user.tenant_id)
+
+
+@router.put("/einstellungen")
+def put_config(body: ConfigIn, request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if "settings.manage" not in permissions_for(db, user):
+        raise HTTPException(403, "Keine Berechtigung")
+    if body.haeufigkeit not in FREQ:
+        raise HTTPException(422, "Häufigkeit: aus, selten, normal oder oft")
+    data = body.model_dump()
+    for k in TEXT_LISTS:
+        data[k] = [t.strip()[:200] for t in data[k] if t.strip()]
+    for a in data["aufgaben"]:
+        a["titel"] = a["titel"].strip()
+        a["checkliste"] = [x.strip()[:200] for x in a["checkliste"] if x.strip()]
+    row = db.get(Setting, (user.tenant_id, CONFIG_KEY))
+    value = _json.dumps(data, ensure_ascii=False)
+    if row:
+        row.value = value
+    else:
+        db.add(Setting(tenant_id=user.tenant_id, key=CONFIG_KEY, value=value))
+    audit(db, user, "hanti.einstellungen", f"aufgaben={len(data['aufgaben'])} haeufigkeit={data['haeufigkeit']}", request)
+    db.commit()
+    return load_config(db, user.tenant_id)
