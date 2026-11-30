@@ -67,7 +67,8 @@ function Users() {
   };
   const deptNames = (u: User) => (u.department_ids.map((id) => depts.data?.find((d) => d.id === id)?.name).filter(Boolean) as string[]).join(", ");
   return (
-    <Card title="Mitarbeiter" actions={<span className="row"><Btn kind="primary" onClick={() => setWizard(true)}>+ Neuer Mitarbeiter (Assistent)</Btn><Btn onClick={() => setEdit("new")}>Schnell anlegen</Btn></span>}>
+    <InvitesCard users={users.data ?? []} onChanged={() => users.reload()} />
+      <Card title="Mitarbeiter" actions={<span className="row"><Btn kind="primary" onClick={() => setWizard(true)}>+ Neuer Mitarbeiter (Assistent)</Btn><Btn onClick={() => setEdit("new")}>Schnell anlegen</Btn></span>}>
       <ErrorBox error={users.error} onRetry={users.reload} />
       {users.loading && !users.data && <Spinner />}
       <div className="table-wrap">
@@ -107,7 +108,6 @@ function Users() {
           </tbody>
         </table>
       </div>
-      <InvitesCard users={users.data ?? []} onChanged={() => users.reload()} />
       {wizard && <MitarbeiterAssistent depts={depts.data ?? []} defaultDays={prefs.data?.default_vacation_days} onClose={() => setWizard(false)} onCreated={() => users.reload()} />}
       {rights && <RightsModal user={rights} onClose={() => { setRights(null); users.reload(); }} />}
       {band && <NfcModal user={band} onClose={() => setBand(null)} />}

@@ -320,11 +320,15 @@ export function InvitesCard({ users, onChanged }: { users: User[]; onChanged?: (
     } catch (e) { setError((e as Error).message); }
   };
   const items = list.data?.items ?? [];
+  const [formOpen, setFormOpen] = useState(false);
+  const waiting = items.filter((i) => i.status === "eingereicht").length;
   return (
-    <Card title="📨 Personalfragebogen per Link">
+    <Card title={<>📨 Personalfragebogen {waiting > 0 && <span className="badge ok">{waiting} eingegangen</span>}</>}
+      actions={<Btn kind="primary" onClick={() => setFormOpen((o) => !o)}>{formOpen ? "Schließen" : "Personalfragebogen verschicken"}</Btn>}>
       <div className="stack">
-        <p className="muted small">Die (künftige) Person füllt den Fragebogen über einen persönlichen Link selbst aus. Die Angaben kommen verschlüsselt an; du prüfst sie und übernimmst sie mit einem Klick in die Personalakte – danach wird die Kopie gelöscht.</p>
-        {list.data && !list.data.https && <p className="notice">🔒 Geht erst, wenn die App über HTTPS läuft (eigene Domain mit Zertifikat). Sonst würden Steuer-ID, SV-Nummer und IBAN unverschlüsselt übertragen.</p>}
+        {(formOpen || items.length > 0) && <p className="muted small">Die (künftige) Person füllt den Fragebogen über einen persönlichen Link selbst aus. Die Angaben kommen verschlüsselt an; du prüfst sie und übernimmst sie mit einem Klick in die Personalakte – danach wird die Kopie gelöscht.</p>}
+        {!formOpen && items.length === 0 && <p className="muted small">Noch keine Fragebögen unterwegs.</p>}
+        {formOpen && list.data && !list.data.https && <p className="notice">🔒 Geht erst, wenn die App über HTTPS läuft (eigene Domain mit Zertifikat). Sonst würden Steuer-ID, SV-Nummer und IBAN unverschlüsselt übertragen.</p>}
         {items.map((i) => (
           <div key={i.id} className="list-item">
             <span><b>{i.name}</b> <span className={`badge ${ST[i.status]?.[1] ?? ""}`}>{ST[i.status]?.[0] ?? i.status}</span><br />
@@ -335,6 +339,7 @@ export function InvitesCard({ users, onChanged }: { users: User[]; onChanged?: (
             </span>
           </div>
         ))}
+        {formOpen && <>
         <div className="row">
           <div className="grow"><Field label="Name"><input value={name} placeholder="Vor- und Nachname" onChange={(e) => setName(e.target.value)} /></Field></div>
           <div className="grow"><Field label="E-Mail"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></Field></div>
@@ -343,6 +348,7 @@ export function InvitesCard({ users, onChanged }: { users: User[]; onChanged?: (
         </div>
         <ErrorBox error={error} />
         <div><Btn kind="primary" disabled={!list.data?.https || !name.trim() || !email.includes("@")} onClick={send}>Link per E-Mail schicken</Btn></div>
+        </>}
       </div>
       {open && <InviteModal inv={open} users={users} onClose={() => setOpen(null)} onDone={() => { setOpen(null); list.reload(); onChanged?.(); }} />}
     </Card>
