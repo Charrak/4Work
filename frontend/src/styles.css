@@ -857,20 +857,98 @@ details.forward[open] summary { margin-bottom: .6rem; }
 .buddy-body p { margin: .4rem 0 .2rem; color: var(--muted); font-size: .92rem; }
 .buddy-foot { display: flex; justify-content: space-between; gap: .5rem; padding: .5rem .9rem; border-top: 1px solid var(--border); flex-wrap: wrap; }
 .hanti { overflow: visible; display: block; }
-.hanti .h-shadow { fill: rgba(11, 40, 71, .16); transform-origin: 60px 108px; animation: h-shadow 3.2s ease-in-out infinite; }
-.hanti .h-body { transform-origin: 60px 60px; animation: h-bob 3.2s ease-in-out infinite; }
+.hanti * { transform-box: view-box; }
+.hanti .h-shadow { fill: rgba(11, 40, 71, .16); transform-origin: 60px 110px; animation: h-shadow 3.2s ease-in-out infinite; }
+.hanti .h-jump { transform-origin: 60px 92px; }
+.hanti .h-body { transform-origin: 60px 92px; animation: h-bob 3.2s ease-in-out infinite; }
 .hanti .h-eyes { transform-origin: 60px 56px; animation: h-blink 4.6s infinite; }
-.hanti .h-drop { opacity: 0; }
+.hanti .h-arm.l { transform-origin: 38px 64px; animation: h-arm-l 3.2s ease-in-out infinite; }
+.hanti .h-arm.r { transform-origin: 82px 64px; animation: h-arm-r 3.2s ease-in-out infinite; }
+.hanti .h-foot { transform-origin: center; }
+.hanti .h-head { transform-origin: 60px 82px; }
+.hanti .h-drop, .hanti .h-hearts > *, .hanti .h-zzz > *, .hanti .h-notes > *, .hanti .h-sparkle > * { opacity: 0; }
+.hanti .h-hearts > *, .hanti .h-zzz > *, .hanti .h-notes > *, .hanti .h-sparkle > * { transform-origin: center; transform-box: fill-box; }
+
+/* Winken: rechter Arm hoch und hin und her */
+.hanti.wave .h-arm.r { animation: h-wave-arm .5s ease-in-out infinite alternate; }
+.hanti.wave .h-body { animation: h-tilt 1s ease-in-out infinite alternate; }
+/* Stemmen: Körper hoch, Arme hoch, Schweißtropfen */
 .hanti.lift .h-body { animation: h-lift .9s ease-in-out infinite; }
+.hanti.lift .h-arm.l { animation: h-arm-up-l .9s ease-in-out infinite; }
+.hanti.lift .h-arm.r { animation: h-arm-up-r .9s ease-in-out infinite; }
 .hanti.lift .h-drop { animation: h-drop .9s ease-in infinite; }
-.hanti.wave .h-body { animation: h-wave 1.1s ease-in-out 2; }
-@keyframes h-bob { 0%, 100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-5px) rotate(2deg); } }
-@keyframes h-shadow { 0%, 100% { transform: scaleX(1); } 50% { transform: scaleX(.82); } }
+/* Hüpfen mit Stauchen */
+.hanti.hop .h-jump { animation: h-hop .65s cubic-bezier(.3, .7, .4, 1) 2; }
+.hanti.hop .h-shadow { animation: h-hop-shadow .65s ease 2; }
+.hanti.hop .h-sparkle > * { animation: h-pop .65s ease-out 2; }
+/* Muckis */
+.hanti.flex .h-arm.l { animation: h-flex-l .45s ease-in-out infinite alternate; }
+.hanti.flex .h-arm.r { animation: h-flex-r .45s ease-in-out infinite alternate; }
+.hanti.flex .h-sparkle > * { animation: h-pop .9s ease-out infinite; }
+.hanti.flex .h-sparkle .b { animation-delay: .3s; }
+/* Tanzen */
+.hanti.dance .h-body { animation: h-dance .5s ease-in-out infinite alternate; }
+.hanti.dance .h-arm.l { animation: h-arm-up-l .5s ease-in-out infinite alternate; }
+.hanti.dance .h-arm.r { animation: h-arm-up-r .5s ease-in-out infinite alternate-reverse; }
+.hanti.dance .h-foot.l { animation: h-step .5s ease-in-out infinite alternate; }
+.hanti.dance .h-foot.r { animation: h-step .5s ease-in-out infinite alternate-reverse; }
+.hanti.dance .h-notes .n { animation: h-float 1.3s ease-out infinite; }
+.hanti.dance .h-notes .b { animation-delay: .6s; }
+/* Rolle */
+.hanti.spin .h-jump { animation: h-spin 1.1s cubic-bezier(.5, 0, .3, 1) 1; }
+/* Strecken / Gähnen */
+.hanti.stretch .h-body { animation: h-stretch 2s ease-in-out 1; }
+.hanti.stretch .h-arm.l { animation: h-arm-up-l 2s ease-in-out 1; }
+.hanti.stretch .h-arm.r { animation: h-arm-up-r 2s ease-in-out 1; }
+/* Umschauen */
+.hanti.look .h-head { animation: h-look 2.2s ease-in-out 1; }
+/* Herzchen (beim Antippen) */
+.hanti.love .h-jump { animation: h-hop .6s cubic-bezier(.3, .7, .4, 1) 1; }
+.hanti.love .h-hearts .h-heart { animation: h-float 1.3s ease-out 1; }
+.hanti.love .h-hearts .b { animation-delay: .15s; }
+.hanti.love .h-hearts .c { animation-delay: .3s; }
+.hanti.love .h-cheek { opacity: 1; }
+/* Schlafen */
+.hanti.sleep .h-body { animation: h-breathe 3.6s ease-in-out infinite; }
+.hanti.sleep .h-arm.l, .hanti.sleep .h-arm.r { animation: none; }
+.hanti.sleep .h-zzz .z { animation: h-zz 3s ease-out infinite; }
+.hanti.sleep .h-zzz .b { animation-delay: 1s; }
+.hanti.sleep .h-zzz .c { animation-delay: 2s; }
+/* Aufwachen (erschrocken) */
+.hanti.wake .h-jump { animation: h-startle .5s cubic-bezier(.3, .7, .4, 1) 1; }
+
+@keyframes h-bob { 0%, 100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-4px) rotate(2deg); } }
+@keyframes h-shadow { 0%, 100% { transform: scaleX(1); } 50% { transform: scaleX(.85); } }
 @keyframes h-blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(.1); } }
-@keyframes h-lift { 0%, 100% { transform: translateY(0); } 45% { transform: translateY(-16px) scale(1.04); } 60% { transform: translateY(-14px) scale(1.04); } }
-@keyframes h-wave { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-12deg); } 75% { transform: rotate(12deg); } }
+@keyframes h-arm-l { 0%, 100% { transform: rotate(0); } 50% { transform: rotate(8deg); } }
+@keyframes h-arm-r { 0%, 100% { transform: rotate(0); } 50% { transform: rotate(-8deg); } }
+@keyframes h-wave-arm { from { transform: rotate(-125deg); } to { transform: rotate(-85deg); } }
+@keyframes h-tilt { from { transform: rotate(-4deg); } to { transform: rotate(4deg); } }
+@keyframes h-lift { 0%, 100% { transform: translateY(0); } 45% { transform: translateY(-14px) scale(1.04); } 60% { transform: translateY(-12px) scale(1.04); } }
+@keyframes h-arm-up-l { 0%, 100% { transform: rotate(0); } 50% { transform: rotate(118deg); } }
+@keyframes h-arm-up-r { 0%, 100% { transform: rotate(0); } 50% { transform: rotate(-118deg); } }
 @keyframes h-drop { 0%, 40% { opacity: 0; transform: translateY(0); } 60% { opacity: 1; } 100% { opacity: 0; transform: translateY(10px); } }
-@media (prefers-reduced-motion: reduce) { .hanti * { animation: none !important; } }
+@keyframes h-hop { 0% { transform: scale(1.12, .86); } 35% { transform: translateY(-22px) scale(.94, 1.08); } 70% { transform: translateY(0) scale(1.1, .9); } 100% { transform: none; } }
+@keyframes h-hop-shadow { 35% { transform: scaleX(.6); opacity: .5; } }
+@keyframes h-flex-l { from { transform: rotate(95deg); } to { transform: rotate(115deg) scale(1.15); } }
+@keyframes h-flex-r { from { transform: rotate(-95deg); } to { transform: rotate(-115deg) scale(1.15); } }
+@keyframes h-dance { from { transform: translateX(-4px) rotate(-8deg); } to { transform: translateX(4px) rotate(8deg) translateY(-3px); } }
+@keyframes h-step { from { transform: translateY(0); } to { transform: translateY(-4px); } }
+@keyframes h-spin { 0% { transform: none; } 30% { transform: translateY(-18px) rotate(0); } 75% { transform: translateY(-18px) rotate(360deg); } 100% { transform: rotate(360deg); } }
+@keyframes h-stretch { 0%, 100% { transform: none; } 40%, 70% { transform: scale(.94, 1.12); } }
+@keyframes h-look { 0%, 100% { transform: none; } 25%, 40% { transform: translateX(-3px) rotate(-6deg); } 60%, 80% { transform: translateX(3px) rotate(6deg); } }
+@keyframes h-float { 0% { opacity: 0; transform: translateY(6px) scale(.4); } 25% { opacity: 1; transform: translateY(-2px) scale(1); } 100% { opacity: 0; transform: translateY(-22px) scale(.9); } }
+@keyframes h-pop { 0% { opacity: 0; transform: scale(0) rotate(0); } 40% { opacity: 1; transform: scale(1.2) rotate(45deg); } 100% { opacity: 0; transform: scale(.6) rotate(90deg); } }
+@keyframes h-breathe { 0%, 100% { transform: translateY(2px) scale(1, .98); } 50% { transform: translateY(2px) scale(1.02, 1.01); } }
+@keyframes h-zz { 0% { opacity: 0; transform: translate(0, 4px) scale(.6); } 30% { opacity: 1; } 100% { opacity: 0; transform: translate(8px, -14px) scale(1); } }
+@keyframes h-startle { 0% { transform: none; } 30% { transform: translateY(-16px) scale(1.08); } 55% { transform: translateY(0) scale(1.06, .94); } 100% { transform: none; } }
+.buddy-say { position: relative; max-width: 220px; padding: .5rem .75rem; margin-right: .6rem; background: var(--surface); color: var(--text);
+  border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 10px 24px -12px rgba(0, 0, 0, .35); font-size: .9rem; font-weight: 600;
+  animation: say-in .28s cubic-bezier(.2, .9, .3, 1.3); cursor: pointer; }
+.buddy-say::after { content: ""; position: absolute; right: 28px; bottom: -7px; width: 12px; height: 12px; background: var(--surface);
+  border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); transform: rotate(45deg); }
+@keyframes say-in { from { opacity: 0; transform: translateY(6px) scale(.9); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .hanti * { animation: none !important; } .buddy-say { animation: none; } }
 @media print { .buddy { display: none !important; } }
 /* Benutzermenü: Ansicht als */
 .dd-menu .dd-sub { font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: .55rem .8rem .2rem; }
