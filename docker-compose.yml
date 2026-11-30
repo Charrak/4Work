@@ -31,8 +31,17 @@ services:
       DOCUMENTS_DIR: /data/documents
       TRUST_PROXY: "true"
       ALLOW_TENANT_REGISTRATION: "false"
+      CLAMAV_HOST: clamav
     volumes:
       - ./data:/data
+
+  # Virenscanner für hochgeladene Dokumente (aktualisiert seine Signaturen selbst, braucht ca. 1,5 GB RAM).
+  # Ist er nicht erreichbar, werden Uploads abgelehnt statt ungeprüft gespeichert.
+  clamav:
+    image: clamav/clamav:stable
+    restart: unless-stopped
+    volumes:
+      - clamav_db:/var/lib/clamav
 
   web:
     build:
@@ -53,6 +62,7 @@ services:
       - caddy_config:/config
 
 volumes:
+  clamav_db:
   pgdata:
   caddy_data:
   caddy_config:

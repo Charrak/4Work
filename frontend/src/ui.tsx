@@ -52,7 +52,7 @@ export function StatusBadge({ status }: { status: string }) {
   return <Badge kind={kind}>{STATUS_LABEL[status] ?? status}</Badge>;
 }
 
-export function Card({ title, actions, children }: { title?: string; actions?: ReactNode; children: ReactNode }) {
+export function Card({ title, actions, children }: { title?: ReactNode; actions?: ReactNode; children: ReactNode }) {
   return (
     <section className="card">
       {(title || actions) && (

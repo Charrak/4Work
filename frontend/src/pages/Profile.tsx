@@ -4,6 +4,8 @@ import { downloadJson, get, post } from "../api";
 import { useAuth, useTheme, useToast } from "../context";
 import { AvailabilityCard } from "./Availability";
 import { Btn, Card, ErrorBox, Field, InstallButton } from "../ui";
+import { useLoad } from "../hooks";
+import { del, put } from "../api";
 
 function b64url(buf: ArrayBuffer | null): string {
   if (!buf) return "";
@@ -41,7 +43,7 @@ export function More() {
 }
 
 export function Profile() {
-  const { me, logout, refresh } = useAuth();
+  const { me, can, logout, refresh } = useAuth();
   const toast = useToast();
   const [theme, nextTheme] = useTheme();
   const [cur, setCur] = useState("");
@@ -76,8 +78,10 @@ export function Profile() {
           <InstallButton />
           <div><Btn onClick={enablePush}>Benachrichtigungen aktivieren</Btn></div>
           <div><Btn onClick={nextTheme}>Darstellung: {theme === "auto" ? "automatisch" : theme === "light" ? "hell" : "dunkel"}</Btn></div>
+          {can("design.expert") && <div><Link className="btn" to="/design">🎨 Expert-Design</Link></div>}
         </div>
       </Card>
+      {can("time.clock") && <TerminalPinCard />}
       <AvailabilityCard />
       <Card title="Passwort ändern">
         <div className="stack">
@@ -93,5 +97,39 @@ export function Profile() {
       </Card>
       <Btn kind="danger" onClick={logout}>Abmelden</Btn>
     </>
+  );
+}
+
+
+/** PIN fürs Studio-Terminal: stempeln ohne Band (Name antippen + PIN). */
+function TerminalPinCard() {
+  const toast = useToast();
+  const st = useLoad(() => get<{ has_pin: boolean }>("/auth/terminal-pin"), []);
+  const [pin, setPin] = useState("");
+  const [pin2, setPin2] = useState("");
+  const [pw, setPw] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const save = async () => {
+    setError(null);
+    if (pin !== pin2) { setError("Die beiden PINs stimmen nicht überein."); return; }
+    try { await put("/auth/terminal-pin", { pin, password: pw }); setPin(""); setPin2(""); setPw(""); toast("Terminal-PIN gespeichert"); st.reload(); }
+    catch (e) { setError((e as Error).message); }
+  };
+  return (
+    <Card title="Studio-Terminal: stempeln ohne Band">
+      <div className="stack">
+        <p className="muted small">Am Terminal im Studio geht Stempeln mit deinem NFC-Band – oder ohne Band: Namen antippen und diese PIN eingeben. {st.data?.has_pin ? <b>Du hast schon eine PIN.</b> : "Noch keine PIN festgelegt."}</p>
+        <div className="row">
+          <div className="grow"><Field label={st.data?.has_pin ? "Neue PIN (4–6 Ziffern)" : "PIN (4–6 Ziffern)"}><input type="password" inputMode="numeric" autoComplete="off" maxLength={6} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} /></Field></div>
+          <div className="grow"><Field label="PIN wiederholen"><input type="password" inputMode="numeric" autoComplete="off" maxLength={6} value={pin2} onChange={(e) => setPin2(e.target.value.replace(/\D/g, ""))} /></Field></div>
+        </div>
+        <Field label="Zur Sicherheit: dein Passwort"><input type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} /></Field>
+        <ErrorBox error={error} />
+        <div className="row">
+          <Btn kind="primary" disabled={pin.length < 4 || !pw} onClick={save}>PIN speichern</Btn>
+          {st.data?.has_pin && <Btn onClick={async () => { await del("/auth/terminal-pin"); toast("PIN gelöscht"); st.reload(); }}>PIN löschen</Btn>}
+        </div>
+      </div>
+    </Card>
   );
 }

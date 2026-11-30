@@ -1,26 +1,35 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ApiError, del, get, patch, post, put } from "../api";
+import { ApiError, del, get, patch, post, put, uploadFile } from "../api";
+import { refreshLogo, useLogo } from "../branding";
 import { useAuth, useToast } from "../context";
 import { useLoad } from "../hooks";
 import { fmtDate, fmtDateTime } from "../dates";
-import { ROLE_LABEL, WEEKDAYS, type Wage, type AuditEntry, type BackupInfo, type Dept, type Role, type ShiftTemplate, type SystemInfo, type User } from "../types";
+import { ROLE_LABEL, WEEKDAYS, type Wage, type BackupInfo, type Dept, type Role, type ShiftTemplate, type SystemInfo, type User } from "../types";
 import { Badge, Btn, Card, Empty, ErrorBox, Field, Modal, Spinner } from "../ui";
+import VertragsVorlagen from "./Vertragsvorlagen";
+import MitarbeiterAssistent from "./Assistent";
+import { FeiertagListe, InvitesCard, MailCard, NfcModal, RightsModal, TerminalCard } from "./PersonalTools";
+import { BUNDESLAENDER } from "../types";
+import { AuditTab, LogsTab } from "./Protokolle";
+import { LoeschfristenCard, SicherheitCard } from "./Datenschutz";
 
-type Tab = "users" | "roles" | "depts" | "templates" | "settings" | "system" | "audit" | "logs" | "backups";
+type Tab = "datenschutz" | "users" | "roles" | "depts" | "templates" | "vertraege" | "settings" | "system" | "audit" | "logs" | "backups";
 
 export default function Admin() {
   const { can } = useAuth();
   const tabs: { id: Tab; label: string; show: boolean }[] = [
-    { id: "users", label: "Benutzer", show: can("users.manage") },
+    { id: "users", label: "Mitarbeiter", show: can("users.manage") },
     { id: "roles", label: "Rollen & Rechte", show: can("roles.manage") },
     { id: "depts", label: "Abteilungen", show: can("shifts.manage") },
     { id: "templates", label: "Schichtvorlagen", show: can("shifts.manage") },
+    { id: "vertraege", label: "Vertragsvorlagen", show: can("contracts.templates") },
     { id: "settings", label: "Einstellungen", show: can("settings.manage") },
     { id: "system", label: "System", show: can("admin.audit") },
     { id: "audit", label: "Protokoll", show: can("admin.audit") },
     { id: "logs", label: "Fehlerprotokoll", show: can("admin.audit") },
     { id: "backups", label: "Backups", show: can("admin.backup") },
+    { id: "datenschutz", label: "Datenschutz", show: can("admin.audit") || can("settings.manage") },
   ];
   const visible = tabs.filter((t) => t.show);
   const [tab, setTab] = useState<Tab>(visible[0]?.id ?? "users");
@@ -34,41 +43,51 @@ export default function Admin() {
       {tab === "roles" && <Roles />}
       {tab === "depts" && <Departments />}
       {tab === "templates" && <Templates />}
+      {tab === "vertraege" && <VertragsVorlagen />}
       {tab === "settings" && <SettingsTab />}
       {tab === "system" && <SystemTab />}
       {tab === "audit" && <AuditTab />}
       {tab === "logs" && <LogsTab />}
       {tab === "backups" && <Backups />}
+      {tab === "datenschutz" && <>{can("admin.audit") && <SicherheitCard />}{can("settings.manage") && <LoeschfristenCard />}</>}
     </>
   );
 }
 
-// ---------- Benutzer ----------
+// ---------- Mitarbeiter ----------
 function Users() {
   const toast = useToast();
   const users = useLoad(() => get<User[]>("/users"), []);
   const depts = useLoad(() => get<Dept[]>("/departments"), []);
   const prefs = useLoad(() => get<Record<string, string>>("/admin/settings").catch(() => ({} as Record<string, string>)), []);
   const [edit, setEdit] = useState<User | "new" | null>(null);
+  const [wizard, setWizard] = useState(false);
+  const [rights, setRights] = useState<User | null>(null);
+  const [band, setBand] = useState<User | null>(null);
+  const { can } = useAuth();
   const act = async (fn: () => Promise<unknown>, msg: string) => {
     try { await fn(); toast(msg); users.reload(); } catch (e) { toast((e as Error).message, "error"); }
   };
   const deptNames = (u: User) => (u.department_ids.map((id) => depts.data?.find((d) => d.id === id)?.name).filter(Boolean) as string[]).join(", ");
   return (
-    <Card title="Benutzer" actions={<Btn kind="primary" onClick={() => setEdit("new")}>+ Neuer Benutzer</Btn>}>
+    <>
+    <InvitesCard users={users.data ?? []} onChanged={() => users.reload()} />
+    <Card title="Mitarbeiter" actions={<span className="row"><Btn kind="primary" onClick={() => setWizard(true)}>+ Neuer Mitarbeiter (Assistent)</Btn><Btn onClick={() => setEdit("new")}>Schnell anlegen</Btn></span>}>
       <ErrorBox error={users.error} onRetry={users.reload} />
       {users.loading && !users.data && <Spinner />}
       <div className="table-wrap">
         <table>
-          <thead><tr><th>Name</th><th>E-Mail</th><th>Rolle</th><th>Abteilung</th><th>Status</th><th></th></tr></thead>
+          <thead><tr><th>Name</th><th>E-Mail</th><th>Rolle</th><th>Abteilung</th><th>Vorgesetzte/r</th><th>Status</th><th></th></tr></thead>
           <tbody>
             {(users.data ?? []).map((u) => (
               <tr key={u.id}>
-                <td>{u.name}</td><td>{u.email}</td><td>{ROLE_LABEL[u.role]}</td><td>{deptNames(u)}</td>
+                <td>{u.name}</td><td>{u.email}</td><td>{ROLE_LABEL[u.role]}</td><td>{deptNames(u)}</td><td>{(users.data ?? []).find((x) => x.id === u.supervisor_id)?.name ?? <span className="muted">—</span>}</td>
                 <td>{!u.is_active ? <Badge kind="bad">Gesperrt</Badge> : u.is_locked ? <Badge kind="warn">Temporär gesperrt</Badge> : <Badge kind="ok">Aktiv</Badge>}</td>
                 <td className="row">
                   <Link to={`/personal/${u.id}`}>Akte</Link>
                   <button className="link" onClick={() => setEdit(u)}>Bearbeiten</button>
+                  {can("roles.manage") && u.role !== "admin" && <button className="link" onClick={() => setRights(u)}>Rechte</button>}
+                  <button className="link" onClick={() => setBand(u)}>Band/PIN</button>
                   {u.is_active
                     ? <button className="link" onClick={() => act(() => post(`/users/${u.id}/lock`), "Gesperrt")}>Sperren</button>
                     : <button className="link" onClick={() => act(() => post(`/users/${u.id}/unlock`), "Entsperrt")}>Entsperren</button>}
@@ -93,8 +112,12 @@ function Users() {
           </tbody>
         </table>
       </div>
+      {wizard && <MitarbeiterAssistent depts={depts.data ?? []} defaultDays={prefs.data?.default_vacation_days} onClose={() => setWizard(false)} onCreated={() => users.reload()} />}
+      {rights && <RightsModal user={rights} onClose={() => { setRights(null); users.reload(); }} />}
+      {band && <NfcModal user={band} onClose={() => setBand(null)} />}
       {edit && <UserModal user={edit === "new" ? null : edit} depts={depts.data ?? []} defaultDays={prefs.data?.default_vacation_days} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); users.reload(); }} />}
     </Card>
+    </>
   );
 }
 
@@ -106,23 +129,36 @@ function UserModal({ user, depts, defaultDays, onClose, onSaved }: { user: User 
   const [role, setRole] = useState<Role>(user?.role ?? "benutzer");
   const [ids, setIds] = useState<number[]>(user?.department_ids ?? []);
   const [rate, setRate] = useState(user?.hourly_rate?.toString() ?? "");
+  const [payType, setPayType] = useState<"hourly" | "monthly">(user?.monthly_salary ? "monthly" : "hourly");
+  const [salary, setSalary] = useState(user?.monthly_salary?.toString() ?? "");
   const [days, setDays] = useState((user?.vacation_days ?? (Number(defaultDays) || 30)).toString());
   const [weekly, setWeekly] = useState(user?.weekly_hours?.toString() ?? "");
   const [minor, setMinor] = useState(user?.is_minor ?? false);
   const [minijob, setMinijob] = useState(user?.is_minijob ?? false);
+  const [casual, setCasual] = useState(user?.is_casual ?? false);
   const [mjLimit, setMjLimit] = useState(user?.minijob_limit?.toString() ?? "");
   const [rateFrom, setRateFrom] = useState("");
   const [wages, setWages] = useState<Wage[] | null>(null);
   const [workDays, setWorkDays] = useState(user?.work_days ?? "12345");
+  const [sup, setSup] = useState<number>(user?.supervisor_id ?? 0);
+  const approvers = useLoad(() => get<{ id: number; name: string }[]>("/leave/genehmiger"), []);
   const [error, setError] = useState<string | null>(null);
   const toggleDay = (n: number) => setWorkDays((w) => (w.includes(String(n)) ? w.replace(String(n), "") : (w + n).split("").sort().join("")));
   const toggle = (id: number) => setIds((x) => (x.includes(id) ? x.filter((i) => i !== id) : [...x, id]));
 
   const save = async () => {
     setError(null);
-    const common = { name, email, role, department_ids: ids, hourly_rate: rate === "" ? null : Number(rate.replace(",", ".")), vacation_days: Number(days), work_days: workDays,
+    const num = (v: string) => (v.trim() === "" ? null : Number(v.replace(",", ".")));
+    const pay = payType === "monthly"
+      ? { monthly_salary: num(salary) }
+      : { hourly_rate: num(rate), ...(user?.monthly_salary ? { monthly_salary: 0 } : {}) };
+    if (payType === "monthly" && (!num(salary) || !num(weekly))) {
+      setError("Für einen Monatslohn bitte Betrag und Vertragsstunden pro Woche angeben.");
+      return;
+    }
+    const common = { name, email, role, department_ids: ids, supervisor_id: sup || null, ...pay, vacation_days: Number(days), work_days: workDays,
       weekly_hours: weekly === "" ? null : Number(weekly.replace(",", ".")),
-      is_minor: minor, is_minijob: minijob, minijob_limit: minijob && mjLimit.trim() !== "" ? Number(mjLimit.replace(",", ".")) : null, ...(rateFrom ? { rate_valid_from: rateFrom } : {}) };
+      is_minor: minor, is_minijob: minijob, is_casual: casual, minijob_limit: minijob && mjLimit.trim() !== "" ? Number(mjLimit.replace(",", ".")) : null, ...(rateFrom ? { rate_valid_from: rateFrom } : {}) };
     const send = (extra: object) => user ? patch(`/users/${user.id}`, { ...common, ...extra, version: user.version }) : post("/users", { ...common, ...extra, password });
     try {
       try { await send({}); }
@@ -134,11 +170,11 @@ function UserModal({ user, depts, defaultDays, onClose, onSaved }: { user: User 
       toast("Gespeichert"); onSaved();
     } catch (e) {
       const err = e as ApiError;
-      setError(err.isConflict && (err.detail as any)?.current_version ? "Der Benutzer wurde inzwischen geändert. Bitte schließen und neu öffnen." : err.message);
+      setError(err.isConflict && (err.detail as any)?.current_version ? "Der Mitarbeiter wurde inzwischen geändert. Bitte schließen und neu öffnen." : err.message);
     }
   };
   return (
-    <Modal title={user ? "Benutzer bearbeiten" : "Neuer Benutzer"} onClose={onClose}>
+    <Modal title={user ? "Mitarbeiter bearbeiten" : "Neuer Mitarbeiter"} onClose={onClose}>
       <div className="stack">
         <Field label="Name"><input value={name} onChange={(e) => setName(e.target.value)} /></Field>
         <Field label="E-Mail"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
@@ -148,24 +184,53 @@ function UserModal({ user, depts, defaultDays, onClose, onSaved }: { user: User 
             {(Object.keys(ROLE_LABEL) as Role[]).map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
           </select>
         </Field>
+        <Field label="Vorgesetzte/r" hint="Urlaubsanträge dieser Person landen hier zuerst. Leer = alle, die Urlaub genehmigen dürfen.">
+          <select value={sup} onChange={(e) => setSup(Number(e.target.value))}>
+            <option value={0}>— keine/r (alle Genehmiger) —</option>
+            {(approvers.data ?? []).filter((a) => a.id !== user?.id).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+        </Field>
         <div className="field"><span>Abteilungen</span>
           {depts.map((d) => <label key={d.id} className="inline-check"><input type="checkbox" checked={ids.includes(d.id)} onChange={() => toggle(d.id)} />{d.name}</label>)}
         </div>
         <div className="row">
-          <div className="grow"><Field label="Stundensatz (€)"><input inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} /></Field></div>
+          <div className="grow"><Field label="Vergütung">
+            <select value={payType} onChange={(e) => setPayType(e.target.value as "hourly" | "monthly")}>
+              <option value="hourly">Stundenlohn</option>
+              <option value="monthly">Monatslohn (Festgehalt)</option>
+            </select>
+          </Field></div>
+          {payType === "hourly"
+            ? <div className="grow"><Field label="Stundensatz (€)"><input inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} /></Field></div>
+            : <div className="grow"><Field label="Monatslohn brutto (€)"><input inputMode="decimal" value={salary} placeholder="z. B. 2800" onChange={(e) => setSalary(e.target.value)} /></Field></div>}
+        </div>
+        {payType === "monthly" && (
+          <p className="muted small" style={{ marginTop: "-.4rem" }}>
+            {(() => {
+              const s = Number(salary.replace(",", ".")), w = Number(weekly.replace(",", "."));
+              return s > 0 && w > 0
+                ? <>Entspricht <b>{(s / (w * 13 / 3)).toFixed(2)} € pro Stunde</b> (Monatslohn ÷ ({w} h × 4,33 Wochen)). Damit werden Zuschläge, Mindestlohn und Minijob-Grenze geprüft. Im Bericht zählt pro Abrechnungsmonat der volle Monatslohn, unabhängig von den gestempelten Stunden.</>
+                : <>Bitte auch die <b>Vertragsstunden pro Woche</b> eintragen – daraus wird der Stundensatz für Zuschläge und die Mindestlohn-Prüfung berechnet.</>;
+            })()}
+          </p>
+        )}
+        <div className="row">
           <div className="grow"><Field label="Urlaubstage/Jahr"><input inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} /></Field></div>
           <div className="grow"><Field label="Vertragsstunden/Woche" hint="Leer = nicht festgelegt"><input inputMode="decimal" value={weekly} onChange={(e) => setWeekly(e.target.value)} /></Field></div>
         </div>
-        <Field label="Stundensatz gilt ab" hint="Leer = ab heute. Frühere Abrechnungszeiträume behalten ihren damaligen Satz.">
+        <Field label={payType === "monthly" ? "Monatslohn gilt ab" : "Stundensatz gilt ab"} hint="Leer = ab heute. Frühere Abrechnungszeiträume behalten ihren damaligen Lohn.">
           <input type="date" value={rateFrom} onChange={(e) => setRateFrom(e.target.value)} />
         </Field>
         {user && (
           <div>
-            <button className="link" onClick={async () => { try { setWages(await get<Wage[]>(`/users/${user.id}/wages`)); } catch (e) { setError((e as Error).message); } }}>Stundensatz-Verlauf anzeigen</button>
-            {wages && (wages.length === 0 ? <p className="muted small">Noch kein Verlauf.</p> : wages.map((w) => <div className="list-item" key={w.id}><span>ab {fmtDate(w.valid_from)}</span><b>{w.hourly_rate.toFixed(2)} €</b></div>))}
+            <button className="link" onClick={async () => { try { setWages(await get<Wage[]>(`/users/${user.id}/wages`)); } catch (e) { setError((e as Error).message); } }}>Lohn-Verlauf anzeigen</button>
+            {wages && (wages.length === 0 ? <p className="muted small">Noch kein Verlauf.</p> : wages.map((w) => (
+              <div className="list-item" key={w.id}><span>ab {fmtDate(w.valid_from)}</span>
+                <b>{w.monthly_salary ? `${w.monthly_salary.toFixed(2)} € / Monat (≈ ${w.hourly_rate.toFixed(2)} €/h)` : `${w.hourly_rate.toFixed(2)} € / Stunde`}</b></div>)))}
           </div>
         )}
         <label className="inline-check"><input type="checkbox" checked={minijob} onChange={(e) => setMinijob(e.target.checked)} /><span>Minijob (Verdienstgrenze wird überwacht)</span></label>
+        <label className="inline-check"><input type="checkbox" checked={casual} onChange={(e) => setCasual(e.target.checked)} /><span>Aushilfe (kein Stundenkonto: kein Soll, keine Plus-/Minusstunden; Einsatz nach Verfügbarkeit, Ankündigung mind. 4 Tage vorher)</span></label>
         {minijob && (
           <Field label="Maximaler Verdienst pro Monat (€)" hint="Leer = Firmenvorgabe aus den Einstellungen. Gilt für Bericht und Planungshinweis (ohne Zuschläge bei der Planung).">
             <input inputMode="decimal" value={mjLimit} placeholder="Firmenvorgabe" onChange={(e) => setMjLimit(e.target.value)} />
@@ -218,7 +283,7 @@ function Roles() {
       </div>
       <div className="row" style={{ marginTop: ".75rem" }}>
         <Btn kind="primary" onClick={() => save("mitarbeiter")}>Rechte „Mitarbeiter“ speichern</Btn>
-        <Btn kind="primary" onClick={() => save("benutzer")}>Rechte „Benutzer“ speichern</Btn>
+        <Btn kind="primary" onClick={() => save("benutzer")}>Rechte „Schichtmitarbeiter“ speichern</Btn>
       </div>
     </Card>
   );
@@ -311,6 +376,11 @@ function SettingsTab() {
   const [sh, setSh] = useState<string | null>(null);
   const [mj, setMj] = useState<string | null>(null);
   const [blk, setBlk] = useState<boolean | null>(null);
+  const [psd, setPsd] = useState<string | null>(null);
+  const [addr, setAddr] = useState<string | null>(null);
+  const [rep, setRep] = useState<string | null>(null);
+  const [bnr, setBnr] = useState<string | null>(null);
+  const [land, setLand] = useState<string | null>(null);
   const save = async () => {
     const values: Record<string, string> = {};
     if (company !== null) values.company_name = company;
@@ -324,16 +394,33 @@ function SettingsTab() {
     if (sh !== null) values.surcharge_holiday_pct = sh;
     if (mj !== null) values.minijob_limit = mj;
     if (blk !== null) values.block_clock_over_limit = blk ? "1" : "0";
+    if (psd !== null) values.period_start_day = psd;
+    if (addr !== null) values.company_address = addr;
+    if (rep !== null) values.company_representative = rep;
+    if (bnr !== null) values.company_betriebsnummer = bnr.replace(/\s/g, "");
+    if (land !== null) values.bundesland = land;
     try { await put("/admin/settings", { values }); toast("Gespeichert"); s.reload(); } catch (e) { toast((e as Error).message, "error"); }
   };
   if (s.loading && !s.data) return <Spinner />;
   return (
+    <>
+    <LogoCard />
     <Card title="Einstellungen">
       <ErrorBox error={s.error} onRetry={s.reload} />
       <div className="stack">
         <Field label="Firmenname"><input value={company ?? s.data?.company_name ?? ""} onChange={(e) => setCompany(e.target.value)} /></Field>
-        <Field label="Standard-Urlaubstage pro Jahr" hint="Vorgabe für neue Benutzer"><input inputMode="numeric" value={vac ?? s.data?.default_vacation_days ?? "30"} onChange={(e) => setVac(e.target.value)} /></Field>
+        <Field label="Firmenanschrift" hint="Für den Kopf von Arbeitsverträgen, z. B. Marktplatz 1, 52249 Eschweiler"><input value={addr ?? s.data?.company_address ?? ""} maxLength={300} onChange={(e) => setAddr(e.target.value)} /></Field>
+        <Field label="Bundesland (für Feiertage)" hint="Bestimmt die gesetzlichen Feiertage für Urlaubstage, Zuschläge und den Dienstplan.">
+          <select value={land ?? s.data?.bundesland ?? "NW"} onChange={(e) => setLand(e.target.value)}>
+            {Object.entries(BUNDESLAENDER).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        </Field>
+        <FeiertagListe land={land ?? s.data?.bundesland ?? "NW"} saved={(s.data?.bundesland ?? "NW") === (land ?? s.data?.bundesland ?? "NW")} />
+        <Field label="Betriebsnummer" hint="8 Ziffern, von der Bundesagentur für Arbeit – für Minijob- und Sozialversicherungsformulare"><input inputMode="numeric" value={bnr ?? s.data?.company_betriebsnummer ?? ""} maxLength={9} onChange={(e) => setBnr(e.target.value)} /></Field>
+        <Field label="Vertreten durch (Inhaber/in, Geschäftsführung)" hint="Erscheint in Arbeitsverträgen"><input value={rep ?? s.data?.company_representative ?? ""} maxLength={200} onChange={(e) => setRep(e.target.value)} /></Field>
+        <Field label="Standard-Urlaubstage pro Jahr" hint="Vorgabe für neue Mitarbeiter"><input inputMode="numeric" value={vac ?? s.data?.default_vacation_days ?? "30"} onChange={(e) => setVac(e.target.value)} /></Field>
         <Field label="Datenschutz-Ansprechpartner" hint="Wird allen Mitarbeitern unter „Datenschutz“ angezeigt (Name, E-Mail, Telefon)"><input value={pc ?? s.data?.privacy_contact ?? ""} maxLength={300} onChange={(e) => setPc(e.target.value)} /></Field>
+        <Field label="Abrechnungszeitraum beginnt am Tag (1–28)" hint="15 = vom 15. bis zum 14. des Folgemonats (Autoplaner und Stundenübersicht); 1 = Kalendermonat"><input inputMode="numeric" maxLength={2} value={psd ?? s.data?.period_start_day ?? "15"} onChange={(e) => setPsd(e.target.value)} /></Field>
         <Field label="Gesetzlicher Mindestlohn (€/Std.)" hint="Beim Speichern eines niedrigeren Stundenlohns erscheint ein Hinweis. Bitte bei Änderung des Mindestlohns anpassen."><input inputMode="decimal" value={mw ?? s.data?.minimum_wage ?? "13.9"} onChange={(e) => setMw(e.target.value)} /></Field>
         <div className="row">
           <div className="grow"><Field label="Höchstarbeitszeit pro Tag (h)" hint="Gesetz: 10 h"><input inputMode="decimal" value={md ?? s.data?.max_daily_hours ?? "10.0"} onChange={(e) => setMd(e.target.value)} /></Field></div>
@@ -352,6 +439,50 @@ function SettingsTab() {
         <Btn kind="primary" onClick={save}>Speichern</Btn>
       </div>
     </Card>
+    <MailCard />
+    <TerminalCard />
+    </>
+  );
+}
+
+/** Firmenlogo austauschen: erscheint oben im Menü, auf der Anmeldeseite und auf Ausdrucken. */
+function LogoCard() {
+  const toast = useToast();
+  const logo = useLogo();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const custom = logo.startsWith("/api/");
+  const upload = async () => {
+    const f = fileRef.current?.files?.[0];
+    if (!f) return toast("Bitte zuerst eine Bilddatei auswählen.", "error");
+    if (f.size > 1024 * 1024) return toast("Das Bild ist größer als 1 MB. Bitte verkleinern.", "error");
+    setBusy(true);
+    try { await uploadFile("/admin/logo", f); await refreshLogo(); toast("Logo gespeichert"); if (fileRef.current) fileRef.current.value = ""; }
+    catch (e) { toast((e as Error).message, "error"); }
+    finally { setBusy(false); }
+  };
+  const reset = async () => {
+    if (!window.confirm("Eigenes Logo entfernen und das Standard-Logo verwenden?")) return;
+    try { await del("/admin/logo"); await refreshLogo(); toast("Standard-Logo wird wieder verwendet"); }
+    catch (e) { toast((e as Error).message, "error"); }
+  };
+  return (
+    <Card title="Firmenlogo">
+      <div className="logo-setting">
+        <div className="logo-preview"><img src={logo} alt="Aktuelles Logo" onError={(e) => { e.currentTarget.src = "/logo.png"; }} /></div>
+        <div className="stack grow">
+          <p className="muted small" style={{ margin: 0 }}>
+            Erscheint oben im Menü, auf der Anmeldeseite und auf allen Ausdrucken. Erlaubt: PNG, JPG oder WebP bis 1 MB.
+            Am besten ein Querformat mit hellem oder transparentem Hintergrund (z. B. 600 × 200 Pixel).
+          </p>
+          <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" aria-label="Logo-Datei" />
+          <div className="row">
+            <Btn kind="primary" onClick={upload} disabled={busy}>{busy ? "Wird hochgeladen…" : "Logo hochladen"}</Btn>
+            {custom && <Btn onClick={reset}>Standard-Logo verwenden</Btn>}
+          </div>
+        </div>
+      </div>
+    </Card>
   );
 }
 
@@ -367,7 +498,7 @@ function SystemTab() {
     <>
       <Card title="Auswertung">
         <div className="kpis">
-          <div className="kpi"><b>{st.users_active}</b>aktive Benutzer</div>
+          <div className="kpi"><b>{st.users_active}</b>aktive Mitarbeiter</div>
           <div className="kpi"><b>{st.shifts_next_7_days}</b>Schichten (7 Tage)</div>
           <div className="kpi"><b>{st.open_shifts}</b>offene Schichten</div>
           <div className="kpi"><b>{st.leave_pending}</b>Urlaubsanträge offen</div>
@@ -386,37 +517,6 @@ function SystemTab() {
   );
 }
 
-// ---------- Protokolle ----------
-function AuditTab() {
-  const [filter, setFilter] = useState("");
-  const a = useLoad(() => get<AuditEntry[]>(`/admin/audit?limit=200${filter ? `&action=${encodeURIComponent(filter)}` : ""}`), [filter]);
-  return (
-    <Card title="Aktionsprotokoll" actions={
-      <select style={{ width: "auto" }} value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter">
-        <option value="">Alle</option><option value="auth">Anmeldungen</option><option value="user">Benutzer</option>
-        <option value="shift">Schichten</option><option value="leave">Urlaub</option><option value="time">Zeiten</option>
-        <option value="role">Rollen</option><option value="backup">Backups</option>
-      </select>}>
-      <ErrorBox error={a.error} onRetry={a.reload} />
-      {(a.data ?? []).length === 0 && !a.loading && <Empty>Keine Einträge.</Empty>}
-      <div className="table-wrap"><table>
-        <thead><tr><th>Zeit</th><th>Aktion</th><th>Details</th><th>IP</th></tr></thead>
-        <tbody>{(a.data ?? []).map((r) => <tr key={r.id}><td>{fmtDateTime(r.created_at)}</td><td>{r.action}</td><td className="wrap">{r.detail}</td><td>{r.ip}</td></tr>)}</tbody>
-      </table></div>
-    </Card>
-  );
-}
-
-function LogsTab() {
-  const l = useLoad(() => get<{ lines: string[] }>("/admin/logs?lines=300"), []);
-  return (
-    <Card title="Fehlerprotokoll (Server)" actions={<Btn onClick={l.reload}>Aktualisieren</Btn>}>
-      <ErrorBox error={l.error} onRetry={l.reload} />
-      <pre style={{ overflow: "auto", maxHeight: "60vh", fontSize: ".78rem", whiteSpace: "pre-wrap" }}>{(l.data?.lines ?? []).join("\n") || "Keine Einträge."}</pre>
-    </Card>
-  );
-}
-
 // ---------- Backups ----------
 function Backups() {
   const toast = useToast();
@@ -424,7 +524,7 @@ function Backups() {
   const create = async () => { try { await post("/admin/backups"); toast("Backup erstellt"); b.reload(); } catch (e) { toast((e as Error).message, "error"); } };
   return (
     <Card title="Backups" actions={<Btn kind="primary" onClick={create}>Backup jetzt erstellen</Btn>}>
-      <p className="muted small">Automatische Backups laufen täglich auf dem Server. Wiederherstellen erfolgt bewusst per Skript auf dem Server (siehe Wartungsanleitung), damit nicht versehentlich Daten überschrieben werden.</p>
+      <p className="muted small">Automatische, verschlüsselte Backups laufen jede Nacht – mit Wiederherstellungstest (siehe Tab „Datenschutz“). Wiederherstellen erfolgt bewusst per Skript auf dem Server (siehe Wartungsanleitung), damit nicht versehentlich Daten überschrieben werden.</p>
       <ErrorBox error={b.error} onRetry={b.reload} />
       {(b.data ?? []).length === 0 && !b.loading && <Empty>Noch keine Backups.</Empty>}
       {(b.data ?? []).map((x) => (
