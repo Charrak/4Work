@@ -105,6 +105,7 @@ def load_config(db: Session, tenant_id: int) -> dict:
     out["aufgaben"] = [a for a in cfg.get("aufgaben", []) if isinstance(a, dict) and a.get("titel")]
     out["haeufigkeit"] = cfg.get("haeufigkeit") if cfg.get("haeufigkeit") in FREQ else "normal"
     out["nur_eigene"] = bool(cfg.get("nur_eigene", False))
+    out["rundgang_auto"] = bool(cfg.get("rundgang_auto", True))
     return out
 
 
@@ -127,6 +128,7 @@ class ConfigIn(BaseModel):
     aufgaben: list[AufgabeVorschlag] = Field(default_factory=list, max_length=80)
     haeufigkeit: str = "normal"
     nur_eigene: bool = False
+    rundgang_auto: bool = True     # Rundgang bei der ersten Anmeldung automatisch zeigen
 
 
 @router.get("/einstellungen")
@@ -155,3 +157,29 @@ def put_config(body: ConfigIn, request: Request, user: User = Depends(get_curren
     audit(db, user, "hanti.einstellungen", f"aufgaben={len(data['aufgaben'])} haeufigkeit={data['haeufigkeit']}", request)
     db.commit()
     return load_config(db, user.tenant_id)
+
+
+# ---------- Rundgang: pro Person merken, ob er schon gezeigt wurde ----------
+def _tour_key(user: User) -> str:
+    return f"rundgang_fertig_{user.id}"
+
+
+@router.get("/rundgang")
+def rundgang_status(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    done = db.get(Setting, (user.tenant_id, _tour_key(user))) is not None
+    return {"fertig": done, "automatisch": load_config(db, user.tenant_id)["rundgang_auto"]}
+
+
+class TourIn(BaseModel):
+    fertig: bool = True
+
+
+@router.post("/rundgang")
+def rundgang_setzen(body: TourIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    row = db.get(Setting, (user.tenant_id, _tour_key(user)))
+    if body.fertig and not row:
+        db.add(Setting(tenant_id=user.tenant_id, key=_tour_key(user), value=utcnow().isoformat()))
+    elif not body.fertig and row:
+        db.delete(row)
+    db.commit()
+    return {"fertig": body.fertig}

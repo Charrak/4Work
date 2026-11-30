@@ -128,6 +128,7 @@ function Layout() {
       {viewAs && (
         <div className="viewas-bar no-print" role="status">
           👀 Vorschau: So sieht ein/e <b>{ROLE_LABEL[viewAs as keyof typeof ROLE_LABEL]}</b> die App. Nur Anzeige – deine Admin-Rechte bleiben.
+          <button className="btn small" onClick={startTour}>🧭 Rundgang als {ROLE_LABEL[viewAs as keyof typeof ROLE_LABEL]}</button>
           <button className="btn small" onClick={() => setViewAs(null)}>Zurück zur Admin-Ansicht</button>
         </div>
       )}

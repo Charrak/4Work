@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { get, post } from "./api";
 import { useAuth } from "./context";
+import { ROLE_LABEL } from "./types";
 import { Hanti, type Mood } from "./HelpBuddy";
 
 /** Geführter Rundgang: Hanti zeigt Schritt für Schritt die wichtigsten Stellen der App.
  *  Start: Menü → „Rundgang starten“, Hilfe-Seite, Hanti-Fenster – und einmal automatisch nach der ersten Anmeldung. */
 type Step = { sel?: string[]; title: string; text: string; perm?: string[]; mood?: Mood };
-const DONE_KEY = "tour_v1_done";
 
 const nav = (path: string) => [`.topnav a[href="${path}"]`, `.tabbar a[href="${path}"]`];
 const STEPS: Step[] = [
-  { title: "Hallo, ich bin Hanti! 👋", text: "Ich zeige dir in einer Minute, wo du was findest. Mit „Weiter“ geht’s los – „Beenden“ geht jederzeit.", mood: "wave" },
+  { title: "Hallo, ich bin Hanti! 👋", text: "{intro} Mit „Weiter“ geht’s los – „Beenden“ geht jederzeit.", mood: "wave" },
   { sel: nav("/"), title: "Start", text: "Deine Startseite: nächste Schichten, offene Aufgaben und Neuigkeiten auf einen Blick.", mood: "hop" },
   { sel: nav("/plan"), title: "Dienstplan", text: "Hier siehst du, wann du arbeitest – mit Pausen. Schicht antippen: Tausch anfragen oder offene Schicht übernehmen.", perm: ["shifts.view"] },
   { sel: nav("/plan"), title: "Planen", text: "Als Planer: freie Stelle im Plan anklicken oder „Schicht anlegen“. Mo–So untereinander, Zeiten je Tag, gesetzliche Pausen schlage ich vor. ⋮-Menü und „Markieren“ für mehrere Wochen.", perm: ["shifts.manage"], mood: "flex" },
@@ -34,15 +35,24 @@ function findTarget(sel?: string[]): HTMLElement | null {
   return null;
 }
 
+const INTRO: Record<string, string> = {
+  benutzer: "Als Mitarbeiter/in zeige ich dir in einer Minute: deinen Dienstplan, Stempeln, Urlaub und deine Aufgaben.",
+  mitarbeiter: "Als Planer/in zeige ich dir in einer Minute: Dienstplan planen, Zeiten prüfen, Urlaub genehmigen und Aufgaben vergeben.",
+  admin: "Als Admin zeige ich dir in einer Minute alles – vom Dienstplan bis zur Verwaltung.",
+};
+
 export function startTour() { window.dispatchEvent(new Event("tour-start")); }
 
 export default function Tour() {
-  const { me, can } = useAuth();
+  const { me, can, viewAs } = useAuth();
+  const role = (viewAs ?? me?.role ?? "benutzer") as keyof typeof ROLE_LABEL;
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [i, setI] = useState(0);
   const [rect, setRect] = useState<DOMRect | null>(null);
-  const steps = STEPS.filter((s) => !s.perm || s.perm.some((p) => can(p)));
+  // nur die Schritte, die zur Rolle bzw. zu den eigenen Rechten passen
+  const steps = STEPS.filter((s) => !s.perm || s.perm.some((p) => can(p)))
+    .map((s) => ({ ...s, text: s.text.replace("{intro}", INTRO[role] ?? INTRO.benutzer) }));
   const step = steps[i];
 
   const begin = useCallback(() => { setI(0); setOpen(true); }, []);
@@ -50,10 +60,13 @@ export default function Tour() {
     window.addEventListener("tour-start", begin);
     return () => window.removeEventListener("tour-start", begin);
   }, [begin]);
-  // Beim allerersten Mal automatisch anbieten (nicht sofort – erst wenn die Seite steht)
+  // Bei der ersten Anmeldung automatisch – pro Person gemerkt, in Verwaltung → Hanti abschaltbar
   useEffect(() => {
-    if (!me || localStorage.getItem(DONE_KEY)) return;
-    const t = window.setTimeout(() => { navigate("/"); begin(); }, 1200);
+    if (!me || viewAs) return;
+    let t = 0;
+    get<{ fertig: boolean; automatisch: boolean }>("/hanti/rundgang").then((r) => {
+      if (!r.fertig && r.automatisch) t = window.setTimeout(() => { navigate("/"); begin(); }, 1200);
+    }).catch(() => undefined);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [me?.id]);
@@ -72,7 +85,8 @@ export default function Tour() {
     return () => { window.removeEventListener("resize", measure); window.removeEventListener("scroll", measure, true); window.removeEventListener("keydown", onKey); };
   });
 
-  const finish = () => { localStorage.setItem(DONE_KEY, "1"); setOpen(false); };
+  const finish = () => { setOpen(false); if (!viewAs) post("/hanti/rundgang", { fertig: true }).catch(() => undefined); };
+  const later = () => setOpen(false);   // „Später“: beim nächsten Anmelden noch einmal
   const next = () => (i >= steps.length - 1 ? finish() : setI(i + 1));
   if (!open || !step) return null;
 
@@ -92,13 +106,14 @@ export default function Tour() {
       <div className="tour-card" style={style}>
         <div className="tour-head">
           <Hanti key={i} size={58} mood={step.mood ?? "idle"} />
-          <div className="grow"><b>{step.title}</b><div className="muted small">Schritt {i + 1} von {steps.length}</div></div>
+          <div className="grow"><b>{step.title}</b><div className="muted small">Schritt {i + 1} von {steps.length} · Rundgang für {ROLE_LABEL[role] ?? role}</div></div>
           <button className="icon-x" aria-label="Rundgang beenden" onClick={finish}>✕</button>
         </div>
         <p>{step.text}</p>
+        {i === 0 && <button className="link small tour-never" onClick={finish}>Nicht mehr automatisch zeigen</button>}
         <div className="tour-dots" aria-hidden>{steps.map((_, k) => <span key={k} className={k === i ? "on" : ""} />)}</div>
         <div className="row tour-actions">
-          {i > 0 ? <button className="btn" onClick={() => setI(i - 1)}>‹ Zurück</button> : <button className="btn" onClick={finish}>Später</button>}
+          {i > 0 ? <button className="btn" onClick={() => setI(i - 1)}>‹ Zurück</button> : <button className="btn" onClick={later}>Später</button>}
           <button className="btn primary" autoFocus onClick={next}>{i >= steps.length - 1 ? "Los geht’s! 🚀" : "Weiter ›"}</button>
         </div>
       </div>

@@ -1210,3 +1210,4 @@ pre { background: var(--surface2); border: 1px solid var(--border); border-radiu
 .hilfe-item summary { cursor: pointer; font-weight: 600; }
 .hilfe-item p { margin: .4rem 0; color: var(--text); line-height: 1.5; }
 @media print { .hilfe-item { break-inside: avoid; } .hilfe-item > p { display: block !important; } details.hilfe-item:not([open]) > p { display: block; } }
+.tour-never { display: block; margin: -.2rem 0 .5rem; }

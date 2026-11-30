@@ -47,3 +47,16 @@ def test_hanti_einstellungen(world):
     assert cfg["motivation"] == ["Du rockst das, {name}!"] and cfg["haeufigkeit"] == "selten"
     assert cfg["aufgaben"][0]["checkliste"] == ["Laufbänder", "Hanteln"]
     assert admin.put("/api/hanti/einstellungen", json={**body, "haeufigkeit": "dauernd"}).status_code == 422
+
+
+def test_rundgang_pro_person(world):
+    admin = world["admin"]
+    anna = world["new_client"]("anna@test.de")
+    assert anna.get("/api/hanti/rundgang").json() == {"fertig": False, "automatisch": True}
+    anna.post("/api/hanti/rundgang", json={"fertig": True})
+    assert anna.get("/api/hanti/rundgang").json()["fertig"] is True
+    assert admin.get("/api/hanti/rundgang").json()["fertig"] is False      # pro Person
+    cfg = admin.get("/api/hanti/einstellungen").json()
+    cfg["rundgang_auto"] = False
+    assert admin.put("/api/hanti/einstellungen", json=cfg).status_code == 200
+    assert admin.get("/api/hanti/rundgang").json()["automatisch"] is False
