@@ -18,7 +18,8 @@ Die interaktive Dokumentation (OpenAPI) liegt unter **`/api/docs`** (Swagger), `
 | Urlaub/Abwesenheit | `GET/POST /api/leave` (Feld `kind`: vacation, sick, special, wish), `GET /api/leave/balance`, `POST /api/leave/{id}/decide\|cancel`, `GET /api/leave/absences?start&end` (Kollegen sehen nur „absent“, nie den Grund) |
 | Schichtvorlagen | `GET/POST /api/shift-templates`, `PATCH/DELETE /api/shift-templates/{id}` |
 | Dokumente | `GET /api/documents`, `POST /api/documents?filename&title&category&user_id` (Datei als roher Request-Body), `GET /api/documents/{id}/download`, `DELETE /api/documents/{id}` |
-| Verfügbarkeit | `GET /api/availability[?user_id]` (fremde nur mit Planerrecht), `GET /api/availability/all` (Planer), `PUT /api/availability` (ersetzt die eigene Liste) |
+| Aufgaben | `GET /api/tasks?scope=mine\|all&status=open\|done\|all`, `POST /api/tasks`, `GET/PATCH/DELETE /api/tasks/{id}`, `POST /api/tasks/{id}/complete` (idempotent; Kommentar/Checkliste erzwungen), `/items/{index}`, `/reopen`; Vorlagen `GET/POST/PUT/DELETE /api/task-templates`; Statistik `GET /api/tasks/stats[.csv]?start&end&group_by=department\|task\|person`. Rechte: `tasks.do`, `tasks.create`, `tasks.manage`, `tasks.stats`, `tasks.stats_people` |
+| Verfügbarkeit | `GET /api/availability[?user_id]` (fremde nur Administrator und Planer-Rolle bzw. Recht `availability.manage`), `GET /api/availability/all` (ebenso), `PUT /api/availability[?user_id]` (ersetzt die eigene Liste; fremde nur mit `availability.manage`, wird protokolliert). Einträge: `weekday` (wöchentlich) **oder** `on_date` (nur dieser Tag) |
 | Lohn | `GET /api/users/{id}/wages` (Stundensatz-Verlauf; `PATCH /api/users/{id}` mit `hourly_rate` und optional `rate_valid_from`), Benutzerfelder `weekly_hours`, `is_minor`, `is_minijob`, `work_days` |
 | Personalakte | `GET /api/personnel/{id}` (Stamm-, Vertrags-, Lohn-, Urlaubs-, Arbeitszeitdaten, Dokumente nur mit `documents.manage`, Verlauf; Abruf wird protokolliert), `PUT /api/personnel/{id}` (Telefon, Funktion, Eintritt, Vertragsende, interne Notiz) – beides nur mit `users.manage` |
 | Firma | `GET /api/auth/company` (Firmenname, Datenschutz-Ansprechpartner) |
@@ -29,3 +30,15 @@ Die interaktive Dokumentation (OpenAPI) liegt unter **`/api/docs`** (Swagger), `
 | System | `GET /api/health` (ohne Anmeldung), `WS /api/ws` (Echtzeit-Ereignisse) |
 
 **WebSocket-Ereignisse** (`{"event": "...", "data": {...}}`): `shifts.changed`, `swaps.changed`, `leave.changed`, `time.changed`, `users.changed`, `chat.message`, `notification`. Sie sagen dem Client nur, *dass* er neu laden soll – Daten werden immer über die geprüfte REST-API abgerufen.
+
+
+## Autoplaner (v1.10, Recht `shifts.manage`)
+
+- `POST /api/autoplan` – Body: `department_id`, `start`, `end` (max. 63 Tage), `slots[]` (`weekdays` 0=Mo…6=So, `template_id` **oder** `start_time`/`end_time`, `break_minutes`, `count`, `note`),
+  `apply` (false = nur Vorschau, wird zurückgerollt), `create_open` (nicht besetzbare Schichten als offene Schichten anlegen),
+  `overtime_pct` (0–25), `respect_work_days`, `user_ids` (optional einschränken). Antwort: `created[]`, `unfilled[]` (mit Gründen), `counts`, `people[]` (Stunden je Person und Abrechnungszeitraum), `periods[]`.
+  Übernommene Schichten sind **unveröffentlicht**; Protokoll `autoplan.apply`.
+- `GET /api/autoplan/hours?day=&department_id=&overtime_pct=` – Soll / Urlaub / Ziel („von“) / Max („bis“) / gesamt / Rest je Person im Abrechnungszeitraum, in dem `day` liegt.
+- Einstellung `period_start_day` (1–28, Standard 15 = vom 15. bis 14.) unter `PUT /api/admin/settings`.
+
+- Benutzer-Feld `is_casual` (Aushilfe): im Autoplaner/Stundenrahmen ohne Soll/Ziel; Ankündigungsfrist 4 Tage beim Autoplaner. Migration 0011.

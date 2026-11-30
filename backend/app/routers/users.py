@@ -1,20 +1,24 @@
+import json
 import secrets
 from datetime import date
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import get_current_user, require
-from ..models import (Availability, WageHistory, Department, Document, LeaveRequest, Message, PushSubscription, RolePermission,
-                      Shift, ShiftClaim, TimeEntry, User)
+from ..models import (Availability, Contract, PersonnelRecord, WageHistory, Department, Document, LeaveRequest, Message, PushSubscription, RolePermission,
+                      Shift, ShiftClaim, Task, TaskTemplate, TimeEntry, User)
 from ..permissions import ALL_PERMISSIONS, DEFAULT_ROLE_PERMISSIONS
 from ..schemas import (WageOut, DepartmentIn, DepartmentOut, RolePermissionsIn, SetPassword, UserCreate,
                        UserOut, UserUpdate)
 from ..security import hash_password
 from ..services.audit import audit
 from ..services.limits import get_limit
+from ..services.payroll import hourly_equivalent
 from ..services.common import (changed, check_version, get_department_or_404, get_user_or_404,
                                permissions_for)
 from ..utils import utcnow
@@ -33,6 +37,29 @@ def _departments(db, tenant_id, ids):
     if len(depts) != len(ids):
         raise HTTPException(422, "Unbekannte Abteilung angegeben")
     return list(depts)
+
+
+def check_supervisor(db, tenant_id: int, target_id, sup_id) -> Optional[int]:
+    """Vorgesetzte/r: aktive Person im Betrieb mit Recht "Urlaub genehmigen", nicht die Person selbst, keine Schleife."""
+    if not sup_id:
+        return None
+    from ..services.common import permissions_for
+    sup = get_user_or_404(db, tenant_id, sup_id)
+    if not sup.is_active:
+        raise HTTPException(422, "Die/der Vorgesetzte ist deaktiviert")
+    if target_id and sup.id == target_id:
+        raise HTTPException(422, "Eine Person kann nicht ihre eigene Vorgesetzte sein")
+    if "leave.approve" not in permissions_for(db, sup):
+        raise HTTPException(422, f"{sup.name} darf keine Urlaubsanträge genehmigen. Bitte zuerst der Rolle das Recht „Urlaub genehmigen“ geben.")
+    seen, cur = set(), sup
+    while cur is not None and cur.supervisor_id and target_id:
+        if cur.supervisor_id == target_id:
+            raise HTTPException(422, "Das ergäbe eine Schleife: Die Person ist bereits Vorgesetzte/r dieser/dieses Vorgesetzten")
+        if cur.id in seen:
+            break
+        seen.add(cur.id)
+        cur = db.get(User, cur.supervisor_id)
+    return sup.id
 
 
 def _other_admins(db, tenant_id, exclude_id) -> int:
@@ -62,6 +89,16 @@ def _check_wage(db, user: User, rate, ignore: bool) -> None:
         audit(db, user, "user.wage_below_minimum", f"rate={rate}")
 
 
+def _salary_rate(salary, weekly_hours) -> Optional[float]:
+    """Monatslohn → Stundensatz-Äquivalent. Ohne Wochenstunden lässt sich kein Satz berechnen."""
+    if not salary:
+        return None
+    if not weekly_hours:
+        raise HTTPException(422, "Für einen Monatslohn bitte die vertraglichen Wochenstunden angeben "
+                                 "(daraus werden Stundensatz, Zuschläge und die Mindestlohn-Prüfung berechnet).")
+    return hourly_equivalent(salary, weekly_hours)
+
+
 @router.get("", response_model=list[UserOut])
 def list_users(user: User = Depends(require("users.view")), db: Session = Depends(get_db)):
     rows = db.scalars(select(User).where(User.tenant_id == user.tenant_id, User.deleted_at.is_(None))
@@ -73,9 +110,11 @@ def list_users(user: User = Depends(require("users.view")), db: Session = Depend
     for u in rows:
         o = UserOut.model_validate(u)
         o.hourly_rate = None
+        o.monthly_salary = None
         o.weekly_hours = None
         o.is_minor = False
         o.is_minijob = False
+        o.is_casual = False
         o.minijob_limit = None
         out.append(o)
     return out
@@ -87,18 +126,21 @@ def create_user(body: UserCreate, request: Request, user: User = Depends(require
     if db.scalar(select(User.id).where(User.email == body.email)):
         raise HTTPException(409, "Diese E-Mail-Adresse ist bereits vergeben")
     _admin_only(user, body.role)
-    _check_wage(db, user, body.hourly_rate, body.ignore_warnings)
+    salary = body.monthly_salary or None
+    rate = _salary_rate(salary, body.weekly_hours) if salary else body.hourly_rate
+    _check_wage(db, user, rate, body.ignore_warnings)
     new = User(tenant_id=user.tenant_id, email=body.email, name=body.name,
-               password_hash=hash_password(body.password), role=body.role,
-               hourly_rate=body.hourly_rate, vacation_days=body.vacation_days, work_days=body.work_days,
-               weekly_hours=body.weekly_hours, is_minor=body.is_minor, is_minijob=body.is_minijob,
-               minijob_limit=body.minijob_limit if body.is_minijob else None)
+               password_hash=hash_password(body.password), role=body.role, must_change_password=True,
+               hourly_rate=rate, monthly_salary=salary, vacation_days=body.vacation_days, work_days=body.work_days,
+               weekly_hours=body.weekly_hours, is_minor=body.is_minor, is_minijob=body.is_minijob, is_casual=body.is_casual,
+               minijob_limit=body.minijob_limit if body.is_minijob else None,
+               supervisor_id=check_supervisor(db, user.tenant_id, None, body.supervisor_id))
     new.departments = _departments(db, user.tenant_id, body.department_ids)
     db.add(new)
     db.flush()
     if new.hourly_rate:
         db.add(WageHistory(tenant_id=user.tenant_id, user_id=new.id, hourly_rate=new.hourly_rate,
-                           valid_from=body.rate_valid_from or date.today(), created_by=user.id))
+                           monthly_salary=salary, valid_from=body.rate_valid_from or date.today(), created_by=user.id))
     audit(db, user, "user.create", f"user={new.id} role={new.role}", request)
     db.commit()
     changed(user.tenant_id, "users")
@@ -116,6 +158,15 @@ def update_user(user_id: int, body: UserUpdate, request: Request,
     data.pop("version")
     ignore = bool(data.pop("ignore_warnings", False))
     rate_from = data.pop("rate_valid_from", None)
+    # Monatslohn: Stundensatz-Äquivalent berechnen (auch wenn sich nur die Wochenstunden ändern)
+    salary_changed = "monthly_salary" in data
+    if salary_changed and not data["monthly_salary"]:
+        data["monthly_salary"] = None            # zurück zum Stundenlohn
+    salary = data["monthly_salary"] if salary_changed else target.monthly_salary
+    if salary and (salary_changed or "weekly_hours" in data):
+        data["hourly_rate"] = _salary_rate(salary, data.get("weekly_hours") or target.weekly_hours)
+    elif salary and "hourly_rate" in data:
+        data.pop("hourly_rate")                  # bei Monatslohn wird der Satz nicht direkt gesetzt
     if data.get("hourly_rate") is not None:
         _check_wage(db, user, data["hourly_rate"], ignore)
     if "email" in data and data["email"] != target.email:
@@ -130,20 +181,26 @@ def update_user(user_id: int, body: UserUpdate, request: Request,
             raise HTTPException(400, "Es muss mindestens ein aktiver Administrator vorhanden sein")
     if "department_ids" in data:
         target.departments = _departments(db, user.tenant_id, data.pop("department_ids") or [])
-    if "hourly_rate" in data and data["hourly_rate"] != target.hourly_rate and data["hourly_rate"]:
+    if "supervisor_id" in data:
+        data["supervisor_id"] = check_supervisor(db, user.tenant_id, target.id, data["supervisor_id"])
+    pay_changed = ("hourly_rate" in data and data["hourly_rate"] != target.hourly_rate and data["hourly_rate"]) \
+        or (salary_changed and salary != target.monthly_salary)
+    if pay_changed and (data.get("hourly_rate") or target.hourly_rate):
         valid_from = rate_from or date.today()
+        new_rate = data.get("hourly_rate") or target.hourly_rate
         existing = db.scalar(select(WageHistory).where(WageHistory.user_id == target.id,
                                                        WageHistory.valid_from == valid_from))
         if existing:
-            existing.hourly_rate = data["hourly_rate"]
+            existing.hourly_rate, existing.monthly_salary = new_rate, salary
         else:
-            db.add(WageHistory(tenant_id=user.tenant_id, user_id=target.id, hourly_rate=data["hourly_rate"],
-                               valid_from=valid_from, created_by=user.id))
-        audit(db, user, "user.wage_change", f"user={target.id} ab={valid_from} satz={data['hourly_rate']}", request)
+            db.add(WageHistory(tenant_id=user.tenant_id, user_id=target.id, hourly_rate=new_rate,
+                               monthly_salary=salary, valid_from=valid_from, created_by=user.id))
+        audit(db, user, "user.wage_change",
+              f"user={target.id} ab={valid_from} " + (f"monatslohn={salary}" if salary else f"satz={new_rate}"), request)
     for key, value in data.items():
-        if key in ("email", "name", "role", "is_active", "vacation_days", "work_days", "is_minor", "is_minijob") and value is None:
+        if key in ("email", "name", "role", "is_active", "vacation_days", "work_days", "is_minor", "is_minijob", "is_casual") and value is None:
             continue
-        if key == "hourly_rate" and value and rate_from and rate_from > date.today():
+        if key in ("hourly_rate", "monthly_salary") and rate_from and rate_from > date.today():
             continue  # Satz gilt erst ab Zukunftsdatum; der Verlauf enthält ihn bereits
         setattr(target, key, value)
     if data.get("is_minijob") is False:
@@ -198,6 +255,7 @@ def set_password(user_id: int, body: SetPassword, request: Request,
     target = get_user_or_404(db, user.tenant_id, user_id)
     _admin_only(user, target.role)
     target.password_hash = hash_password(body.password)
+    target.must_change_password = target.id != user.id   # fremdes Passwort gesetzt → beim nächsten Login ändern
     target.token_version += 1
     audit(db, user, "user.set_password", f"user={target.id}", request)
     db.commit()
@@ -216,9 +274,15 @@ def delete_user(user_id: int, request: Request, delete_documents: bool = False,
     if target.role == "admin" and _other_admins(db, user.tenant_id, target.id) == 0:
         raise HTTPException(400, "Der letzte Administrator kann nicht gelöscht werden")
     docs = db.scalars(select(Document).where(Document.user_id == target.id, Document.deleted_at.is_(None))).all()
-    if docs and not delete_documents:
-        raise HTTPException(409, f"Die Person hat {len(docs)} Dokument(e) (z. B. Vertrag). Bitte zuerst herunterladen "
+    contracts = db.scalars(select(Contract).where(Contract.user_id == target.id)).all()
+    if (docs or contracts) and not delete_documents:
+        raise HTTPException(409, f"Die Person hat {len(docs) + len(contracts)} Dokument(e)/Verträge. Bitte zuerst herunterladen "
                                  "und dann mit Löschung der Dokumente bestätigen (Aufbewahrungsfristen beachten).")
+    for c in contracts:
+        db.delete(c)
+    rec = db.get(PersonnelRecord, target.id)
+    if rec:
+        db.delete(rec)
     now = utcnow()
     if docs:
         from .documents import delete_file
@@ -230,13 +294,24 @@ def delete_user(user_id: int, request: Request, delete_documents: bool = False,
     target.password_hash = hash_password(secrets.token_urlsafe(24))
     target.is_active = False
     target.hourly_rate = None
+    target.monthly_salary = None
     target.reset_token_hash = None
     target.reset_expires = None
     target.token_version += 1
     target.departments = []
     target.deleted_at = now
+    from ..models import NfcTag, UserPermission
+    for t in db.scalars(select(NfcTag).where(NfcTag.user_id == target.id)).all():
+        db.delete(t)
+    for up in db.scalars(select(UserPermission).where(UserPermission.user_id == target.id)).all():
+        db.delete(up)
     db.execute(delete(Message).where(Message.user_id == target.id))
     db.execute(delete(Availability).where(Availability.user_id == target.id))
+    # Offene Aufgaben dieser Person werden frei (gehen an die Abteilung bzw. alle); erledigte bleiben für die Statistik (Name anonymisiert)
+    for t in db.scalars(select(Task).where(Task.assignee_id == target.id, Task.status == "open")).all():
+        t.assignee_id = None
+    for t in db.scalars(select(TaskTemplate).where(TaskTemplate.assignee_id == target.id)).all():
+        t.assignee_id = None
     target.is_minor = False
     target.phone = target.job_title = target.hr_note = None
     target.hire_date = target.contract_end = None
@@ -276,6 +351,12 @@ def export_user(user_id: int, request: Request, user: User = Depends(get_current
         "nachrichten": [{"zeit": iso(m.created_at), "text": m.text} for m in db.scalars(
             select(Message).where(Message.user_id == target.id))],
     }
+    rec = db.get(PersonnelRecord, target.id)
+    if rec and rec.data:
+        out["personalfragebogen"] = json.loads(rec.data)
+    out["vertraege"] = [{"art": c.kind, "status": c.status, "beginn": iso(c.start_date), "ende": iso(c.end_date),
+                         "unterschrieben": iso(c.signed_at), "text": c.text}
+                        for c in db.scalars(select(Contract).where(Contract.user_id == target.id))]
     audit(db, user, "user.export", f"user={target.id}", request)
     db.commit()
     return out
@@ -364,3 +445,90 @@ def delete_department(dept_id: int, request: Request, user: User = Depends(requi
     db.delete(d)
     audit(db, user, "department.delete", f"department={dept_id}", request)
     db.commit()
+
+
+# ---------- Rechte pro Person ----------
+class OverridesIn(BaseModel):
+    overrides: dict[str, bool] = {}
+
+
+@router.get("/{user_id}/rechte")
+def get_user_rights(user_id: int, user: User = Depends(require("roles.manage")), db: Session = Depends(get_db)):
+    from ..models import UserPermission
+    target = get_user_or_404(db, user.tenant_id, user_id)
+    role_perms = sorted(ALL_PERMISSIONS) if target.role == "admin" else sorted(db.scalars(select(RolePermission.permission).where(
+        RolePermission.tenant_id == user.tenant_id, RolePermission.role == target.role)).all())
+    ov = {p: a for p, a in db.execute(select(UserPermission.permission, UserPermission.allow).where(
+        UserPermission.user_id == target.id)).all()}
+    return {"user_id": target.id, "role": target.role, "role_permissions": role_perms, "overrides": ov,
+            "effective": sorted(permissions_for(db, target)), "permissions": ALL_PERMISSIONS}
+
+
+@router.put("/{user_id}/rechte")
+def set_user_rights(user_id: int, body: OverridesIn, request: Request, user: User = Depends(require("roles.manage")),
+                    db: Session = Depends(get_db)):
+    from ..models import UserPermission
+    target = get_user_or_404(db, user.tenant_id, user_id)
+    if target.role == "admin":
+        raise HTTPException(422, "Administratoren haben immer alle Rechte")
+    unknown = set(body.overrides) - set(ALL_PERMISSIONS)
+    if unknown:
+        raise HTTPException(422, f"Unbekannte Berechtigungen: {', '.join(sorted(unknown))}")
+    if user.role != "admin":
+        own = permissions_for(db, user)
+        extra = {p for p, a in body.overrides.items() if a and p not in own}
+        if extra:
+            raise HTTPException(403, f"Sie dürfen nur Rechte vergeben, die Sie selbst haben ({', '.join(sorted(extra))})")
+        if target.id == user.id:
+            raise HTTPException(403, "Eigene Rechte kann nur ein Administrator ändern")
+    db.execute(delete(UserPermission).where(UserPermission.user_id == target.id))
+    for p, allow in sorted(body.overrides.items()):
+        db.add(UserPermission(user_id=target.id, tenant_id=user.tenant_id, permission=p, allow=bool(allow)))
+    audit(db, user, "user.rights", f"user={target.id} " + ",".join(f"{'+' if a else '-'}{p}" for p, a in sorted(body.overrides.items()))[:380], request)
+    db.commit()
+    changed(user.tenant_id, "users")
+    return get_user_rights(target.id, user, db)
+
+
+# ---------- Willkommensschreiben ----------
+class WelcomeIn(BaseModel):
+    start_password: Optional[str] = None
+    pin: Optional[str] = None
+    bring: list[str] = []          # „Bitte mitbringen“ – im Assistenten angeklickt
+
+
+def welcome_text(db: Session, sender: User, target: User, pw: Optional[str], pin: Optional[str],
+                 bring: Optional[list[str]] = None) -> tuple[str, str]:
+    from ..config import settings as cfg
+    from ..models import Setting, Tenant
+    company = db.scalar(select(Setting.value).where(Setting.tenant_id == sender.tenant_id, Setting.key == "company_name")) \
+        or (db.get(Tenant, sender.tenant_id).name if db.get(Tenant, sender.tenant_id) else "unserem Studio")
+    first = target.name.split(" ")[0]
+    lines = [f"Hallo {first},", "",
+             f"herzlich willkommen im Team von {company}! In unserer App findest du ab sofort deinen Dienstplan, "
+             "deine Arbeitszeiten und deine Urlaubsanträge.", "",
+             "So meldest du dich an:",
+             f"1. Öffne {cfg.app_url} – am Handy im Browser öffnen und „Zum Startbildschirm hinzufügen“.",
+             f"2. E-Mail: {target.email}"]
+    if pw:
+        lines.append(f"   Startpasswort: {pw}")
+    lines += ["3. Beim ersten Anmelden legst du ein eigenes Passwort fest.", ""]
+    lines.append("Stempeln im Studio: mit deinem NFC-Band am Terminal" + (f" – oder ohne Band: Namen antippen und PIN {pin} eingeben." if pin else "") + " Unterwegs geht es auch in der App.")
+    items = [b.strip()[:200] for b in (bring or []) if b and b.strip()][:20]
+    if items:
+        lines += ["", "Bitte bring zu deinem ersten Arbeitstag mit:"] + [f"  • {b}" for b in items]
+    lines += ["", "Bei Fragen melde dich gern bei mir.", "", "Viele Grüße", sender.name, company]
+    return f"Willkommen bei {company} – deine Zugangsdaten", "\n".join(lines)
+
+
+@router.post("/{user_id}/willkommen")
+def send_welcome(user_id: int, body: WelcomeIn, request: Request, user: User = Depends(require("users.manage")),
+                 db: Session = Depends(get_db)):
+    """Willkommens-E-Mail mit Zugangsdaten. Startpasswort/PIN kommen vom Assistenten (sie werden nicht gespeichert)."""
+    from ..services.mailer import load_config, send_mail_detail
+    target = get_user_or_404(db, user.tenant_id, user_id)
+    subject, text = welcome_text(db, user, target, body.start_password, body.pin, body.bring)
+    ok, msg = send_mail_detail(target.email, subject, text, load_config(user.tenant_id))
+    audit(db, user, "user.welcome_mail", f"user={target.id} {'gesendet' if ok else 'fehlgeschlagen'}", request)
+    db.commit()
+    return {"ok": ok, "message": f"Willkommens-E-Mail an {target.email} gesendet." if ok else msg}

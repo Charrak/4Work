@@ -60,18 +60,22 @@ class UserOut(ORM):
     is_active: bool
     is_locked: bool
     hourly_rate: Optional[float]
+    monthly_salary: Optional[float] = None
     vacation_days: int
     weekly_hours: Optional[float] = None
     is_minor: bool = False
     is_minijob: bool = False
+    is_casual: bool = False
     minijob_limit: Optional[float] = None
     work_days: str
     department_ids: list[int]
+    supervisor_id: Optional[int] = None
     version: int
 
 
 class MeOut(UserOut):
     permissions: list[str]
+    must_change_password: bool = False
 
 
 # ---------- Benutzer ----------
@@ -81,15 +85,18 @@ class UserCreate(BaseModel):
     password: Password
     role: Role = "benutzer"
     hourly_rate: Optional[float] = Field(default=None, ge=0, le=10000)
+    monthly_salary: Optional[float] = Field(default=None, ge=0, le=100000)
     vacation_days: int = Field(default=30, ge=0, le=365)
     work_days: WorkDays = "12345"
     weekly_hours: Optional[float] = Field(default=None, gt=0, le=60)
     is_minor: bool = False
     is_minijob: bool = False
+    is_casual: bool = False
     minijob_limit: Optional[float] = Field(default=None, gt=0, le=5000)
     rate_valid_from: Optional[date] = None
     ignore_warnings: bool = False
     department_ids: list[int] = []
+    supervisor_id: Optional[int] = None
 
 
 class UserUpdate(BaseModel):
@@ -99,15 +106,18 @@ class UserUpdate(BaseModel):
     role: Optional[Role] = None
     is_active: Optional[bool] = None
     hourly_rate: Optional[float] = Field(default=None, ge=0, le=10000)
+    monthly_salary: Optional[float] = Field(default=None, ge=0, le=100000)   # 0 = zurück zu Stundenlohn
     vacation_days: Optional[int] = Field(default=None, ge=0, le=365)
     work_days: Optional[WorkDays] = None
     weekly_hours: Optional[float] = Field(default=None, gt=0, le=60)
     is_minor: Optional[bool] = None
     is_minijob: Optional[bool] = None
+    is_casual: Optional[bool] = None
     minijob_limit: Optional[float] = Field(default=None, gt=0, le=5000)
     rate_valid_from: Optional[date] = None
     ignore_warnings: bool = False
     department_ids: Optional[list[int]] = None
+    supervisor_id: Optional[int] = None   # 0 oder null = keine/r
 
 
 class SetPassword(BaseModel):
@@ -171,6 +181,7 @@ class ShiftOut(BaseModel):
     claim_requires_approval: bool
     break_minutes: int
     pending_claims: int
+    change_pending: bool = False
     version: int
 
 
@@ -253,6 +264,9 @@ class LeaveOut(BaseModel):
     note: str
     status: str
     decision_comment: str
+    released_shifts: int = 0
+    approver_id: Optional[int] = None
+    approver_name: Optional[str] = None
 
 
 class LeaveBalance(BaseModel):
@@ -277,6 +291,7 @@ class TimeEntryUpdate(BaseModel):
     clock_out: Optional[UTCDateTime] = None
     note: Optional[str] = Field(default=None, max_length=500)
     approved: Optional[bool] = None
+    break_minutes: Optional[int] = Field(default=None, ge=0, le=600)
 
 
 class TimeEntryOut(BaseModel):
@@ -289,6 +304,12 @@ class TimeEntryOut(BaseModel):
     minutes: Optional[int]
     approved: bool
     note: str
+    break_start: Optional[UTCDateTime] = None
+    break_taken_min: Optional[int] = None
+    orig_clock_in: Optional[UTCDateTime] = None
+    orig_clock_out: Optional[UTCDateTime] = None
+    edited_at: Optional[UTCDateTime] = None
+    edited_by: Optional[str] = None
 
 
 # ---------- Sonstiges ----------
@@ -320,6 +341,7 @@ class AbsenceOut(BaseModel):
     start_date: date
     end_date: date
     kind: str   # für Kollegen ohne Genehmigungsrecht immer "absent" (Datenschutz)
+    leave_id: Optional[int] = None
 
 
 # ---------- Schichtvorlagen ----------
@@ -370,7 +392,9 @@ class CompanyOut(BaseModel):
 
 
 class AvailabilityIn(BaseModel):
-    weekday: int = Field(ge=0, le=6)
+    """weekday = wöchentlich wiederkehrend; on_date = nur dieser eine Tag (weekday wird daraus abgeleitet)."""
+    weekday: Optional[int] = Field(default=None, ge=0, le=6)
+    on_date: Optional[date] = None
     start_time: str = "00:00"
     end_time: str = "23:59"
     note: str = Field(default="", max_length=200)
@@ -382,6 +406,10 @@ class AvailabilityIn(BaseModel):
                 raise ValueError("Uhrzeit im Format HH:MM angeben")
         if self.end_time <= self.start_time:
             raise ValueError("Das Ende muss nach dem Beginn liegen")
+        if self.on_date is not None:
+            self.weekday = self.on_date.weekday()
+        elif self.weekday is None:
+            raise ValueError("Wochentag oder Datum angeben")
         return self
 
 
@@ -392,9 +420,171 @@ class AvailabilityListIn(BaseModel):
 class AvailabilityOut(AvailabilityIn):
     id: int
     user_id: int
+    weekday: int
 
 
 class WageOut(ORM):
     id: int
     hourly_rate: float
+    monthly_salary: Optional[float] = None
     valid_from: date
+
+
+# ---------- Aufgaben ----------
+def _clean_items(v: list[str]) -> list[str]:
+    out = [x.strip() for x in v if x and x.strip()]
+    if any(len(x) > 200 for x in out):
+        raise ValueError("Ein Punkt darf höchstens 200 Zeichen lang sein")
+    return out
+
+
+class TaskIn(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=2000)
+    department_id: Optional[int] = None
+    assignee_id: Optional[int] = None
+    due_at: Optional[UTCDateTime] = None
+    priority: int = Field(default=1, ge=0, le=2)
+    items: list[str] = Field(default_factory=list, max_length=30)
+    require_comment: bool = False
+
+    @field_validator("items")
+    @classmethod
+    def _items(cls, v):
+        return _clean_items(v)
+
+    @field_validator("title")
+    @classmethod
+    def _title(cls, v):
+        v = v.strip()
+        if not v:
+            raise ValueError("Titel fehlt")
+        return v
+
+
+class TaskUpdate(TaskIn):
+    version: int
+
+
+class CompleteIn(BaseModel):
+    comment: str = Field(default="", max_length=500)
+
+
+class ItemToggleIn(BaseModel):
+    done: bool
+
+
+class TaskItemOut(BaseModel):
+    text: str
+    done: bool
+    by_name: Optional[str] = None
+    at: Optional[UTCDateTime] = None
+
+
+class TaskOut(BaseModel):
+    id: int
+    title: str
+    description: str
+    department_id: Optional[int]
+    department_name: Optional[str]
+    assignee_id: Optional[int]
+    assignee_name: Optional[str]
+    due_at: Optional[UTCDateTime]
+    priority: int
+    items: list[TaskItemOut]
+    require_comment: bool
+    status: str
+    completed_at: Optional[UTCDateTime]
+    completed_by: Optional[int]
+    completed_by_name: Optional[str]
+    completion_comment: str
+    template_id: Optional[int]
+    created_by: Optional[int]
+    created_by_name: Optional[str]
+    overdue: bool
+    can_complete: bool
+    can_edit: bool
+    version: int
+
+
+class TaskTemplateIn(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=2000)
+    department_id: Optional[int] = None
+    assignee_id: Optional[int] = None
+    weekdays: str = "01234"
+    due_time: str = "18:00"
+    items: list[str] = Field(default_factory=list, max_length=30)
+    require_comment: bool = False
+    priority: int = Field(default=1, ge=0, le=2)
+    active: bool = True
+
+    @field_validator("items")
+    @classmethod
+    def _items(cls, v):
+        return _clean_items(v)
+
+    @field_validator("weekdays")
+    @classmethod
+    def _wd(cls, v):
+        if not re.fullmatch(r"[0-6]{1,7}", v) or len(set(v)) != len(v):
+            raise ValueError("Wochentage als Ziffern 0 (Montag) bis 6 (Sonntag) angeben")
+        return "".join(sorted(v))
+
+    @field_validator("due_time")
+    @classmethod
+    def _hhmm(cls, v: str) -> str:
+        if not _HHMM.match(v):
+            raise ValueError("Uhrzeit im Format HH:MM angeben")
+        return v
+
+
+class TaskTemplateOut(TaskTemplateIn):
+    id: int
+    last_generated: Optional[date] = None
+
+
+_HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+class AutoplanSlotIn(BaseModel):
+    """Bedarf: an diesen Wochentagen (0 = Mo … 6 = So) werden `count` Personen für die Zeit benötigt."""
+    weekdays: list[int] = Field(min_length=1, max_length=7)
+    template_id: Optional[int] = None
+    start_time: Optional[str] = None
+    end_time: Optional[str] = None
+    break_minutes: int = Field(default=0, ge=0, le=240)
+    count: int = Field(default=1, ge=1, le=20)
+    note: str = Field(default="", max_length=500)
+
+    @model_validator(mode="after")
+    def _check(self):
+        if any(d < 0 or d > 6 for d in self.weekdays):
+            raise ValueError("Wochentage müssen 0 (Montag) bis 6 (Sonntag) sein")
+        self.weekdays = sorted(set(self.weekdays))
+        if not self.template_id:
+            if not (self.start_time and self.end_time and _HHMM.match(self.start_time) and _HHMM.match(self.end_time)):
+                raise ValueError("Bitte eine Schichtvorlage oder Beginn und Ende (HH:MM) angeben")
+            if self.start_time == self.end_time:
+                raise ValueError("Beginn und Ende dürfen nicht gleich sein")
+        return self
+
+
+class AutoplanIn(BaseModel):
+    department_id: int
+    start: date
+    end: date
+    slots: list[AutoplanSlotIn] = Field(min_length=1, max_length=20)
+    apply: bool = False                 # false = nur Vorschau
+    create_open: bool = False           # nicht besetzbare Schichten als offene Schichten anlegen (zum Übernehmen)
+    overtime_pct: float = Field(default=0.0, ge=0, le=25)
+    respect_work_days: bool = True      # nur an den Arbeitstagen laut Vertrag einteilen
+    user_ids: Optional[list[int]] = Field(default=None, max_length=200)
+
+    @model_validator(mode="after")
+    def _check(self):
+        if self.end < self.start:
+            raise ValueError("Das Ende muss nach dem Beginn liegen")
+        if (self.end - self.start).days > 62:
+            raise ValueError("Der Zeitraum darf höchstens 63 Tage umfassen")
+        return self

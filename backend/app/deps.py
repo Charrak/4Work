@@ -38,7 +38,13 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
         header = request.headers.get("x-csrf-token")
         if not header or not hmac.compare_digest(header, request.cookies.get("csrf_token") or ""):
             raise HTTPException(403, "CSRF-Prüfung fehlgeschlagen")
+    # Nach der Erstanmeldung (oder wenn die Leitung das Passwort gesetzt hat) erst das Passwort ändern
+    if user.must_change_password and not request.url.path.startswith(PW_CHANGE_ALLOWED):
+        raise HTTPException(403, "Bitte zuerst ein eigenes Passwort festlegen")
     return user
+
+
+PW_CHANGE_ALLOWED = ("/api/auth/", "/api/design", "/api/branding")
 
 
 def require(permission: str):
