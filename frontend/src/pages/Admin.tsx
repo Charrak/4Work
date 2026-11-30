@@ -13,8 +13,9 @@ import { FeiertagListe, InvitesCard, MailCard, NfcModal, RightsModal, TerminalCa
 import { BUNDESLAENDER } from "../types";
 import { AuditTab, LogsTab } from "./Protokolle";
 import { LoeschfristenCard, SicherheitCard } from "./Datenschutz";
+import HantiSettings from "./HantiSettings";
 
-type Tab = "datenschutz" | "users" | "roles" | "depts" | "templates" | "vertraege" | "settings" | "system" | "audit" | "logs" | "backups";
+type Tab = "hanti" | "datenschutz" | "users" | "roles" | "depts" | "templates" | "vertraege" | "settings" | "system" | "audit" | "logs" | "backups";
 
 export default function Admin() {
   const { can } = useAuth();
@@ -29,6 +30,7 @@ export default function Admin() {
     { id: "audit", label: "Protokoll", show: can("admin.audit") },
     { id: "logs", label: "Fehlerprotokoll", show: can("admin.audit") },
     { id: "backups", label: "Backups", show: can("admin.backup") },
+    { id: "hanti", label: "Hanti", show: can("settings.manage") },
     { id: "datenschutz", label: "Datenschutz", show: can("admin.audit") || can("settings.manage") },
   ];
   const visible = tabs.filter((t) => t.show);
@@ -49,6 +51,7 @@ export default function Admin() {
       {tab === "audit" && <AuditTab />}
       {tab === "logs" && <LogsTab />}
       {tab === "backups" && <Backups />}
+      {tab === "hanti" && <HantiSettings />}
       {tab === "datenschutz" && <>{can("admin.audit") && <SicherheitCard />}{can("settings.manage") && <LoeschfristenCard />}</>}
     </>
   );

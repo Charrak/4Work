@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { get, post } from "./api";
 import { fmtDay, fmtTime } from "./dates";
 import { useLive } from "./live";
+import { FREQ, greetingFor, sayFrom, type HantiConfig } from "./hantiTexte";
 import { useAuth } from "./context";
 
 /** „Hanti“ – kleine animierte Hantel als Hilfe. Eigene Zeichnung in den Logo-Farben.
@@ -116,20 +117,10 @@ const IDLE_ACTIONS: { mood: Mood; ms: number; say?: string[] }[] = [
   { mood: "wave", ms: 1400 },
 ];
 const CLICK_SAY = ["Hihi, das kitzelt! 😆", "Wie kann ich helfen?", "Da bin ich! 👋", "Frag mich ruhig!"];
-const PUSH = ["Du schaffst das! 💪", "Ich glaub an dich! ✨", "Schritt für Schritt – los geht’s! 🚀", "Gemeinsam sind wir stark! 💚", "Das wird super! ⭐"];
-const CHEER = ["Super gemacht! ✅", "Klasse, erledigt! 🎉", "Stark! Weiter so! 💪", "Wieder eins geschafft! 🙌", "Du rockst das! 🤘"];
 const pick = <T,>(a: T[]): T => a[Math.floor(Math.random() * a.length)];
 const SLEEP_AFTER = 90_000;
 const ANIM_KEY = "hanti_anim";
 
-function greeting(first: string): string {
-  const h = new Date().getHours();
-  if (h < 5) return `Noch wach, ${first}? 🌙`;
-  if (h < 11) return `Guten Morgen, ${first}! ☀️`;
-  if (h < 14) return `Mahlzeit, ${first}! 🥗`;
-  if (h < 18) return `Hallo ${first}! 💚`;
-  return `Guten Abend, ${first}! 🌆`;
-}
 
 function dueText(iso: string | null): string {
   if (!iso) return "";
@@ -140,6 +131,27 @@ function dueText(iso: string | null): string {
   if (sameDay) return `– bis heute ${fmtTime(iso)} Uhr`;
   if (tomorrow) return `– bis morgen ${fmtTime(iso)} Uhr`;
   return `– bis ${fmtDay(d)}`;
+}
+
+/** Studio-Bildschirm: Hanti trainiert im Wechsel (stemmen, Muckis, hüpfen, tanzen …) und sagt ab und zu etwas. */
+export function HantiTrainer({ size = 150, texts }: { size?: number; texts: string[] }) {
+  const PROGRAM: Mood[] = ["lift", "lift", "flex", "hop", "stretch", "dance", "lift", "spin", "flex", "wave"];
+  const [i, setI] = useState(0);
+  const [say, setSay] = useState<string | null>(null);
+  useEffect(() => {
+    const iv = window.setInterval(() => setI((x) => x + 1), 2600);
+    return () => clearInterval(iv);
+  }, []);
+  useEffect(() => {
+    if (i % 4 === 1 && texts.length) setSay(texts[Math.floor(Math.random() * texts.length)]);
+    if (i % 4 === 3) setSay(null);
+  }, [i, texts]);
+  return (
+    <div className="hanti-trainer">
+      {say && <div className="buddy-say trainer-say" role="status">{say}</div>}
+      <Hanti key={i} size={size} mood={PROGRAM[i % PROGRAM.length]} />
+    </div>
+  );
 }
 
 /** Ein kluger Satz zur aktuellen Lage (nächste Schicht, überfällige Aufgaben, Freigaben). */
@@ -158,14 +170,17 @@ function smartLine(l: Lage | null): string | null {
   return null;
 }
 
-function taskMessage(t: Lage["new_tasks"][number]): string {
+function taskMessage(t: Lage["new_tasks"][number], cfg: HantiConfig | null, first: string): string {
   const von = t.from ? ` von ${t.from}` : "";
-  const extra = t.priority >= 2 ? "Ist wichtig – danke, dass du dich kümmerst! ⭐" : pick(PUSH);
+  const extra = t.priority >= 2 ? "Ist wichtig – danke, dass du dich kümmerst! ⭐" : sayFrom(cfg, "motivation", first);
   return `📋 Neue Aufgabe${von}: „${t.title}“ ${dueText(t.due_at)}${t.note ? `\n💬 „${t.note}“` : ""}\n${extra}`;
 }
 
 /** Steuert Hantis Leben: Zufallsaktionen, Augen folgen der Maus, Einschlafen bei Ruhe, Sprechblasen, Lage. */
 function useHantiLife(first: string, paused: boolean, animOn: boolean) {
+  const [cfg, setCfg] = useState<HantiConfig | null>(null);
+  const cfgRef = useRef<HantiConfig | null>(null);
+  cfgRef.current = cfg;
   const [mood, setMood] = useState<Mood>("wave");
   const [say, setSay] = useState<Say>(null);
   const [look, setLook] = useState<[number, number]>([0, 0]);
@@ -194,13 +209,14 @@ function useHantiLife(first: string, paused: boolean, animOn: boolean) {
       const l = await get<Lage>("/hanti/lage");
       setLage(l);
       const t = l.new_tasks[0];
-      if (t && !sayRef.current?.task) { act("hop", 1300); speak({ text: taskMessage(t), task: t }); }   // bleibt, bis bestätigt
+      if (t && !sayRef.current?.task) { act("hop", 1300); speak({ text: taskMessage(t, cfgRef.current, first), task: t }); }   // bleibt, bis bestätigt
     } catch { /* offline o. ä. – Hanti schweigt dann einfach */ }
   };
 
   useEffect(() => {
     if (!moving) { moodRef.current = "idle"; setMood("idle"); }
-    act("wave", 2400, greeting(first));
+    get<HantiConfig>("/hanti/einstellungen").then((c) => { setCfg(c); act("wave", 2400, greetingFor(c, first)); })
+      .catch(() => act("wave", 2400, greetingFor(null, first)));
     refresh();
     const iv = window.setInterval(refresh, 120_000);
     return () => { clearInterval(iv); timers.current.forEach(clearTimeout); timers.current = []; };
@@ -213,7 +229,7 @@ function useHantiLife(first: string, paused: boolean, animOn: boolean) {
     const on = (e: Event) => {
       const d = (e as CustomEvent).detail ?? {};
       const rest = typeof d.open === "number" && d.open > 0 ? ` Noch ${d.open} offen.` : typeof d.open === "number" ? " Alles erledigt! 🏁" : "";
-      act("love", 1500, `${pick(CHEER)}${rest}`);
+      act("love", 1500, `${sayFrom(cfgRef.current, "jubel", first)}${rest}`);
       later(refresh, 1500);
     };
     window.addEventListener("hanti-cheer", on);
@@ -226,8 +242,11 @@ function useHantiLife(first: string, paused: boolean, animOn: boolean) {
     if (paused) return;
     let t: number;
     let n = 0;
+    const fq = FREQ[cfgRef.current?.haeufigkeit ?? "normal"];
     const tick = () => {
       n++;
+      const f = FREQ[cfgRef.current?.haeufigkeit ?? "normal"];
+      if (!f) { t = window.setTimeout(tick, 30000); return; }
       const idleFor = Date.now() - lastActive.current;
       if (moving && idleFor > SLEEP_AFTER) {
         if (moodRef.current !== "sleep") { moodRef.current = "sleep"; setMood("sleep"); if (!sayRef.current?.task) speak(null); }
@@ -236,12 +255,15 @@ function useHantiLife(first: string, paused: boolean, animOn: boolean) {
         if (smart) act("look", 2200, smart);
         else if (moving && moodRef.current === "idle") {
           const a = pick(IDLE_ACTIONS);
-          act(a.mood, a.ms, a.say && Math.random() < 0.3 ? pick(a.say) : undefined);
+          const r = Math.random();
+          act(a.mood, a.ms, r < f.say ? (a.say && r < f.say / 2 ? pick(a.say) : sayFrom(cfgRef.current, "zwischendurch", first)) : undefined);
+        } else if (!moving && Math.random() < f.say / 2) {
+          act("idle", 0, sayFrom(cfgRef.current, "zwischendurch", first));
         }
       }
-      t = window.setTimeout(tick, 7000 + Math.random() * 9000);
+      t = window.setTimeout(tick, f.min + Math.random() * f.spread);
     };
-    t = window.setTimeout(tick, 6000);
+    t = window.setTimeout(tick, fq ? 6000 : 30000);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paused, moving]);

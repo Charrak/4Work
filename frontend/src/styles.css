@@ -1165,3 +1165,21 @@ pre { background: var(--surface2); border: 1px solid var(--border); border-radiu
 .brk-add.need { border-color: #d97706; color: #b45309; background: #fff7ed; font-weight: 600; }
 .brk-hint { font-size: .8rem; color: #b45309; }
 @media (max-width: 560px) { .brk-line { padding-left: 1.9rem; } }
+
+/* Hanti trainiert im Studio */
+.hanti-trainer { position: relative; display: grid; place-items: center; }
+.trainer-say { position: absolute; bottom: calc(100% + .4rem); left: 50%; transform: translateX(-50%); white-space: nowrap; max-width: none; margin: 0; font-size: 1.05rem; z-index: 2; animation: say-in .3s cubic-bezier(.2, .9, .3, 1.3); }
+.trainer-say::after { right: auto; left: calc(50% - 6px); }
+.term-hanti { display: flex; align-items: center; gap: .8rem; justify-content: center; margin: .3rem 0 .6rem; }
+.term-hanti .buddy-say { margin: 0; font-size: 1.1rem; }
+.term-hanti .buddy-say::after { display: none; }
+/* Verwaltung → Hanti */
+.hanti-set-head { display: flex; gap: 1.2rem; align-items: flex-start; flex-wrap: wrap; }
+.hanti-set-preview { position: relative; width: 210px; min-height: 150px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: .4rem; }
+.hanti-set-preview .buddy-say { margin: 0; max-width: 210px; }
+.hanti-list { border-bottom: 1px solid var(--border); padding: .6rem 0; }
+.hanti-list summary { cursor: pointer; }
+.hanti-list textarea { width: 100%; margin: .3rem 0; }
+.hanti-defaults { display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; margin-bottom: .3rem; }
+.hanti-defaults .chip { font-size: .8rem; }
+.hanti-task { border: 1px solid var(--border); border-radius: 12px; padding: .6rem .8rem; margin-bottom: .6rem; }

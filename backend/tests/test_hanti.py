@@ -31,3 +31,19 @@ def test_hanti_lage_fuer_planer(world):
     planer = world["new_client"]("planer@test.de")
     lage = planer.get("/api/hanti/lage").json()
     assert {"leave_to_decide", "swaps_to_decide", "next_shift", "clocked_in", "done_today"} <= set(lage)
+
+
+def test_hanti_einstellungen(world):
+    admin = world["admin"]
+    anna = world["new_client"]("anna@test.de")
+    assert anna.get("/api/hanti/einstellungen").json()["haeufigkeit"] == "normal"
+    body = {"motivation": ["Du rockst das, {name}!", "  "], "studio": ["Heute ist Beintag! 🦵"],
+            "aufgaben": [{"titel": "Geräte desinfizieren", "checkliste": ["Laufbänder", "Hanteln", ""], "prioritaet": 2}],
+            "haeufigkeit": "selten", "nur_eigene": False}
+    assert anna.put("/api/hanti/einstellungen", json=body).status_code == 403
+    r = admin.put("/api/hanti/einstellungen", json=body)
+    assert r.status_code == 200, r.text
+    cfg = anna.get("/api/hanti/einstellungen").json()
+    assert cfg["motivation"] == ["Du rockst das, {name}!"] and cfg["haeufigkeit"] == "selten"
+    assert cfg["aufgaben"][0]["checkliste"] == ["Laufbänder", "Hanteln"]
+    assert admin.put("/api/hanti/einstellungen", json={**body, "haeufigkeit": "dauernd"}).status_code == 422
