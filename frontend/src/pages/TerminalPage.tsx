@@ -40,6 +40,8 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
 export default function TerminalPage() {
   const [sp] = useSearchParams();
   PREVIEW = sp.get("vorschau") === "1" && !localStorage.getItem(KEY);
+  const [focused, setFocused] = useState(() => document.hasFocus());
+  const [raw, setRaw] = useState<{ v: string; at: number } | null>(null);
   const [info, setInfo] = useState<{ name: string; company: string; hanti?: Partial<HantiConfig> } | null>(null);
   const [setupError, setSetupError] = useState<string | null>(null);
   const [now, setNow] = useState(new Date());
@@ -104,18 +106,35 @@ export default function TerminalPage() {
   // PIN-Eingabe nach 40 s ohne Aktivität schließen
   useEffect(() => { if (!pinMode) return; const t = setTimeout(() => setPinMode(null), 40000); return () => clearTimeout(t); }, [pinMode, pin]);
 
-  // USB-Lesegerät: Zeichen kommen sehr schnell hintereinander und enden mit Enter
+  // USB-Lesegerät (Tastatur-Modus): Zeichen kommen sehr schnell hintereinander, meist mit Enter (manchmal Tab oder gar nichts) am Ende.
+  // Ziffern/Buchstaben werden über die Taste (e.code) gelesen – so stört weder Tastatur-Layout noch ausgeschaltetes NumLock.
   useEffect(() => {
+    let idle = 0;
+    const submit = () => { const v = buf.current; buf.current = ""; if (v.length >= 4) { setRaw({ v, at: Date.now() }); tap(v); } };
+    const charOf = (e: KeyboardEvent): string | null => {
+      const c = e.code || "";
+      if (/^Digit\d$/.test(c)) return c.slice(5);
+      if (/^Numpad\d$/.test(c)) return c.slice(6);
+      if (/^Key[A-Z]$/.test(c)) return c.slice(3);
+      return e.key.length === 1 && /[0-9a-z:]/i.test(e.key) ? e.key : null;
+    };
     const onKey = (e: KeyboardEvent) => {
+      if ((document.activeElement as HTMLElement | null)?.closest?.(".pinpad")) return;
       const t = Date.now();
       if (t - lastKey.current > 300) buf.current = "";
       lastKey.current = t;
-      if ((document.activeElement as HTMLElement | null)?.closest?.(".pinpad")) return;
-      if (e.key === "Enter") { const v = buf.current; buf.current = ""; if (v.length >= 4) tap(v); return; }
-      if (e.key.length === 1) buf.current += e.key;
+      clearTimeout(idle);
+      if (e.key === "Enter" || e.code === "NumpadEnter" || e.key === "Tab") { if (buf.current) e.preventDefault(); submit(); return; }
+      const ch = charOf(e);
+      if (ch) buf.current += ch;
+      // Leser ohne Abschlusstaste: nach kurzer Pause automatisch abschicken
+      if (buf.current.length >= 6) idle = window.setTimeout(submit, 180);
     };
+    const onFocus = () => setFocused(document.hasFocus());
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("focus", onFocus); window.addEventListener("blur", onFocus);
+    const iv = window.setInterval(onFocus, 1500);
+    return () => { window.removeEventListener("keydown", onKey); window.removeEventListener("focus", onFocus); window.removeEventListener("blur", onFocus); clearInterval(iv); clearTimeout(idle); };
   }, []);
 
   const startNfc = async () => {
@@ -123,7 +142,8 @@ export default function TerminalPage() {
       const R = (window as any).NDEFReader;
       const r = new R();
       await r.scan();
-      r.onreading = (ev: any) => tap(String(ev.serialNumber || ""));
+      r.onreading = (ev: any) => { const v = String(ev.serialNumber || ""); setRaw({ v, at: Date.now() }); tap(v); };
+      r.onreadingerror = () => setRes({ action: "error", message: "Das Band konnte nicht gelesen werden – bitte ruhig an die Rückseite halten oder den USB-Leser nutzen.", error: true });
       setNfcOn(true);
     } catch (e) { setRes({ action: "error", message: `NFC am Gerät nicht verfügbar: ${(e as Error).message}`, error: true }); }
   };
@@ -180,6 +200,8 @@ export default function TerminalPage() {
           {webNfc && !nfcOn && <button className="btn primary" onClick={startNfc}>📳 NFC dieses Geräts verwenden</button>}
           {nfcOn && <p className="muted">NFC ist aktiv – Band an die Rückseite des Tablets halten.</p>}
           <button className="btn term-nopin" onClick={openPin}>🔢 Ohne Band: mit Name + PIN</button>
+          {!focused && <button className="term-focus" onClick={() => window.focus()}>👆 Einmal hier auf den Bildschirm tippen – sonst kommt das Band vom USB-Lesegerät nicht an</button>}
+          {raw && Date.now() - raw.at < 60000 && <p className="term-raw muted small">Zuletzt gelesen: {raw.v}</p>}
         </main>
       ) : (
         <main className="term-result" aria-live="assertive">
