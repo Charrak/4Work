@@ -37,7 +37,7 @@ def _set_cookies(response: Response, user: User) -> None:
 
 def _me(db: Session, user: User) -> MeOut:
     data = UserOut.model_validate(user).model_dump()
-    return MeOut(**data, permissions=sorted(permissions_for(db, user)))
+    return MeOut(**data, permissions=sorted(permissions_for(db, user)), must_change_password=bool(user.must_change_password))
 
 
 @router.get("/setup-status")
@@ -110,7 +110,10 @@ def change_password(body: PasswordChange, request: Request, response: Response,
                     user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if not verify_password(user.password_hash, body.current_password):
         raise HTTPException(400, "Das aktuelle Passwort ist falsch")
+    if verify_password(user.password_hash, body.new_password):
+        raise HTTPException(400, "Das neue Passwort muss sich vom bisherigen unterscheiden")
     user.password_hash = hash_password(body.new_password)
+    user.must_change_password = False
     user.token_version += 1  # beendet alle anderen Sitzungen
     audit(db, user, "auth.password_change", "", request)
     db.commit()

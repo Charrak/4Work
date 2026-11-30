@@ -19,7 +19,8 @@ def _net(s: Shift) -> float:
 
 
 def shift_warnings(db, tenant_id: int, user_id: int, start: datetime, end: datetime,
-                   exclude_id: Optional[int] = None, break_minutes: int = 0) -> list[str]:
+                   exclude_id: Optional[int] = None, break_minutes: int = 0,
+                   show_notes: bool = False) -> list[str]:
     from ..models import User
     from .limits import get_limit
     person = db.get(User, user_id)
@@ -65,7 +66,7 @@ def shift_warnings(db, tenant_id: int, user_id: int, start: datetime, end: datet
     if week_total > max_week + 1e-9:
         out.append(f"Mehr als {max_week:g} Wochenstunden (Woche ab {week_start:%d.%m.}: {week_total:.1f} h)")
     else:
-        contract = db.scalar(select(User.weekly_hours).where(User.id == user_id))
+        contract = None if (person and person.is_casual) else db.scalar(select(User.weekly_hours).where(User.id == user_id))
         if contract and week_total > contract + 1e-9:
             out.append(f"Über den Vertragsstunden ({contract:g} h/Woche): Woche ab {week_start:%d.%m.} = {week_total:.1f} h")
     if minor:
@@ -96,15 +97,32 @@ def shift_warnings(db, tenant_id: int, user_id: int, start: datetime, end: datet
                 money += _net(o) * rt.rate(user_id, lo.date())
         if money > limit + 1e-9:
             out.append(f"Minijob-Grenze: geplanter Verdienst im Monat {m_month:02d}/{m_year} = {money:.2f} € (Grenze {limit:.2f} €, ohne Zuschläge)")
-    # Verfügbarkeit
-    ls, le = to_local(start), to_local(end)
+    # Verfügbarkeit (wöchentlich oder einzelner Tag)
+    rows = db.scalars(select(Availability).where(
+        Availability.tenant_id == tenant_id, Availability.user_id == user_id)).all()
+    out.extend(availability_conflicts(rows, to_local(start), to_local(end), show_notes))
+    return out
+
+
+def availability_conflicts(rows, ls: datetime, le: datetime, show_notes: bool = False) -> list[str]:
+    """Konflikte einer Schicht (lokale Zeit ls–le) mit Nichtverfügbarkeiten (wöchentlich oder einzelner Tag)."""
+    out: list[str] = []
     names = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
-    for a in db.scalars(select(Availability).where(
-            Availability.tenant_id == tenant_id, Availability.user_id == user_id)).all():
-        if ls.weekday() == a.weekday and ls.date() == le.date():
+    for a in rows:
+        if a.on_date is not None:
+            if not (ls.date() <= a.on_date <= le.date()):
+                continue
+            label = f"am {a.on_date.strftime('%d.%m.%Y')}"
+            if ls.date() == le.date():
+                if ls.strftime("%H:%M") < a.end_time and le.strftime("%H:%M") > a.start_time:
+                    out.append(f"Person ist laut Verfügbarkeit {label} {a.start_time}–{a.end_time} nicht verfügbar"
+                               + (f" ({a.note})" if a.note and show_notes else ""))
+            else:
+                out.append(f"Schicht über Mitternacht berührt eine Nichtverfügbarkeit {label}")
+        elif ls.weekday() == a.weekday and ls.date() == le.date():
             if ls.strftime("%H:%M") < a.end_time and le.strftime("%H:%M") > a.start_time:
                 out.append(f"Person ist laut Verfügbarkeit am {names[a.weekday]} {a.start_time}–{a.end_time} nicht verfügbar"
-                           + (f" ({a.note})" if a.note else ""))
+                           + (f" ({a.note})" if a.note and show_notes else ""))
         elif ls.weekday() == a.weekday or le.weekday() == a.weekday:
             out.append(f"Schicht über Mitternacht berührt eine Nichtverfügbarkeit am {names[a.weekday]}")
     return out

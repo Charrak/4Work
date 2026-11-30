@@ -22,7 +22,7 @@ from ..db import get_db
 from ..deps import require
 from ..models import Document, User
 from ..ratelimit import upload_limiter
-from ..services import crypto
+from ..services import crypto, virenscan
 from ..schemas import DocumentOut
 from ..services.audit import audit
 from ..services.common import get_user_or_404, permissions_for
@@ -65,9 +65,21 @@ def _out(d: Document, names: dict[int, str]) -> DocumentOut:
                        created_at=d.created_at)
 
 
+HEALTH_CATEGORIES = {"attest"}   # Gesundheitsdaten (DSGVO Art. 9): nur eigene oder mit Recht „health.view“
+
+
+def _may_see(d: Document, user: User, manage: bool, health: bool) -> bool:
+    if d.user_id == user.id:
+        return True
+    if d.category in HEALTH_CATEGORIES:
+        return manage and health
+    return manage or d.user_id is None
+
+
 def _get(db: Session, user: User, doc_id: int, manage: bool) -> Document:
     d = db.get(Document, doc_id)
-    visible = d and (manage or d.user_id == user.id or d.user_id is None)
+    health = "health.view" in permissions_for(db, user)
+    visible = d and _may_see(d, user, manage, health)
     if not d or d.tenant_id != user.tenant_id or d.deleted_at or not visible:
         raise HTTPException(404, "Dokument nicht gefunden")
     return d
@@ -83,7 +95,9 @@ def list_documents(user_id: Optional[int] = None, user: User = Depends(require("
             q = q.where(Document.user_id == user_id)
     else:
         q = q.where(or_(Document.user_id == user.id, Document.user_id.is_(None)))
-    docs = list(db.scalars(q.order_by(Document.created_at.desc()).limit(500)).all())
+    health = "health.view" in permissions_for(db, user)
+    docs = [d for d in db.scalars(q.order_by(Document.created_at.desc()).limit(500)).all()
+            if _may_see(d, user, manage, health)]
     names = _names(db, docs)
     return [_out(d, names) for d in docs]
 
@@ -105,6 +119,8 @@ async def upload_document(request: Request, filename: str = Query(..., min_lengt
         get_user_or_404(db, user.tenant_id, user_id)
     if category == "attest" and not user_id:
         raise HTTPException(422, "Ein Attest muss einer Person zugeordnet sein")
+    if category in HEALTH_CATEGORIES and user_id != user.id and "health.view" not in permissions_for(db, user):
+        raise HTTPException(403, "Atteste anderer Personen nur mit dem Recht „Gesundheitsdaten sehen“")
 
     name = Path(filename.replace("\\", "/")).name
     ext = Path(name).suffix.lower()
@@ -125,6 +141,7 @@ async def upload_document(request: Request, filename: str = Query(..., min_lengt
     magic = MAGIC.get(ext)
     if magic and bytes(data[:len(magic)]) != magic:
         raise HTTPException(422, "Der Dateiinhalt passt nicht zur Endung")
+    await run_in_threadpool(virenscan.check_upload, bytes(data))
 
     stored = uuid.uuid4().hex
     await run_in_threadpool((storage_dir() / stored).write_bytes, crypto.encrypt_doc(bytes(data)))
@@ -146,7 +163,7 @@ def download_document(doc_id: int, request: Request, user: User = Depends(requir
     path = Path(settings.documents_dir) / d.stored_name
     if not path.is_file():
         raise HTTPException(404, "Die Datei fehlt auf dem Server")
-    audit(db, user, "document.download", f"document={d.id}", request)
+    audit(db, user, "document.download", f"document={d.id} kategorie={d.category} user={d.user_id}", request)
     db.commit()
     try:
         content = crypto.decrypt_doc(path.read_bytes())

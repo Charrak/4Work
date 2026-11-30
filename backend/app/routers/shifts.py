@@ -7,14 +7,14 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import require
-from ..models import Shift, ShiftClaim, SwapRequest, User
+from ..models import Shift, ShiftChangeRequest, ShiftClaim, SwapRequest, User
 from ..schemas import (ClaimDecision, ClaimOut, CopyWeekIn, PublishIn, ShiftCreate, ShiftOut,
                        ShiftUpdate)
 from ..services.audit import audit
 from ..services.rules import shift_warnings
 from ..services.common import (changed, check_assignable, check_version, get_department_or_404,
                                get_user_or_404, has_leave, has_overlap, notify_users, permissions_for)
-from ..utils import UTCDateTime, utcnow
+from ..utils import UTCDateTime, local_tz, to_local, utcnow
 
 router = APIRouter(prefix="/api/shifts", tags=["shifts"])
 
@@ -29,13 +29,15 @@ def _shift_or_404(db: Session, tenant_id: int, shift_id: int) -> Shift:
 def _active_user(db: Session, tenant_id: int, user_id: int) -> User:
     u = get_user_or_404(db, tenant_id, user_id)
     if not u.is_active:
-        raise HTTPException(422, "Dieser Benutzer ist deaktiviert")
+        raise HTTPException(422, "Dieser Mitarbeiter ist deaktiviert")
     return u
 
 
 def _warn(db, user: User, target_id: int, start, end, ignore: bool, exclude_id, break_minutes: int = 0) -> None:
     """Weiche Planungshinweise: 422 mit Liste, außer der Planer bestätigt ausdrücklich."""
-    warnings = shift_warnings(db, user.tenant_id, target_id, start, end, exclude_id, break_minutes)
+    # Begründungstexte der Verfügbarkeit sieht nur, wer die Verfügbarkeit anderer sehen darf
+    show_notes = "availability.manage" in permissions_for(db, user)
+    warnings = shift_warnings(db, user.tenant_id, target_id, start, end, exclude_id, break_minutes, show_notes)
     if warnings and not ignore:
         raise HTTPException(422, detail={"message": "Planungshinweis: " + " ".join(warnings),
                                          "warnings": warnings})
@@ -54,10 +56,14 @@ def _outs(db: Session, tenant_id: int, shifts: list[Shift], manage: bool) -> lis
             ShiftClaim.status == "pending", ShiftClaim.shift_id.in_([s.id for s in shifts]))
             .group_by(ShiftClaim.shift_id)).all()
         pending = {sid: n for sid, n in rows}
+    changes = set()
+    if shifts:
+        changes = set(db.scalars(select(ShiftChangeRequest.shift_id).where(
+            ShiftChangeRequest.status == "pending", ShiftChangeRequest.shift_id.in_([s.id for s in shifts]))).all())
     return [ShiftOut(id=s.id, department_id=s.department_id, user_id=s.user_id,
                      user_name=names.get(s.user_id), start=s.start, end=s.end, note=s.note,
                      published=s.published, claim_requires_approval=s.claim_requires_approval, break_minutes=s.break_minutes,
-                     pending_claims=pending.get(s.id, 0), version=s.version) for s in shifts]
+                     pending_claims=pending.get(s.id, 0), change_pending=s.id in changes, version=s.version) for s in shifts]
 
 
 @router.get("", response_model=list[ShiftOut])
@@ -128,12 +134,12 @@ def update_shift(shift_id: int, body: ShiftUpdate, request: Request,
     if s.published:
         if new_user != old_user:
             notify_users(db, user.tenant_id, [old_user], "Schicht entfernt",
-                         f"Deine Schicht am {s.start:%d.%m.%Y} wurde einer anderen Person zugeteilt.")
+                         f"Deine Schicht am {to_local(s.start):%d.%m.%Y} wurde einer anderen Person zugeteilt.")
             notify_users(db, user.tenant_id, [new_user], "Neue Schicht",
-                         f"Du wurdest für {s.start:%d.%m.%Y %H:%M} eingeteilt.")
+                         f"Du wurdest für {to_local(s.start):%d.%m.%Y %H:%M} Uhr eingeteilt.")
         elif time_changed and new_user:
             notify_users(db, user.tenant_id, [new_user], "Schicht geändert",
-                         f"Deine Schicht am {s.start:%d.%m.%Y} hat neue Zeiten.")
+                         f"Deine Schicht am {to_local(s.start):%d.%m.%Y} hat neue Zeiten.")
     return _outs(db, user.tenant_id, [s], True)[0]
 
 
@@ -153,7 +159,7 @@ def delete_shift(shift_id: int, request: Request, user: User = Depends(require("
     changed(user.tenant_id)
     if s.published and s.user_id:
         notify_users(db, user.tenant_id, [s.user_id], "Schicht gestrichen",
-                     f"Deine Schicht am {s.start:%d.%m.%Y} entfällt.")
+                     f"Deine Schicht am {to_local(s.start):%d.%m.%Y} entfällt.")
 
 
 @router.post("/publish")
@@ -177,11 +183,20 @@ def publish(body: PublishIn, request: Request, user: User = Depends(require("shi
 @router.post("/copy-week")
 def copy_week(body: CopyWeekIn, request: Request, user: User = Depends(require("shifts.manage")),
               db: Session = Depends(get_db)):
-    from datetime import datetime as dt
-    src_start = dt.combine(body.source_start, dt.min.time())
-    src_end = src_start + timedelta(days=7)
-    delta = dt.combine(body.target_start, dt.min.time()) - src_start
-    if delta == timedelta(0):
+    from datetime import datetime as dt, timezone as tz
+    tzl = local_tz()
+
+    def local_midnight_utc(d):
+        return dt.combine(d, dt.min.time(), tzinfo=tzl).astimezone(tz.utc).replace(tzinfo=None)
+
+    def shift_days(v, n):  # gleiche Ortszeit n Tage später (auch über die Zeitumstellung)
+        return (to_local(v) + timedelta(days=n)).replace(tzinfo=None).replace(tzinfo=tzl) \
+            .astimezone(tz.utc).replace(tzinfo=None)
+
+    src_start = local_midnight_utc(body.source_start)
+    src_end = local_midnight_utc(body.source_start + timedelta(days=7))
+    days = (body.target_start - body.source_start).days
+    if days == 0:
         raise HTTPException(422, "Quell- und Zielwoche sind identisch")
     q = select(Shift).where(Shift.tenant_id == user.tenant_id, Shift.deleted_at.is_(None),
                             Shift.start >= src_start, Shift.start < src_end)
@@ -189,7 +204,7 @@ def copy_week(body: CopyWeekIn, request: Request, user: User = Depends(require("
         q = q.where(Shift.department_id == body.department_id)
     created, open_due_to_conflict = 0, 0
     for s in db.scalars(q).all():
-        new_start, new_end = s.start + delta, s.end + delta
+        new_start, new_end = shift_days(s.start, days), shift_days(s.end, days)
         uid = s.user_id if body.include_assignments else None
         if uid:
             u = db.get(User, uid)
@@ -271,5 +286,5 @@ def decide_claim(claim_id: int, body: ClaimDecision, request: Request,
     changed(user.tenant_id)
     notify_users(db, user.tenant_id, [c.user_id],
                  "Schicht zugeteilt" if body.approve else "Schicht abgelehnt",
-                 f"Deine Anfrage für {s.start:%d.%m.%Y %H:%M} wurde {'angenommen' if body.approve else 'abgelehnt'}.")
+                 f"Deine Anfrage für {to_local(s.start):%d.%m.%Y %H:%M} Uhr wurde {'angenommen' if body.approve else 'abgelehnt'}.")
     return {"status": c.status}
