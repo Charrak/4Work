@@ -48,7 +48,7 @@ export function SicherheitCard() {
           <tr><td><Ampel ok={!!b.last_ok} warn={b.last_ok === null || b.last_ok === undefined} /> Letzter Wiederherstellungstest</td>
             <td>{b.last_run ? <>{fmtDateTime(b.last_run + "Z")} · {b.last_ok ? "erfolgreich" : "FEHLGESCHLAGEN"} – {b.last_detail}</> : "noch keiner"}</td></tr>
           <tr><td>🔒 Gesundheitsdaten sehen dürfen</td>
-            <td>{d.health_people.map((p) => p.name).join(", ") || "niemand"}
+            <td style={{ whiteSpace: "normal" }}>{d.health_people.map((p) => p.name).join(", ") || "niemand"}
               <div className="muted small">Atteste, Krankheitstage und Notizen zu Krankmeldungen. Recht „Gesundheitsdaten sehen“ unter Rollen & Rechte bzw. beim Mitarbeiter (Rechte).</div></td></tr>
         </tbody></table></div>
       )}
@@ -85,7 +85,7 @@ export function LoeschfristenCard() {
       <p className="muted small">Daten werden nach Ablauf der Frist jede Nacht automatisch und endgültig gelöscht. <b>0 = aus.</b> Die Fristen bitte mit Steuerberatung bzw. Datenschutzbeauftragtem abstimmen.</p>
       <ErrorBox error={r.error ?? error} onRetry={r.reload} />
       {r.data && vals && r.data.rules.map((x) => (
-        <div className="row" key={x.key} style={{ alignItems: "flex-end" }}>
+        <div className="row" key={x.key} style={{ alignItems: "flex-end", marginBottom: 14 }}>
           <div className="grow"><Field label={x.label} hint={x.hint}>
             <div className="row" style={{ alignItems: "center" }}>
               <input type="number" min={0} max={x.max} style={{ width: 90 }} disabled={!isAdmin} value={vals[x.key] ?? 0}
