@@ -61,11 +61,10 @@ export const emptyConfig = (): HantiConfig => ({
   aufgaben: [], haeufigkeit: "normal", nur_eigene: false,
 });
 
-/** Alle Texte einer Liste: eigene + Standard (oder nur eigene, wenn so eingestellt und vorhanden). */
+/** Texte einer Liste: die in „Verwaltung → Hanti“ gepflegte Liste – oder, solange dort nichts gespeichert ist, die Standard-Sätze. */
 export function textsFor(cfg: Partial<HantiConfig> | null | undefined, key: HantiListKey): string[] {
-  const own = (cfg?.[key] as string[] | undefined) ?? [];
-  if (cfg?.nur_eigene && own.length) return own;
-  return [...own, ...own, ...HANTI_DEFAULTS[key]];   // eigene Sprüche kommen doppelt so oft
+  const own = ((cfg?.[key] as string[] | undefined) ?? []).filter((x) => x.trim());
+  return own.length ? own : HANTI_DEFAULTS[key];
 }
 
 export function sayFrom(cfg: Partial<HantiConfig> | null | undefined, key: HantiListKey, name = ""): string {
