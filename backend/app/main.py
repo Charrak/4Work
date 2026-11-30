@@ -47,10 +47,27 @@ async def lifespan(app: FastAPI):
         _add_missing_columns()
     _load_bundesland()
     task = asyncio.create_task(_nightly()) if settings.backup_auto_hour >= 0 else None
+    rem_task = asyncio.create_task(_reminders())
     log.info("Dienstplan %s gestartet (%s)", settings.version, settings.env)
     yield
+    rem_task.cancel()
     if task:
         task.cancel()
+
+
+async def _reminders() -> None:
+    """Jede Minute: fällige Erinnerungen als Benachrichtigung verschicken."""
+    from .db import SessionLocal
+    from .routers.hanti import push_due_reminders
+    while True:
+        await asyncio.sleep(60)
+        try:
+            def run():
+                with SessionLocal() as db:
+                    push_due_reminders(db)
+            await asyncio.to_thread(run)
+        except Exception:  # noqa: BLE001
+            log.exception("Erinnerungen konnten nicht verschickt werden")
 
 
 def _nightly_once() -> None:

@@ -1,6 +1,8 @@
 """Hanti, der Hilfe-Begleiter: kurzer persönlicher Überblick und neue Aufgaben, über die er informieren soll."""
 from datetime import timedelta
 
+from typing import Optional
+
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
@@ -8,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import get_current_user
-from ..models import Department, LeaveRequest, Shift, SwapRequest, Task, TimeEntry, User
+from ..models import Department, LeaveRequest, Reminder, Shift, SwapRequest, Task, TimeEntry, User
 from ..services.common import permissions_for
 from ..utils import utcnow
 
@@ -56,6 +58,9 @@ def lage(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
                        "department": dept.name if dept else ""} if shift else None,
         "clocked_in": bool(clocked),
         "leave_to_decide": 0, "swaps_to_decide": 0,
+        "reminders_due": [_rem_out(r) for r in db.scalars(select(Reminder).where(
+            Reminder.user_id == user.id, Reminder.done_at.is_(None), Reminder.due_at <= now)
+            .order_by(Reminder.due_at).limit(5)).all()],
     }
     if "leave.approve" in perms:
         out["leave_to_decide"] = db.scalar(select(func.count(LeaveRequest.id)).where(
@@ -183,3 +188,90 @@ def rundgang_setzen(body: TourIn, user: User = Depends(get_current_user), db: Se
         db.delete(row)
     db.commit()
     return {"fertig": body.fertig}
+
+
+# ---------- Erinnerungen / Wiedervorlage ----------
+from ..utils import UTCDateTime  # noqa: E402
+
+
+def _rem_out(r: Reminder) -> dict:
+    return {"id": r.id, "text": r.text, "due_at": r.due_at.isoformat() + "Z", "task_id": r.task_id,
+            "done": r.done_at is not None}
+
+
+def _rem(db: Session, user: User, rid: int) -> Reminder:
+    r = db.get(Reminder, rid)
+    if not r or r.user_id != user.id:
+        raise HTTPException(404, "Erinnerung nicht gefunden")
+    return r
+
+
+class ReminderIn(BaseModel):
+    text: str = Field(default="", max_length=300)
+    due_at: UTCDateTime
+    task_id: Optional[int] = None
+
+
+class SnoozeIn(BaseModel):
+    due_at: UTCDateTime
+
+
+@router.get("/erinnerungen")
+def list_reminders(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = db.scalars(select(Reminder).where(Reminder.user_id == user.id, Reminder.done_at.is_(None))
+                      .order_by(Reminder.due_at).limit(100)).all()
+    return [_rem_out(r) for r in rows]
+
+
+@router.post("/erinnerungen", status_code=201)
+def create_reminder(body: ReminderIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    text = body.text.strip()
+    if body.task_id:
+        t = db.get(Task, body.task_id)
+        if not t or t.tenant_id != user.tenant_id:
+            raise HTTPException(404, "Aufgabe nicht gefunden")
+        text = text or t.title
+        if t.assignee_id == user.id and t.hanti_seen_at is None:
+            t.hanti_seen_at = utcnow()      # Meldung ist erledigt – es kommt die Wiedervorlage
+    if not text:
+        raise HTTPException(422, "Bitte einen Text für die Erinnerung eingeben")
+    if body.due_at < utcnow() - timedelta(minutes=1):
+        raise HTTPException(422, "Der Zeitpunkt liegt in der Vergangenheit")
+    r = Reminder(tenant_id=user.tenant_id, user_id=user.id, text=text, due_at=body.due_at, task_id=body.task_id)
+    db.add(r)
+    db.commit()
+    return _rem_out(r)
+
+
+@router.post("/erinnerungen/{rid}/verschieben")
+def snooze_reminder(rid: int, body: SnoozeIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    r = _rem(db, user, rid)
+    r.due_at, r.pushed_at, r.done_at = body.due_at, None, None
+    db.commit()
+    return _rem_out(r)
+
+
+@router.post("/erinnerungen/{rid}/erledigt")
+def done_reminder(rid: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    r = _rem(db, user, rid)
+    r.done_at = r.done_at or utcnow()
+    db.commit()
+    return _rem_out(r)
+
+
+@router.delete("/erinnerungen/{rid}", status_code=204)
+def delete_reminder(rid: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    db.delete(_rem(db, user, rid))
+    db.commit()
+
+
+def push_due_reminders(db: Session) -> int:
+    """Fällige Erinnerungen einmal als Benachrichtigung (App + Handy) schicken."""
+    from ..services.common import notify_users
+    rows = db.scalars(select(Reminder).where(Reminder.done_at.is_(None), Reminder.pushed_at.is_(None),
+                                             Reminder.due_at <= utcnow()).limit(200)).all()
+    for r in rows:
+        notify_users(db, r.tenant_id, [r.user_id], "⏰ Erinnerung", r.text)
+        r.pushed_at = utcnow()
+    db.commit()
+    return len(rows)

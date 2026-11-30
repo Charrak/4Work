@@ -1251,3 +1251,12 @@ pre { background: var(--surface2); border: 1px solid var(--border); border-radiu
   .pw-head { width: 99.5%; }
   .pw-name, .pw-name b { white-space: normal !important; overflow-wrap: anywhere; word-break: break-word; }
 }
+
+/* Wiedervorlage & Erinnerungen */
+.buddy-say.task { padding-right: 1.9rem; }
+.say-x { position: absolute; top: .3rem; right: .35rem; border: 0; background: none; cursor: pointer; font-size: .9rem; color: var(--muted); padding: .15rem .3rem; border-radius: 6px; }
+.say-x:hover { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
+.when-picker { margin-top: .45rem; }
+.when-picker input[type="datetime-local"] { min-height: 34px; padding: .15rem .3rem; font-size: .9rem; }
+.buddy-rem { margin: .5rem 0 .6rem; padding: .5rem .6rem; border: 1px solid var(--border); border-radius: 10px; }
+.rem-item { display: flex; gap: .4rem; align-items: center; padding: .3rem 0; border-top: 1px solid var(--border); font-size: .92rem; }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { get, post } from "./api";
+import { del, get, post } from "./api";
 import { fmtDay, fmtTime } from "./dates";
 import { useLive } from "./live";
 import { FREQ, greetingFor, sayFrom, type HantiConfig } from "./hantiTexte";
@@ -102,8 +102,33 @@ type Lage = {
   open_tasks: number; overdue_tasks: number; due_today: number; done_today: number;
   next_shift: { start: string; end: string; department: string } | null; clocked_in: boolean;
   leave_to_decide: number; swaps_to_decide: number;
+  reminders_due?: Reminder[];
 };
-type Say = { text: string; task?: Lage["new_tasks"][number] } | null;
+type Reminder = { id: number; text: string; due_at: string; task_id: number | null; done: boolean };
+type Say = { text: string; task?: Lage["new_tasks"][number]; reminder?: Reminder } | null;
+
+/** Wiedervorlage: schnelle Zeitpunkte + frei wählbares Datum/Uhrzeit. */
+function inMin(m: number) { return new Date(Date.now() + m * 60000); }
+function at(dayOffset: number, h: number, m = 0) { const d = new Date(); d.setDate(d.getDate() + dayOffset); d.setHours(h, m, 0, 0); return d; }
+function localInput(d: Date) { const p = (n: number) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; }
+export function WhenPicker({ onPick, onCancel }: { onPick: (d: Date) => void; onCancel: () => void }) {
+  const [custom, setCustom] = useState(localInput(at(1, 8)));
+  const now = new Date();
+  const quick: [string, Date][] = [["in 1 Std.", inMin(60)], ...(now.getHours() < 15 ? [["heute 16:00", at(0, 16)] as [string, Date]] : []),
+    ["morgen 8:00", at(1, 8)], ["Montag 8:00", at(((8 - now.getDay()) % 7) || 7, 8)]];
+  return (
+    <div className="when-picker" onClick={(e) => e.stopPropagation()}>
+      <div className="row" style={{ gap: ".3rem", flexWrap: "wrap" }}>
+        {quick.map(([l, d]) => <button key={l} type="button" className="btn small" onClick={() => onPick(d)}>{l}</button>)}
+      </div>
+      <div className="row" style={{ gap: ".3rem", marginTop: ".35rem" }}>
+        <input type="datetime-local" value={custom} min={localInput(now)} onChange={(e) => setCustom(e.target.value)} aria-label="Datum und Uhrzeit" />
+        <button type="button" className="btn small primary" disabled={!custom} onClick={() => onPick(new Date(custom))}>OK</button>
+        <button type="button" className="link small" onClick={onCancel}>Abbrechen</button>
+      </div>
+    </div>
+  );
+}
 
 const IDLE_ACTIONS: { mood: Mood; ms: number; say?: string[] }[] = [
   { mood: "wink", ms: 900 },
@@ -209,7 +234,10 @@ function useHantiLife(first: string, paused: boolean, animOn: boolean) {
       const l = await get<Lage>("/hanti/lage");
       setLage(l);
       const t = l.new_tasks[0];
-      if (t && !sayRef.current?.task) { act("hop", 1300); speak({ text: taskMessage(t, cfgRef.current, first), task: t }); }   // bleibt, bis bestätigt
+      const r = (l.reminders_due ?? [])[0];
+      const busy = sayRef.current?.task || sayRef.current?.reminder;
+      if (t && !busy) { act("hop", 1300); speak({ text: taskMessage(t, cfgRef.current, first), task: t }); }   // bleibt, bis bestätigt
+      else if (r && !busy) { act("wave", 1400); speak({ text: `⏰ Erinnerung: ${r.text}`, reminder: r }); }
     } catch { /* offline o. ä. – Hanti schweigt dann einfach */ }
   };
 
@@ -298,13 +326,73 @@ function useHantiLife(first: string, paused: boolean, animOn: boolean) {
 
   return {
     mood: moving ? mood : "idle" as Mood, say, look: moving ? look : [0, 0] as [number, number], lage, moving,
-    poke: () => { lastActive.current = Date.now(); if (!sayRef.current?.task) act("love", 1400, pick(CLICK_SAY)); },
+    poke: () => { lastActive.current = Date.now(); if (!sayRef.current?.task && !sayRef.current?.reminder) act("love", 1400, pick(CLICK_SAY)); },
     hover: () => { if (moving && moodRef.current === "idle") act("hop", 1300); },
     done: async (task?: { id: number }) => {
       speak(null);
       if (task) { try { await post("/hanti/gesehen", { ids: [task.id] }); } catch { /* egal */ } refresh(); }
     },
+    /** Wiedervorlage einer Aufgabe oder einer fälligen Erinnerung zum gewählten Zeitpunkt. */
+    snooze: async (d: Date) => {
+      const cur = sayRef.current;
+      speak(null);
+      try {
+        if (cur?.task) await post("/hanti/erinnerungen", { task_id: cur.task.id, due_at: d.toISOString() });
+        else if (cur?.reminder) await post(`/hanti/erinnerungen/${cur.reminder.id}/verschieben`, { due_at: d.toISOString() });
+        act("wink", 900, `Okay, ich erinnere dich ${d.toLocaleString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} Uhr ⏰`);
+      } catch (e) { act("look", 900, `Hat nicht geklappt: ${(e as Error).message}`); }
+      refresh();
+    },
+    finishReminder: async () => {
+      const cur = sayRef.current;
+      speak(null);
+      if (cur?.reminder) { try { await post(`/hanti/erinnerungen/${cur.reminder.id}/erledigt`); act("love", 1200, sayFrom(cfgRef.current, "jubel", first)); } catch { /* egal */ } refresh(); }
+    },
+    refresh,
   };
+}
+
+/** Eigene Erinnerungen im Hanti-Fenster: anlegen mit Datum und Uhrzeit, ansehen, löschen. */
+function Reminders({ onChange }: { onChange: () => void }) {
+  const [list, setList] = useState<Reminder[] | null>(null);
+  const [text, setText] = useState("");
+  const [when, setWhen] = useState(localInput(at(1, 8)));
+  const [adding, setAdding] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const load = () => get<Reminder[]>("/hanti/erinnerungen").then(setList).catch(() => setList([]));
+  useEffect(() => { load(); }, []);
+  const add = async () => {
+    setErr(null);
+    try { await post("/hanti/erinnerungen", { text, due_at: new Date(when).toISOString() }); setText(""); setAdding(false); load(); onChange(); }
+    catch (e) { setErr((e as Error).message); }
+  };
+  const fmt = (iso: string) => new Date(iso).toLocaleString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  return (
+    <div className="buddy-rem">
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <b>⏰ Erinnerungen</b>
+        {!adding && <button className="link small" onClick={() => setAdding(true)}>＋ Erinnerung</button>}
+      </div>
+      {adding && (
+        <div className="stack" style={{ gap: ".35rem", margin: ".35rem 0" }}>
+          <input placeholder="Woran soll ich dich erinnern?" maxLength={300} value={text} onChange={(e) => setText(e.target.value)} autoFocus />
+          <div className="row" style={{ gap: ".35rem" }}>
+            <input type="datetime-local" value={when} min={localInput(new Date())} onChange={(e) => setWhen(e.target.value)} aria-label="Datum und Uhrzeit" />
+            <button className="btn small primary" disabled={!text.trim() || !when} onClick={add}>Speichern</button>
+            <button className="link small" onClick={() => setAdding(false)}>Abbrechen</button>
+          </div>
+          {err && <span className="brk-hint">⚠️ {err}</span>}
+        </div>
+      )}
+      {list && list.length === 0 && !adding && <p className="muted small" style={{ margin: ".2rem 0" }}>Keine offenen Erinnerungen.</p>}
+      {(list ?? []).map((r) => (
+        <div key={r.id} className="rem-item">
+          <span className="grow">{r.task_id ? "📋 " : ""}{r.text}<br /><span className="muted small">{fmt(r.due_at)} Uhr</span></span>
+          <button className="icon-x" aria-label="Erinnerung löschen" onClick={async () => { await del(`/hanti/erinnerungen/${r.id}`); load(); }}>✕</button>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 /** Alle Tipps durchsuchen – „Frag Hanti“. */
@@ -329,6 +417,7 @@ export default function HelpBuddy() {
   const [animOn, setAnimOn] = useState(() => localStorage.getItem(ANIM_KEY) !== "aus");
   const first = (me?.name ?? "").split(" ")[0];
   const life = useHantiLife(first, open, animOn);
+  const [snoozing, setSnoozing] = useState(false);
   useEffect(() => { setOpen(false); setQ(""); }, [loc.pathname]);
   useEffect(() => {
     const on = () => { setHidden(false); localStorage.removeItem("hanti"); setOpen(true); };
@@ -363,6 +452,7 @@ export default function HelpBuddy() {
                 {facts.map(([i, t, to]) => <Link key={t} to={to} onClick={() => setOpen(false)}><span aria-hidden>{i}</span> {t}</Link>)}
               </div>
             )}
+            {!q && <Reminders onChange={life.refresh} />}
             <input className="buddy-search" type="search" placeholder="🔎 Frag Hanti … z. B. „Urlaub beantragen“" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Hilfe durchsuchen" />
             {q.trim() && tips.length === 0 && <p className="muted small">Dazu weiß ich leider noch nichts 🤔 – frag am besten deine Leitung.</p>}
             {tips.map((t) => (
@@ -378,14 +468,24 @@ export default function HelpBuddy() {
         </div>
       )}
       {!open && life.say && (
-        <div className={`buddy-say ${life.say.task ? "task" : ""}`} role="status" onClick={() => !life.say?.task && life.done()}>
+        <div className={`buddy-say ${life.say.task || life.say.reminder ? "task" : ""}`} role="status" onClick={() => !life.say?.task && !life.say?.reminder && life.done()}>
+          {(life.say.task || life.say.reminder) && <button className="say-x" aria-label="Meldung schließen" title="Nur diese Meldung schließen – die Aufgabe bleibt"
+            onClick={(e) => { e.stopPropagation(); if (life.say?.reminder) life.finishReminder(); else life.done(life.say!.task); setSnoozing(false); }}>✕</button>}
           {life.say.text.split("\n").map((line, i) => <div key={i}>{line}</div>)}
-          {life.say.task && (
-            <div className="row" style={{ marginTop: ".45rem", gap: ".4rem" }}>
-              <button className="btn small primary" onClick={() => { const t = life.say!.task!; life.done(t); nav("/aufgaben"); }}>Ansehen</button>
-              <button className="btn small" onClick={() => life.done(life.say!.task)}>Okay 👍</button>
-            </div>
-          )}
+          {snoozing && (life.say.task || life.say.reminder)
+            ? <WhenPicker onPick={(d) => { setSnoozing(false); life.snooze(d); }} onCancel={() => setSnoozing(false)} />
+            : life.say.task ? (
+              <div className="row" style={{ marginTop: ".45rem", gap: ".4rem", flexWrap: "wrap" }}>
+                <button className="btn small primary" onClick={() => { const t = life.say!.task!; life.done(t); nav("/aufgaben"); }}>Ansehen</button>
+                <button className="btn small" onClick={() => setSnoozing(true)}>⏰ Wiedervorlage</button>
+              </div>
+            ) : life.say.reminder ? (
+              <div className="row" style={{ marginTop: ".45rem", gap: ".4rem", flexWrap: "wrap" }}>
+                <button className="btn small primary" onClick={() => life.finishReminder()}>✓ Erledigt</button>
+                <button className="btn small" onClick={() => setSnoozing(true)}>⏰ Später</button>
+                {life.say.reminder.task_id && <button className="btn small" onClick={() => { life.finishReminder(); nav("/aufgaben"); }}>Zur Aufgabe</button>}
+              </div>
+            ) : null}
         </div>
       )}
       <button type="button" className="buddy-btn" aria-label="Hilfe öffnen" aria-expanded={open}
