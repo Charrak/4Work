@@ -1211,3 +1211,43 @@ pre { background: var(--surface2); border: 1px solid var(--border); border-radiu
 .hilfe-item p { margin: .4rem 0; color: var(--text); line-height: 1.5; }
 @media print { .hilfe-item { break-inside: avoid; } .hilfe-item > p { display: block !important; } details.hilfe-item:not([open]) > p { display: block; } }
 .tour-never { display: block; margin: -.2rem 0 .5rem; }
+
+/* Wochenplan-Ausdruck: Tabelle Mitarbeiter × Tage, A4 quer */
+@page wochenplan { size: A4 landscape; margin: 8mm 8mm 10mm; }
+.print-week { display: none; }
+@media print {
+  .print-week { display: block; page: wochenplan; }
+  .pw-head { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 2px solid #000; padding-bottom: 3pt; margin-bottom: 5pt; font-size: 10pt; }
+  .pw-title { font-size: 14pt; margin-right: 6pt; }
+  .pw-stand { font-size: 8pt; color: #444; }
+  .pw-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 8.5pt; }
+  .pw-table th, .pw-table td { border: 1px solid #888; padding: 3pt 4pt; vertical-align: top; text-align: left; }
+  .pw-table thead th { background: #e6e6e6 !important; font-size: 9pt; text-align: center; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .pw-table .pw-name { width: 17%; }
+  .pw-table .pw-sum { width: 6%; text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; }
+  .pw-table tbody tr { break-inside: avoid; }
+  .pw-table tbody tr:nth-child(even) td { background: #f6f6f6 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .pw-we { background: #f0f0f0 !important; }
+  .pw-hol { background: #e9e9e9 !important; }
+  .pw-holname { font-size: 7pt; font-weight: 400; }
+  .pw-shift + .pw-shift { border-top: 1px dashed #999; margin-top: 2pt; padding-top: 2pt; }
+  .pw-shift b { font-size: 9.5pt; font-variant-numeric: tabular-nums; }
+  .pw-brk, .pw-note { font-size: 7.5pt; color: #333; }
+  .pw-draft { font-style: italic; }
+  .pw-abs { font-size: 8pt; font-weight: 700; text-transform: uppercase; letter-spacing: .3pt; }
+  .pw-away { background-image: repeating-linear-gradient(135deg, transparent 0 4px, rgba(0,0,0,.08) 4px 5px) !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .pw-free { color: #999; }
+  .pw-count td { font-weight: 700; text-align: center; background: #e6e6e6 !important; }
+  .pw-count .pw-name { text-align: left; }
+  .pw-foot { font-size: 7.5pt; color: #444; margin-top: 4pt; }
+}
+@media print {
+  .cal-page:has(.print-week) { display: block !important; }
+  .print-week, .print-week .pw-table { width: 100% !important; max-width: 100%; box-sizing: border-box; }
+  .pw-table .pw-name { width: 16%; overflow-wrap: anywhere; }
+}
+@media print {
+  .print-week .pw-table { width: 99.5% !important; }
+  .pw-head { width: 99.5%; }
+  .pw-name, .pw-name b { white-space: normal !important; overflow-wrap: anywhere; word-break: break-word; }
+}

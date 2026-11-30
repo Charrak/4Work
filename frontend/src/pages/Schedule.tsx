@@ -335,7 +335,7 @@ export default function Schedule() {
             <button type="button" className={view === "day" && !asList ? "on" : ""} onClick={() => { setAsList(false); setView("day"); setAnchor(ymd(startOfWeek(new Date())) === ymd(start) ? new Date() : start); }}>Tag</button>
             <button type="button" className={asList ? "on" : ""} title="Liste nach Uhrzeit mit Details – gut zum Drucken" onClick={() => setAsList(true)}>Liste</button>
           </div>
-          <button className="btn small" onClick={() => window.print()} title={asList ? "Liste drucken" : "Kalender drucken (für die Liste mit allen Details: Ansicht „Liste“)"} aria-label="Drucken">🖨</button>
+          <button className="btn small" onClick={() => window.print()} title={asList ? "Liste drucken" : view === "week" ? "Wochenplan drucken (Tabelle, A4 quer)" : "Tag drucken"} aria-label="Drucken">🖨</button>
           {manage && <button className={`btn small ${marking ? "on-toggle" : ""}`} aria-pressed={marking} onClick={() => (marking ? stopMarking() : setMarking(true))} title="Mehrere Schichten markieren, um sie zu kopieren oder über mehrere Wochen zu planen">☑ Markieren</button>}
           {manage && <Btn onClick={publish} kind={drafts ? "primary" : undefined}>Veröffentlichen{drafts ? ` (${drafts})` : ""}</Btn>}
           {(manage || can("availability.manage")) && (
@@ -350,7 +350,7 @@ export default function Schedule() {
             </details>
           )}
         </div>
-        <p className="print-only"><b>Dienstplan</b> · {label}</p>
+        {(asList || view !== "week") && <p className="print-only"><b>Dienstplan</b> · {label}</p>}
         <MyChangeRequests onChanged={shifts.reload} />
         {marking && <p className="notice no-print mark-hint">Markiermodus: Schichten antippen, um sie auszuwählen. Danach unten „Kopieren / Wochen planen“ wählen.</p>}
         <ErrorBox error={shifts.error} onRetry={shifts.reload} />
@@ -359,8 +359,12 @@ export default function Schedule() {
 
         {asList && <PlanList days={days} shifts={list.filter((x) => x.user_id === null || shown.some((p) => p.id === x.user_id))} absences={abs.data ?? []}
           people={shown} deptName={deptName} holidays={Object.fromEntries((hol.data?.days ?? []).map((h) => [h.date, h.name]))} onOpen={(x) => (marking ? toggleMark(x) : setEdit({ shift: x }))} />}
+        {columns.length > 0 && !asList && view === "week" && (
+          <PrintWeek days={days} people={shown} shifts={list} absences={abs.data ?? []} deptName={deptName} title={label}
+            holidays={Object.fromEntries((hol.data?.days ?? []).map((h) => [h.date, h.name]))} dept={dept ? deptName(Number(dept)) : ""} />
+        )}
         {columns.length > 0 && !asList && (
-          <div className="cal-scroll">
+          <div className={`cal-scroll ${view === "week" ? "no-print" : ""}`}>
             <div className="cal-grid" style={{ gridTemplateColumns: `56px repeat(${days.length * columns.length}, minmax(${view === "day" ? 150 : 104}px, 1fr))` }}>
               {/* Kopf: Tage */}
               <div className="cal-corner" style={{ gridRow: "1 / span 2" }} />
@@ -806,6 +810,75 @@ function ShiftModal({ shift, day, blank, preset, depts, users, manage, defaultDe
   );
 }
 
+
+/** Wochenplan zum Ausdrucken (A4 quer): Zeilen = Mitarbeiter, Spalten = Mo–So, je Zelle Zeit, Pause, Notiz – rechts die Wochenstunden. */
+function PrintWeek({ days, people, shifts, absences, deptName, holidays, title, dept }: {
+  days: Date[]; people: Person[]; shifts: Shift[]; absences: Absence[]; deptName: (id: number) => string; holidays: Record<string, string>; title: string; dept: string;
+}) {
+  const net = (x: Shift) => Math.max(0, (new Date(x.end).getTime() - new Date(x.start).getTime()) / 60000 - x.break_minutes);
+  const hh = (m: number) => `${Math.floor(m / 60)}:${String(Math.round(m % 60)).padStart(2, "0")}`;
+  const brk = (x: Shift) => x.break_start ? `${fmtTime(x.break_start)}–${fmtTime(new Date(new Date(x.break_start).getTime() + x.break_minutes * 60000).toISOString())}` : x.break_minutes ? `${x.break_minutes} min` : "";
+  const multiDept = new Set(shifts.map((x) => x.department_id)).size > 1;
+  const rows: { id: number | null; name: string }[] = [...people.map((p) => ({ id: p.id, name: p.name })), ...(shifts.some((x) => x.user_id === null) ? [{ id: null, name: "Offene Schichten" }] : [])];
+  const cell = (pid: number | null, d: Date) => shifts.filter((x) => x.user_id === pid && ymd(new Date(x.start)) === ymd(d)).sort((a, b) => a.start.localeCompare(b.start));
+  const awayOf = (pid: number | null, d: Date) => pid === null ? undefined : absences.find((a) => a.user_id === pid && a.start_date <= ymd(d) && a.end_date >= ymd(d));
+  const drafts = shifts.some((x) => !x.published);
+  return (
+    <div className="print-only print-week">
+      <div className="pw-head">
+        <div><b className="pw-title">Dienstplan</b> <span>{title}</span>{dept && <span> · {dept}</span>}</div>
+        <div className="pw-stand">Stand: {new Date().toLocaleString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })}{drafts ? " · enthält Entwürfe (kursiv)" : ""}</div>
+      </div>
+      <table className="pw-table">
+        <thead>
+          <tr>
+            <th className="pw-name">Mitarbeiter/in</th>
+            {days.map((d) => (
+              <th key={ymd(d)} className={holidays[ymd(d)] ? "pw-hol" : (d.getDay() % 6 === 0 ? "pw-we" : "")}>
+                {WEEKDAYS[(d.getDay() + 6) % 7]} {d.getDate()}.{d.getMonth() + 1}.
+                {holidays[ymd(d)] && <div className="pw-holname">{holidays[ymd(d)]}</div>}
+              </th>
+            ))}
+            <th className="pw-sum">Std.</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((p) => {
+            const total = shifts.filter((x) => x.user_id === p.id && p.id !== null).reduce((m, x) => m + net(x), 0);
+            return (
+              <tr key={String(p.id)}>
+                <td className="pw-name"><b>{p.name}</b></td>
+                {days.map((d) => {
+                  const items = cell(p.id, d), away = awayOf(p.id, d);
+                  return (
+                    <td key={ymd(d)} className={`${holidays[ymd(d)] ? "pw-hol" : d.getDay() % 6 === 0 ? "pw-we" : ""} ${away ? "pw-away" : ""}`}>
+                      {away && <div className="pw-abs">{away.kind === "absent" ? "abwesend" : KIND_LABEL[away.kind] ?? away.kind}</div>}
+                      {items.map((x) => (
+                        <div key={x.id} className={`pw-shift ${x.published ? "" : "pw-draft"}`}>
+                          <b>{fmtTime(x.start)}–{fmtTime(x.end)}</b>
+                          {brk(x) && <div className="pw-brk">Pause {brk(x)}</div>}
+                          {(multiDept || x.note) && <div className="pw-note">{[multiDept ? deptName(x.department_id) : "", x.note].filter(Boolean).join(" · ")}</div>}
+                        </div>
+                      ))}
+                      {!away && items.length === 0 && <span className="pw-free">–</span>}
+                    </td>
+                  );
+                })}
+                <td className="pw-sum">{p.id !== null && total ? hh(total) : ""}</td>
+              </tr>
+            );
+          })}
+          <tr className="pw-count">
+            <td className="pw-name">Besetzung</td>
+            {days.map((d) => <td key={ymd(d)}>{new Set(shifts.filter((x) => x.user_id !== null && ymd(new Date(x.start)) === ymd(d)).map((x) => x.user_id)).size || ""}</td>)}
+            <td className="pw-sum">{hh(shifts.filter((x) => x.user_id !== null).reduce((m, x) => m + net(x), 0))}</td>
+          </tr>
+        </tbody>
+      </table>
+      <p className="pw-foot">Stunden ohne Pausen · Pausen nach § 4 ArbZG im Voraus festgelegt · Änderungen vorbehalten</p>
+    </div>
+  );
+}
 
 /** Liste nach Uhrzeit (Bildschirm und Druck): je Tag alle Schichten mit Dauer, Pause, Abteilung, Notiz – plus Abwesenheiten und Wochenstunden. */
 function PlanList({ days, shifts, absences, people, deptName, onOpen, holidays }: {
