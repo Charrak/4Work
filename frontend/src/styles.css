@@ -1125,3 +1125,29 @@ pre { background: var(--surface2); border: 1px solid var(--border); border-radiu
 .inv-data { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: .8rem; }
 .inv-data dl { margin: .3rem 0 0; } .inv-data dl div { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem; font-size: .88rem; padding: .15rem 0; border-bottom: 1px solid var(--border); }
 .inv-data dt { color: var(--muted); } .inv-data dd { margin: 0; overflow-wrap: anywhere; }
+
+/* Neue Schicht: Mo–So untereinander, rechts daneben die Uhrzeiten je Tag */
+.day-times { display: flex; flex-direction: column; gap: .3rem; }
+.day-time-row { display: flex; align-items: center; gap: .6rem; min-height: 46px; padding: .25rem .4rem; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); flex-wrap: wrap; }
+.day-time-row.on { border-color: color-mix(in srgb, var(--navy) 45%, var(--border)); background: color-mix(in srgb, var(--navy) 5%, var(--surface)); }
+.day-time-day { display: flex; align-items: center; gap: .45rem; width: 9.2rem; flex: 0 0 auto; padding: .3rem .35rem; border: 0; background: none; cursor: pointer; text-align: left; color: var(--text); border-radius: 8px; }
+.day-time-day:hover { background: color-mix(in srgb, var(--info) 10%, transparent); }
+.day-time-day b { font-weight: 700; }
+.day-time-day small { color: var(--muted); font-weight: 600; margin-left: auto; }
+.day-time-day .tick { width: 22px; height: 22px; flex: 0 0 22px; border-radius: 6px; border: 2px solid var(--border); display: grid; place-items: center; font-size: .8rem; font-weight: 800; }
+.day-time-row.on .tick { background: var(--navy); border-color: var(--navy); color: #fff; }
+:root[data-theme="dark"] .day-time-row.on .tick { background: var(--lime); border-color: var(--lime); color: var(--navy); }
+.day-time-fields { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; flex: 1; }
+.day-time-fields .dur { min-width: 4.2rem; }
+.day-time-off { flex: 1; }
+@media (max-width: 560px) { .day-time-day { width: 100%; } .day-time-fields { padding-left: 1.9rem; } }
+.day-time-fields { flex-wrap: nowrap; gap: .3rem; }
+.day-time-fields .time-select { gap: .15rem; }
+.day-time-fields .time-select .muted { display: none; }
+.day-time-fields .time-select select { width: 3.9rem; min-width: 0; min-height: 38px; padding: .2rem .25rem; font-size: 1rem; }
+.day-time-fields .dur { min-width: 3.4rem; text-align: right; }
+.day-time-fields .copy-all { white-space: nowrap; }
+@media (max-width: 560px) { .day-time-fields { flex-wrap: wrap; } }
+.modal:has(.day-times) { max-width: 660px; width: min(660px, calc(100vw - 1.5rem)); }
+.day-time-day { width: 8.8rem; }
+.day-time-fields .copy-all { font-size: 1.15rem; padding: 0 .3rem; text-decoration: none; }

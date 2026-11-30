@@ -445,12 +445,20 @@ function ShiftModal({ shift, day, blank, preset, depts, users, manage, defaultDe
   const [from, setFrom] = useState(shift ? hhmm(shift.start) : preset?.from ?? "08:00");
   const [to, setTo] = useState(shift ? hhmm(shift.end) : preset?.to ?? "16:00");
   const [weekdays, setWeekdays] = useState<number[]>(day && !blank ? [(day.getDay() + 6) % 7] : []);
+  // Neue Schichten: eigene Uhrzeit je Wochentag (Mo–So untereinander)
+  const [dayTimes, setDayTimes] = useState<Record<number, { from: string; to: string }>>({});
+  const timeOf = (i: number) => dayTimes[i] ?? { from, to };
+  const setDayTime = (i: number, p: Partial<{ from: string; to: string }>) => {
+    const t = { ...timeOf(i), ...p };
+    setDayTimes((d) => ({ ...d, [i]: t }));
+    setFrom(t.from); setTo(t.to);   // zuletzt geänderte Zeit = Vorschlag für weitere Tage
+  };
   const [weeks, setWeeks] = useState(1);
   const [note, setNote] = useState(shift?.note ?? "");
   const [breakMin, setBreakMin] = useState<number>(shift?.break_minutes ?? 0);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [pending, setPending] = useState<Pending[]>([]);
-  useEffect(() => { setWarnings([]); setPending([]); }, [date, from, to, userId, deptId, weekdays, weeks]);
+  useEffect(() => { setWarnings([]); setPending([]); }, [date, from, to, userId, deptId, weekdays, weeks, dayTimes]);
   const tpls = useLoad(() => (manage && !shift ? get<ShiftTemplate[]>("/shift-templates") : Promise.resolve([] as ShiftTemplate[])), [manage, shift?.id]);
   const [needsApproval, setNeedsApproval] = useState(shift?.claim_requires_approval ?? true);
   const [error, setError] = useState<string | null>(null);
@@ -467,10 +475,19 @@ function ShiftModal({ shift, day, blank, preset, depts, users, manage, defaultDe
   };
   const applyTpl = (t: ShiftTemplate) => {
     setFrom(t.start_time.slice(0, 5)); setTo(t.end_time.slice(0, 5));
+    if (!shift) setDayTimes((d) => { const n = { ...d }; for (const i of weekdays) n[i] = { from: t.start_time.slice(0, 5), to: t.end_time.slice(0, 5) }; return n; });
     setBreakMin(t.break_minutes); setNote(t.note);
     if (t.department_id) setDeptId(t.department_id);
   };
-  const toggleDay = (i: number) => setWeekdays((w) => (w.includes(i) ? w.filter((x) => x !== i) : [...w, i].sort()));
+  const toggleDay = (i: number) => {
+    if (!weekdays.includes(i) && !dayTimes[i]) setDayTimes((d) => ({ ...d, [i]: { from, to } }));
+    setWeekdays((w) => (w.includes(i) ? w.filter((x) => x !== i) : [...w, i].sort()));
+  };
+  const pickDays = (list: number[]) => {
+    setDayTimes((d) => { const n = { ...d }; for (const i of list) if (!n[i]) n[i] = { from, to }; return n; });
+    setWeekdays(list);
+  };
+  const copyToAll = (i: number) => { const t = timeOf(i); setDayTimes((d) => { const n = { ...d }; for (const k of weekdays) n[k] = t; return n; }); };
 
   const run = async (fn: () => Promise<unknown>, okMsg: string) => {
     setError(null);
@@ -501,12 +518,13 @@ function ShiftModal({ shift, day, blank, preset, depts, users, manage, defaultDe
       items = pending.map((p) => ({ ...p, body: { ...p.body, ignore_warnings: true } }));
     } else {
       if (weekdays.length === 0) { setError("Bitte mindestens einen Wochentag auswählen."); return; }
-      if (!from || !to) { setError("Bitte Uhrzeit von und bis angeben."); return; }
       items = [];
       for (let w = 0; w < weeks; w++) {
         for (const wd of weekdays) {
           const d = addDays(weekStart, w * 7 + wd);
-          items.push({ label: `${fmtDay(d)}, ${from}–${to}`, body: { ...common(), ...toRange(d, from, to), ignore_warnings: false }, warnings: [] });
+          const t = timeOf(wd);
+          if (!t.from || !t.to) { setError("Bitte für jeden gewählten Tag Uhrzeit von und bis angeben."); return; }
+          items.push({ label: `${fmtDay(d)}, ${t.from}–${t.to}`, body: { ...common(), ...toRange(d, t.from, t.to), ignore_warnings: false }, warnings: [] });
         }
       }
     }
@@ -593,18 +611,35 @@ function ShiftModal({ shift, day, blank, preset, depts, users, manage, defaultDe
             <input type="date" value={date} onChange={(e) => pickDate(e.target.value)} />
           </Field>
           <div className="field">
-            <span>An welchen Tagen? <small className="muted">(Woche ab {fmtDay(weekStart)})</small></span>
-            <div className="weekday-pick" role="group" aria-label="Wochentage">
-              {WEEKDAYS.map((w, i) => (
-                <button type="button" key={w} className={weekdays.includes(i) ? "on" : ""} aria-pressed={weekdays.includes(i)} onClick={() => toggleDay(i)}>
-                  {w}<small>{addDays(weekStart, i).getDate()}.</small>
-                </button>
-              ))}
+            <span>An welchen Tagen und wann? <small className="muted">(Woche ab {fmtDay(weekStart)})</small></span>
+            <div className="day-times" role="group" aria-label="Wochentage mit Uhrzeiten">
+              {WEEKDAYS.map((w, i) => {
+                const on = weekdays.includes(i);
+                const t = timeOf(i);
+                const d = addDays(weekStart, i);
+                return (
+                  <div key={w} className={`day-time-row ${on ? "on" : ""}`}>
+                    <button type="button" className="day-time-day" aria-pressed={on} onClick={() => toggleDay(i)}>
+                      <span className="tick" aria-hidden>{on ? "✓" : ""}</span>
+                      <b>{DAY_NAMES[i]}</b><small>{d.getDate()}.{d.getMonth() + 1}.</small>
+                    </button>
+                    {on ? (
+                      <div className="day-time-fields">
+                        <TimeSelect label={`${DAY_NAMES[i]} von`} value={t.from} onChange={(v) => setDayTime(i, { from: v })} />
+                        <span className="muted">–</span>
+                        <TimeSelect label={`${DAY_NAMES[i]} bis`} value={t.to} onChange={(v) => setDayTime(i, { to: v })} />
+                        <span className="muted small dur">{durationLabel(t.from, t.to)}</span>
+                        {weekdays.length > 1 && <button type="button" className="link small copy-all" title="Diese Zeit für alle gewählten Tage übernehmen" aria-label={`Zeit von ${DAY_NAMES[i]} für alle Tage übernehmen`} onClick={() => copyToAll(i)}>⇅</button>}
+                      </div>
+                    ) : <span className="muted small day-time-off">frei – antippen zum Planen</span>}
+                  </div>
+                );
+              })}
             </div>
             <div className="row" style={{ marginTop: ".4rem" }}>
-              <button type="button" className="link small" onClick={() => setWeekdays([0, 1, 2, 3, 4])}>Mo–Fr</button>
-              <button type="button" className="link small" onClick={() => setWeekdays([0, 1, 2, 3, 4, 5])}>Mo–Sa</button>
-              <button type="button" className="link small" onClick={() => setWeekdays([])}>keine</button>
+              <button type="button" className="link small" onClick={() => pickDays([0, 1, 2, 3, 4])}>Mo–Fr</button>
+              <button type="button" className="link small" onClick={() => pickDays([0, 1, 2, 3, 4, 5])}>Mo–Sa</button>
+              <button type="button" className="link small" onClick={() => pickDays([])}>keine</button>
             </div>
           </div>
           </>
@@ -624,14 +659,14 @@ function ShiftModal({ shift, day, blank, preset, depts, users, manage, defaultDe
         )}
 
         <div className="row time-row">
-          <Field label="Von"><TimeSelect label="Von" value={from} onChange={setFrom} /></Field>
-          <Field label="Bis"><TimeSelect label="Bis" value={to} onChange={setTo} /></Field>
+          {shift && <Field label="Von"><TimeSelect label="Von" value={from} onChange={setFrom} /></Field>}
+          {shift && <Field label="Bis"><TimeSelect label="Bis" value={to} onChange={setTo} /></Field>}
           <Field label="Pause"><select value={breakMin} onChange={(e) => setBreakMin(Number(e.target.value))}>
             {[...new Set([0, 15, 30, 45, 60, 90, breakMin])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n === 0 ? "automatisch" : `${n} Min.`}</option>)}
           </select></Field>
         </div>
         <p className="muted small" style={{ marginTop: "-.3rem" }}>
-          Dauer <b>{durationLabel(from, to)}</b>{to && from && to <= from ? " · endet am nächsten Tag" : ""} · Pause „automatisch“ = gesetzliche Mindestpause
+          {shift && <>Dauer <b>{durationLabel(from, to)}</b>{to && from && to <= from ? " · endet am nächsten Tag" : ""} · </>}Pause „automatisch“ = gesetzliche Mindestpause
         </p>
 
         <Field label="Notiz (optional)"><input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="z. B. Theke, Rehasport, Vertretung" /></Field>
