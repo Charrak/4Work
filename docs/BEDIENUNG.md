@@ -21,7 +21,12 @@ Die Software kennt drei Rollen. Welche Menüpunkte Sie sehen, hängt von Ihrer R
 **Schicht tauschen:** Schicht antippen → „Tausch anfragen“. Kollegen derselben Abteilung sehen die Anfrage unter *Tausch* und können sie übernehmen. Danach muss der Planer den Tausch freigeben – erst dann ändert sich der Plan.
 **Offene Schichten:** unter *Tausch* → „Offene Schichten“ → „Übernehmen“. Je nach Einstellung gehört sie Ihnen sofort oder erst nach Freigabe.
 **Urlaub und Abwesenheit:** *Urlaub* → Art wählen (Urlaub, Krankmeldung, Sonderurlaub, Wunschfrei) → Zeitraum → „Senden“. Nur Urlaub zählt gegen das Urlaubskonto (nur Ihre regulären Arbeitstage, Standard Mo–Fr; gesetzliche Feiertage in NRW werden nicht abgezogen). Krankmeldungen dürfen rückwirkend erfasst werden. Unten sehen Sie, wer in den nächsten 60 Tagen abwesend ist (ohne Grund). Offene Anträge können Sie stornieren.
-**Verfügbarkeit:** *Mehr → Profil → Meine Verfügbarkeit*: wiederkehrende Zeiten eintragen, an denen Sie nicht arbeiten können.
+**Aufgaben:** *Aufgaben* in der Navigation. Sie sehen die Aufgaben, die Ihnen, Ihrer Abteilung oder allen zugewiesen sind. Checklisten-Punkte einzeln anhaken, dann „Erledigt ✓“ (bei manchen Aufgaben mit Pflicht-Kommentar). Wer zuerst abhakt, hat die Aufgabe erledigt; der Name wird festgehalten. Ohne Internet wird das Abhaken gemerkt und später gesendet.
+Je nach Recht dürfen Sie mehr: *Aufgaben anlegen* (zuweisen, Fälligkeit, Checkliste; eigene bearbeiten/löschen), *alle Aufgaben verwalten* (alle sehen, für andere abhaken, löschen, Reiter „Wiederkehrend“ für automatische Checklisten wie „Studio öffnen“), *Statistik* (nach Abteilung und Aufgabe, mit CSV) und – nur mit gesondertem Recht, Standard nur Administrator – *Statistik pro Person*. Die Rechte vergibt der Administrator unter *Verwaltung → Rollen & Rechte*.
+Wiederkehrende Aufgaben entstehen, sobald jemand die App öffnet; versäumte Tage (bis 30) werden nachträglich als „überfällig“ angelegt, damit die Statistik ehrlich bleibt.
+
+**Verfügbarkeit:** *Mehr → Profil → Meine Verfügbarkeit*: Zeiten eintragen, an denen Sie nicht arbeiten können – „Jede Woche“ (z. B. montags bis 12 Uhr) oder „Einzelner Tag“ (z. B. 12.12. wegen Arzttermin). Vergangene Einzeltage verschwinden beim nächsten Speichern.
+**Verfügbarkeit anderer sehen/pflegen:** Administrator und Planer (Rolle „Mitarbeiter/Planer“). Normale Schichtmitarbeiter sehen nur ihre eigene. Der Administrator kann das Recht „Verfügbarkeit anderer Personen sehen und pflegen“ unter *Verwaltung → Rollen* jeder Rolle geben oder entziehen. Berechtigte sehen im Dienstplan die Schaltfläche „Verfügbarkeiten“ (Person wählen; dafür ist zusätzlich „Benutzerliste ansehen“ nötig), und in der Personalakte die Karte „Verfügbarkeit“. Nützlich für Mitarbeiter ohne Smartphone. Jede Änderung wird protokolliert. Wer das Recht nicht hat (z. B. wenn es der Planer-Rolle entzogen wurde), sieht beim Einplanen nur den Hinweis „nicht verfügbar“, aber nicht den Grund.
 **Dokumente:** Menü *Dokumente*: Firmendokumente lesen, eigene Verträge ansehen, Krankschreibungen hochladen (PDF/Foto, max. 10 MB).
 **Chat:** Nachrichten an das ganze Team.
 **Meine Daten:** Profil → „Daten herunterladen“ (Auskunft nach DSGVO).
@@ -48,3 +53,14 @@ Die Software kennt drei Rollen. Welche Menüpunkte Sie sehen, hängt von Ihrer R
 - **Backups:** Backup erstellen und herunterladen. Wiederherstellen geschieht auf dem Server (siehe WARTUNG.md).
 
 **Empfehlung zum Start:** zweiten Administrator anlegen, Abteilungen prüfen, Mitarbeiter mit Abteilung anlegen, dann die erste Woche planen und veröffentlichen.
+
+
+## Autoplaner (Planer)
+
+Dienstplan → **Autoplaner**. 1) Abteilung wählen: oben steht der **Stundenrahmen** des Abrechnungszeitraums (Standard 15.–14.): *Soll* (Wochenstunden × Tage/7), *Urlaub* (zählt als erfüllt), *Von* (= Ziel), *Bis* (= Max, optional mit Überstunden-Spielraum; bei Minijob Verdienstgrenze ÷ Stundensatz), *Gesamt* und *Rest*.
+2) **Bedarf** festlegen: Zeitraum, Wochentage, Vorlage oder Uhrzeiten, Anzahl Personen (mehrere Bedarfszeilen möglich).
+3) **Vorschlag berechnen**: Es wird nichts gespeichert. Angezeigt werden Besetzung, nicht besetzbare Schichten mit Gründen (z. B. „nicht verfügbar“, „Urlaub“, „Stundenbudget erreicht“) und die Stunden je Person.
+4) **Übernehmen**: Die Schichten werden angelegt, aber noch nicht veröffentlicht. Im Dienstplan prüfen, anpassen und veröffentlichen. Ein zweiter Lauf legt nichts doppelt an und befüllt vorhandene offene Schichten.
+Der Starttag des Abrechnungszeitraums steht unter Verwaltung → Einstellungen.
+
+**Aushilfen:** In der Personalverwaltung „Aushilfe“ ankreuzen. Für Aushilfen gibt es **kein Stundenkonto**: kein Soll, kein Ziel, keine Urlaubsgutschrift, keine Plus-/Minusstunden und keine Vertragsstunden-Warnung. Der Autoplaner plant sie nachrangig nach Verfügbarkeit, bei Minijob nur bis zur Verdienstgrenze, und Einsätze erst mindestens 4 Tage im Voraus.

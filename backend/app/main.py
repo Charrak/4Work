@@ -15,11 +15,28 @@ from .hub import hub
 from .ratelimit import api_limiter
 from .logging_setup import setup_logging
 from . import models  # noqa: F401  (registriert alle Tabellen)
-from .routers import (admin, auth, availability, documents, personnel, leave, messages, reports, shifts, swaps, templates, time,
+from .routers import (admin, auth, design, terminal, fragebogen_link, autoplan, availability, branding, documents, vertragsvorlagen, personnel, leave, messages, planwerkzeuge, printlog, reports, shifts, swaps, tasks, templates, time,
                       users)
 
 setup_logging()
 log = logging.getLogger("dienstplan")
+
+
+def _add_missing_columns() -> None:
+    """Nur Entwicklung (ohne Alembic): neue, optionale Spalten an bestehende Tabellen anfügen,
+    damit eine vorhandene dienstplan.db nach Updates weiter funktioniert."""
+    import sqlalchemy as sa
+    insp = sa.inspect(engine)
+    for table in Base.metadata.sorted_tables:
+        if not insp.has_table(table.name):
+            continue
+        have = {c["name"] for c in insp.get_columns(table.name)}
+        for col in table.columns:
+            if col.name not in have and col.nullable:
+                ddl = f'ALTER TABLE "{table.name}" ADD COLUMN "{col.name}" {col.type.compile(engine.dialect)}'
+                with engine.begin() as con:
+                    con.execute(sa.text(ddl))
+                log.info("Spalte ergänzt: %s.%s", table.name, col.name)
 
 
 @asynccontextmanager
@@ -27,8 +44,68 @@ async def lifespan(app: FastAPI):
     hub.loop = asyncio.get_running_loop()
     if settings.auto_create_tables:
         Base.metadata.create_all(engine)
+        _add_missing_columns()
+    _load_bundesland()
+    task = asyncio.create_task(_nightly()) if settings.backup_auto_hour >= 0 else None
     log.info("Dienstplan %s gestartet (%s)", settings.version, settings.env)
     yield
+    if task:
+        task.cancel()
+
+
+def _nightly_once() -> None:
+    """Nachts: verschlüsselte Sicherung + Wiederherstellungstest, danach Löschfristen anwenden."""
+    from datetime import datetime as _dt
+    from .services import backup as backup_service
+    last = backup_service.read_status().get("last_run")
+    recent = False
+    try:
+        recent = bool(last) and (_dt.utcnow() - _dt.fromisoformat(last)).total_seconds() < 20 * 3600 \
+            and backup_service.read_status().get("last_ok")
+    except ValueError:
+        pass
+    if not recent:   # z. B. schon per cron (scripts/backup.sh) gesichert → nicht doppelt
+        st = backup_service.backup_and_verify(source="auto")
+        log.info("Nächtliche Sicherung: ok=%s %s", st.get("last_ok"), st.get("last_detail"))
+    from sqlalchemy import select as _sel
+    from .db import SessionLocal
+    from .models import Tenant
+    from .services import loeschfristen
+    with SessionLocal() as db:
+        for tid in db.scalars(_sel(Tenant.id)).all():
+            res = loeschfristen.run(db, tid, dry_run=False)
+            db.commit()
+            if any(res.values()):
+                log.info("Löschfristen Betrieb %s: %s", tid, res)
+
+
+async def _nightly() -> None:
+    from datetime import datetime, timedelta
+    while True:
+        now = datetime.now()
+        nxt = now.replace(hour=settings.backup_auto_hour, minute=7, second=0, microsecond=0)
+        if nxt <= now:
+            nxt += timedelta(days=1)
+        await asyncio.sleep((nxt - now).total_seconds())
+        try:
+            await asyncio.to_thread(_nightly_once)
+        except Exception:  # noqa: BLE001
+            log.exception("Nächtlicher Lauf fehlgeschlagen")
+
+
+def _load_bundesland() -> None:
+    """Gewähltes Bundesland für die Feiertage laden (Standard NRW)."""
+    try:
+        from sqlalchemy import select as _sel
+        from .db import SessionLocal
+        from .holidays import set_state
+        from .models import Setting
+        with SessionLocal() as db:
+            v = db.scalar(_sel(Setting.value).where(Setting.key == "bundesland").limit(1))
+            if v:
+                set_state(v)
+    except Exception:  # noqa: BLE001 – Feiertage fallen dann auf NRW zurück
+        log.warning("Bundesland konnte nicht geladen werden – nutze NRW")
 
 
 app = FastAPI(title="Dienstplan API", version=settings.version, lifespan=lifespan,
@@ -91,9 +168,11 @@ def health():
     return {"status": "ok", "database": "up", "version": settings.version}
 
 
-for r in (auth.router, users.router, users.roles_router, users.dept_router, shifts.router, swaps.router,
+for r in (fragebogen_link.router, auth.router, users.router, users.roles_router, users.dept_router, planwerkzeuge.router, shifts.router, swaps.router,
           leave.router, time.router, reports.router, messages.router, admin.router,
-          templates.router, documents.router, availability.router, personnel.router):
+          templates.router, documents.router, availability.router, personnel.router,
+          tasks.router, tasks.template_router, autoplan.router, printlog.router, branding.router,
+          vertragsvorlagen.router, design.router, terminal.router):
     app.include_router(r)
 
 

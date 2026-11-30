@@ -19,7 +19,7 @@ def test_backup_create_list_download(world):
     assert re.match(r"^backup-\d{8}-\d{6}\.sqlite3\.enc$", name)
     assert name in [b["name"] for b in admin.get("/api/admin/backups").json()]
     dl = admin.get(f"/api/admin/backups/{name}")
-    assert dl.status_code == 200 and dl.content[:15] == b"SQLite format 3"
+    assert dl.status_code == 200 and dl.content[:5] == b"DPBK1"   # verschlüsselt, kein Klartext-SQLite
     assert admin.get("/api/admin/backups/..%2F..%2Fetc%2Fpasswd").status_code == 404
     assert admin.get("/api/admin/backups/evil.sh").status_code == 404
 
@@ -82,3 +82,11 @@ def test_websocket_rejects_anonymous(client):
 
 def test_health(client):
     assert client.get("/api/health").json()["status"] == "ok"
+
+
+def test_audit_names_and_dates(world):
+    admin, uid = world["admin"], world["ids"]["anna"]
+    admin.get(f"/api/personnel/{uid}")
+    rows = admin.get("/api/admin/audit?action=personnel.view").json()
+    assert rows and rows[0]["user_name"] and rows[0]["refs"][str(uid)] == "Anna"
+    assert admin.get("/api/admin/audit?since=2000-01-01&until=2000-01-02").json() == []

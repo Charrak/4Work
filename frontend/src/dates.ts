@@ -6,6 +6,13 @@ export const startOfWeek = (d: Date): Date => addDays(startOfDay(d), -((d.getDay
 export const ymd = (d: Date): string => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 export const fmtTime = (s: string): string => new Date(s).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
 export const fmtDay = (d: Date): string => d.toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit" });
+/** „Di., 01.12., 22:00 – Mi. 06:00“: endet die Schicht an einem anderen Tag, steht der Endtag dabei. */
+export const fmtSpan = (start: string, end: string): string => {
+  const a = new Date(start), b = new Date(end);
+  const sameDay = a.toDateString() === b.toDateString();
+  const endDay = b.getFullYear() !== a.getFullYear() ? fmtDay(b) + b.getFullYear() : fmtDay(b).split(",")[0];
+  return `${fmtDay(a)}, ${fmtTime(start)}${sameDay ? "–" : ` – ${endDay} `}${fmtTime(end)}`;
+};
 export const fmtDate = (s: string | Date): string =>
   (typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(s + "T00:00:00") : new Date(s))
     .toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });

@@ -129,7 +129,7 @@ def test_backup_includes_documents(world):
     upload(admin, "f.pdf", b"%PDF-1", category="allgemein")
     name = admin.post("/api/admin/backups").json()["name"]
     names = [b["name"] for b in admin.get("/api/admin/backups").json()]
-    assert name in names and any(n.endswith(".files.tar.gz") for n in names)
+    assert name in names and any(n.endswith(".files.tar.gz.enc") for n in names)
 
 
 def test_company_endpoint_and_privacy_setting(world):
@@ -142,6 +142,8 @@ def test_company_endpoint_and_privacy_setting(world):
 def test_new_permissions_exist_in_roles(world):
     roles = world["admin"].get("/api/roles").json()
     assert "documents.view" in roles["roles"]["benutzer"] and "documents.manage" not in roles["roles"]["benutzer"]
+    assert "availability.manage" in roles["permissions"]
+    assert "availability.manage" in roles["roles"]["mitarbeiter"] and "availability.manage" not in roles["roles"]["benutzer"]
 
 
 
@@ -207,6 +209,67 @@ def test_availability_warning_and_privacy(world):
     assert r.status_code == 422 and "nicht verfügbar" in r.json()["detail"]["message"]
     body.update(start=_utc(mon, "14:00"), end=_utc(mon, "18:00"))
     assert admin.post("/api/shifts", json=body).status_code == 201
+
+
+def test_availability_single_day_and_weekly_distinct(world):
+    admin, dept, uid = world["admin"], world["dept"], world["ids"]["anna"]
+    mon = _free_monday()
+    tue = mon + timedelta(days=1)
+    anna = world["new_client"]("anna@test.de")
+    r = anna.put("/api/availability", json={"items": [{"on_date": tue.isoformat(), "start_time": "08:00", "end_time": "16:00", "note": "Arzt"}]})
+    assert r.status_code == 200, r.text
+    assert r.json()[0]["on_date"] == tue.isoformat() and r.json()[0]["weekday"] == 1     # Wochentag wird abgeleitet
+    # Entweder Wochentag oder Datum
+    assert anna.put("/api/availability", json={"items": [{"start_time": "08:00", "end_time": "09:00"}]}).status_code == 422
+    anna.put("/api/availability", json={"items": [{"on_date": tue.isoformat(), "start_time": "08:00", "end_time": "16:00", "note": "Arzt"}]})
+    body = {"department_id": dept, "user_id": uid, "start": _utc(tue, "09:00"), "end": _utc(tue, "12:00")}
+    r = admin.post("/api/shifts", json=body)
+    assert r.status_code == 422 and "nicht verfügbar" in r.json()["detail"]["message"]
+    # Derselbe Wochentag in der Folgewoche ist frei (Einzeltag ≠ wöchentlich)
+    nxt = tue + timedelta(days=7)
+    ok = {**body, "start": _utc(nxt, "09:00"), "end": _utc(nxt, "12:00")}
+    assert admin.post("/api/shifts", json=ok).status_code == 201
+
+
+def test_availability_of_others_for_admin_and_planner_only(world):
+    admin, ids, dept = world["admin"], world["ids"], world["dept"]
+    anna = world["new_client"]("anna@test.de")
+    ben = world["new_client"]("ben@test.de")
+    planer = world["new_client"]("planer@test.de")
+    item = {"weekday": 2, "start_time": "00:00", "end_time": "12:00", "note": "pflegt Angehörige"}
+    # Admin pflegt für Anna
+    r = admin.put(f"/api/availability?user_id={ids['anna']}", json={"items": [item]})
+    assert r.status_code == 200 and r.json()[0]["user_id"] == ids["anna"]
+    assert len(anna.get("/api/availability").json()) == 1
+    assert admin.get("/api/availability").json() == []                      # eigene Liste des Admins unberührt
+    # Planer sehen und bearbeiten (Standard der Planer-Rolle)
+    assert len(planer.get(f"/api/availability?user_id={ids['anna']}").json()) == 1
+    assert len(planer.get("/api/availability/all").json()) == 1
+    # Normale Mitarbeiter dürfen fremde Angaben weder sehen noch ändern – auch nicht von Kollegen
+    assert ben.get(f"/api/availability?user_id={ids['anna']}").status_code == 403
+    assert ben.get("/api/availability/all").status_code == 403
+    assert ben.put(f"/api/availability?user_id={ids['anna']}", json={"items": []}).status_code == 403
+    assert anna.get(f"/api/availability?user_id={ids['ben']}").status_code == 403
+    assert len(anna.get("/api/availability").json()) == 1                   # nichts verändert
+    # Planer sieht den Grund im Planungshinweis
+    wed = _free_monday() + timedelta(days=2)
+    body = {"department_id": dept, "user_id": ids["anna"], "start": _utc(wed, "08:00"), "end": _utc(wed, "11:00")}
+    r = planer.post("/api/shifts", json=body)
+    assert r.status_code == 422 and "pflegt Angehörige" in r.json()["detail"]["message"]
+    # Planer ändert Annas Angaben
+    assert planer.put(f"/api/availability?user_id={ids['anna']}", json={"items": []}).status_code == 200
+    assert anna.get("/api/availability").json() == []
+    # Der Administrator kann der Planer-Rolle das Recht wieder entziehen; dann sieht der Planer den Grund nicht mehr
+    admin.put(f"/api/availability?user_id={ids['anna']}", json={"items": [item]})
+    perms = admin.get("/api/roles").json()["roles"]["mitarbeiter"]
+    assert "availability.manage" in perms
+    assert admin.put("/api/roles/mitarbeiter", json={"permissions": [p for p in perms if p != "availability.manage"]}).status_code == 200
+    assert planer.get(f"/api/availability?user_id={ids['anna']}").status_code == 403
+    r = planer.post("/api/shifts", json=body)
+    assert r.status_code == 422 and "nicht verfügbar" in r.json()["detail"]["message"] and "pflegt Angehörige" not in r.json()["detail"]["message"]
+    # Protokoll nennt die betroffene Person
+    rows = admin.get("/api/admin/audit?limit=200").json()
+    assert any(x["action"] == "availability.update" and f"fuer_user={ids['anna']}" in x["detail"] for x in rows)
 
 
 # ---------- v1.3: Mindestlohn, Höchstarbeitszeit, Vertragsstunden ----------
@@ -342,7 +405,7 @@ def test_clock_in_blocked_when_limit_reached_and_setting_on(world):
     _entry(uid, now - td(hours=5), now - td(hours=1))                  # Ruhezeit seit dem Ausstempeln nur 1 h
     assert anna.post("/api/time/clock-in", json={}).status_code == 201   # Sperre aus: nur Protokolleintrag
     anna.post("/api/time/clock-out")
-    assert admin.put("/api/admin/settings", json={"values": {"block_clock_over_limit": "true"}}).status_code == 200
+    assert admin.put("/api/admin/settings", json={"values": {"block_clock_over_limit": "1"}}).status_code == 200
     r = anna.post("/api/time/clock-in", json={})
     assert r.status_code == 422 and "Einstempeln nicht möglich" in r.json()["detail"]["message"]
 
