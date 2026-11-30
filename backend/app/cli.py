@@ -125,9 +125,9 @@ def cmd_seed_demo(a) -> int:
 
 
 def cmd_backup(a) -> int:
-    path = backup_service.create_backup()
-    print(path)
-    return 0
+    st = backup_service.backup_and_verify(source="cron")
+    print(st.get("last_name", ""), "-", st.get("last_detail", ""))
+    return 0 if st.get("last_ok") else 1
 
 
 def cmd_gen_key(a) -> int:

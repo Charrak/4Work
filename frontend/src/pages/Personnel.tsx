@@ -17,7 +17,7 @@ interface FileData {
     is_minor: boolean; is_minijob: boolean; minijob_limit: number | null };
   wages: { id: number; hourly_rate: number; monthly_salary?: number | null; valid_from: string }[];
   year: number;
-  leave: { entitlement: number; used: number; pending: number; remaining: number; vacation_days_taken: number; sick_days: number };
+  leave: { entitlement: number; used: number; pending: number; remaining: number; vacation_days_taken: number; sick_days: number | null };
   time: Record<string, number | null>;
   documents: { id: number; category: string; title: string; filename: string; size: number; created_at: string }[];
   history: { id: number; action: string; detail: string; created_at: string }[];
@@ -120,7 +120,7 @@ export default function Personnel() {
       <Card title={`Urlaub und Fehltage ${d.year}`}>
         <p>
           Anspruch <b>{d.leave.entitlement}</b> · genommen <b>{d.leave.used}</b> · beantragt <b>{d.leave.pending}</b> · Rest <b>{d.leave.remaining}</b> Tage<br />
-          Krankheitstage (genehmigt): <b>{d.leave.sick_days}</b>
+          Krankheitstage (genehmigt): <b>{d.leave.sick_days ?? "🔒 nur mit Recht „Gesundheitsdaten sehen“"}</b>
         </p>
       </Card>
       {can("availability.manage") && <AvailabilityCard userId={d.profile.id} title="Verfügbarkeit" />}

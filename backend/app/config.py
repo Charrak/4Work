@@ -37,6 +37,9 @@ class Settings:
     enable_api_docs: bool
     documents_key: str
     backup_passphrase: str
+    clamav_host: str = ""
+    clamav_port: int = 3310
+    backup_auto_hour: int = -1
     version: str = "1.10.0"
 
 
@@ -88,6 +91,9 @@ def load_settings() -> Settings:
         enable_api_docs=_bool("ENABLE_API_DOCS", env != "production"),
         documents_key=docs_key,
         backup_passphrase=passphrase,
+        clamav_host=os.environ.get("CLAMAV_HOST", "").strip(),
+        clamav_port=int(os.environ.get("CLAMAV_PORT", "3310")),
+        backup_auto_hour=int(os.environ.get("BACKUP_AUTO_HOUR", "3" if env == "production" else "-1")),
     )
 
 

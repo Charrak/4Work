@@ -50,6 +50,9 @@ async def read_pdf(request: Request) -> bytes:
             raise HTTPException(413, f"Datei zu groß (maximal {settings.max_upload_mb} MB)")
     if not bytes(data[:4]) == b"%PDF":
         raise HTTPException(422, "Bitte eine PDF-Datei hochladen")
+    from fastapi.concurrency import run_in_threadpool
+    from ..services import virenscan
+    await run_in_threadpool(virenscan.check_upload, bytes(data))
     return bytes(data)
 
 

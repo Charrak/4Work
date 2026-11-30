@@ -106,3 +106,84 @@ def prune_backups() -> None:
                         and f.name.removesuffix(".enc").endswith(kind)), key=lambda f: f.name.removesuffix(".enc"))
         for f in files[:-settings.backup_keep]:
             f.unlink(missing_ok=True)
+
+
+# ---------- Wiederherstellungstest und Status ----------
+import json as _json
+import tempfile as _tempfile
+
+STATUS_FILE = "status.json"
+
+
+def _status_path() -> Path:
+    return backup_dir() / STATUS_FILE
+
+
+def read_status() -> dict:
+    try:
+        return _json.loads(_status_path().read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_status(**kv) -> None:
+    st = read_status()
+    st.update(kv)
+    tmp = _status_path().with_suffix(".tmp")
+    tmp.write_text(_json.dumps(st, default=str))
+    os.chmod(tmp, 0o600)
+    tmp.replace(_status_path())
+
+
+def verify_backup(path: Path) -> tuple[bool, str]:
+    """Prüft, ob sich eine Sicherung wirklich wiederherstellen ließe – ohne die laufende Datenbank anzufassen:
+    entschlüsseln (Passphrase + Prüfsumme), dann Inhalt lesen (pg_restore --list / SQLite integrity_check / tar)."""
+    with _tempfile.TemporaryDirectory(dir=backup_dir()) as td:
+        plain = Path(td) / path.name.removesuffix(".enc")
+        try:
+            if path.name.endswith(".enc"):
+                if not settings.backup_passphrase:
+                    return False, "Keine BACKUP_PASSPHRASE gesetzt – verschlüsselte Sicherung nicht lesbar"
+                with open(path, "rb") as src, open(plain, "wb") as dst:
+                    crypto.decrypt_stream(src, dst, settings.backup_passphrase)
+            else:
+                plain.write_bytes(path.read_bytes())
+            name = plain.name
+            if name.endswith(".dump"):
+                out = subprocess.run(["pg_restore", "--list", str(plain)], capture_output=True, timeout=600, text=True)
+                if out.returncode != 0:
+                    return False, "pg_restore konnte die Sicherung nicht lesen"
+                tables = sum(1 for line in out.stdout.splitlines() if " TABLE DATA " in line)
+                return True, f"Datenbank lesbar ({tables} Tabellen mit Daten)"
+            if name.endswith(".sqlite3"):
+                con = sqlite3.connect(plain)
+                try:
+                    ok = con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+                    n = con.execute("SELECT count(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
+                finally:
+                    con.close()
+                return ok, f"Datenbank lesbar ({n} Tabellen)" if ok else "Datenbankdatei beschädigt"
+            if name.endswith(".files.tar.gz"):
+                with tarfile.open(plain, "r:gz") as tar:
+                    n = sum(1 for m in tar.getmembers() if m.isfile())
+                return True, f"Dokumentenarchiv lesbar ({n} Dateien)"
+            return False, "Unbekannte Sicherungsart"
+        except crypto.CryptoError:
+            return False, "Entschlüsselung fehlgeschlagen (falsche Passphrase oder Datei beschädigt)"
+        except Exception as e:  # noqa: BLE001
+            return False, f"Prüfung fehlgeschlagen ({type(e).__name__})"
+
+
+def backup_and_verify(source: str = "auto") -> dict:
+    """Sicherung erstellen und sofort einen Wiederherstellungstest machen. Ergebnis landet in status.json."""
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    try:
+        path = create_backup()
+    except Exception as e:  # noqa: BLE001
+        _write_status(last_run=now.isoformat(), last_source=source, last_ok=False,
+                      last_detail=f"Backup fehlgeschlagen ({type(e).__name__})")
+        return read_status()
+    ok, detail = verify_backup(path)
+    _write_status(last_run=now.isoformat(), last_source=source, last_ok=ok, last_name=path.name,
+                  last_detail=detail, last_encrypted=path.name.endswith(".enc"))
+    return read_status()

@@ -252,3 +252,79 @@ def mail_test(request: Request, user: User = Depends(require("settings.manage"))
     audit(db, user, "mail.test", "ok" if ok else "fehler", request)
     db.commit()
     return {"ok": ok, "message": msg if not ok else f"Test-E-Mail an {user.email} gesendet – bitte Posteingang (und Spam) prüfen."}
+
+
+# ---------- Datenschutz & Sicherheit ----------
+@router.get("/sicherheit")
+def security_status(user: User = Depends(require("admin.audit")), db: Session = Depends(get_db)):
+    from ..services import virenscan
+    from ..services.common import permissions_for
+    people = db.scalars(select(User).where(User.tenant_id == user.tenant_id, User.is_active.is_(True),
+                                           User.deleted_at.is_(None)).order_by(User.name)).all()
+    st = backup_service.read_status()
+    return {
+        "virenscan": virenscan.status(),
+        "backup": {
+            "encrypted": bool(settings.backup_passphrase),
+            "auto_hour": settings.backup_auto_hour,
+            "count": len(backup_service.list_backups()),
+            "last_run": st.get("last_run"), "last_ok": st.get("last_ok"), "last_detail": st.get("last_detail"),
+            "last_name": st.get("last_name"), "last_source": st.get("last_source"),
+        },
+        "https": settings.cookie_secure and settings.app_url.startswith("https://"),
+        "health_people": [{"id": u.id, "name": u.name, "role": u.role} for u in people
+                          if "health.view" in permissions_for(db, u)],
+    }
+
+
+@router.post("/backups/test")
+def backup_now_and_test(request: Request, user: User = Depends(require("admin.backup")), db: Session = Depends(get_db)):
+    st = backup_service.backup_and_verify(source="manuell")
+    audit(db, user, "backup.test", f"ok={st.get('last_ok')} {st.get('last_name', '')}", request)
+    db.commit()
+    return st
+
+
+class FristenIn(BaseModel):
+    values: dict[str, int]
+
+
+@router.get("/loeschfristen")
+def get_fristen(user: User = Depends(require("settings.manage")), db: Session = Depends(get_db)):
+    from ..services import loeschfristen as lf
+    vals = lf.get_rules(db, user.tenant_id)
+    preview = lf.run(db, user.tenant_id, dry_run=True)
+    db.rollback()
+    return {"rules": [{"key": k, **meta, "value": vals[k], "pending": preview[k]} for k, meta in lf.RULES.items()]}
+
+
+@router.put("/loeschfristen")
+def put_fristen(body: FristenIn, request: Request, user: User = Depends(require("settings.manage")),
+                db: Session = Depends(get_db)):
+    from ..services import loeschfristen as lf
+    if user.role != "admin":
+        raise HTTPException(403, "Löschfristen darf nur ein Administrator festlegen")
+    for k, v in body.values.items():
+        if k not in lf.RULES:
+            raise HTTPException(422, f"Unbekannte Frist: {k}")
+        if not (0 <= v <= lf.RULES[k]["max"]):
+            raise HTTPException(422, f"{lf.RULES[k]['label']}: 0 bis {lf.RULES[k]['max']} {lf.RULES[k]['unit']}")
+        row = db.get(Setting, (user.tenant_id, k))
+        if row:
+            row.value = str(v)
+        else:
+            db.add(Setting(tenant_id=user.tenant_id, key=k, value=str(v)))
+    audit(db, user, "loeschfristen.update", " ".join(f"{k.removeprefix('loeschfrist_')}={v}" for k, v in body.values.items()), request)
+    db.commit()
+    return get_fristen(user, db)
+
+
+@router.post("/loeschfristen/jetzt")
+def run_fristen(request: Request, user: User = Depends(require("settings.manage")), db: Session = Depends(get_db)):
+    from ..services import loeschfristen as lf
+    if user.role != "admin":
+        raise HTTPException(403, "Nur ein Administrator darf Löschungen auslösen")
+    res = lf.run(db, user.tenant_id, dry_run=False)
+    audit(db, user, "loeschfristen.manuell", " ".join(f"{k.removeprefix('loeschfrist_')}={v}" for k, v in res.items()), request)
+    db.commit()
+    return res

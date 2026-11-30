@@ -23,6 +23,7 @@ ALL_PERMISSIONS = {
     "tasks.stats_people": "Aufgaben-Statistik pro Person",
     "documents.view": "Dokumente ansehen (eigene und Firmendokumente)",
     "documents.manage": "Dokumente aller Personen verwalten",
+    "health.view": "Gesundheitsdaten sehen (Atteste, Krankmeldungen, Krankheitstage) – DSGVO Art. 9",
     "settings.manage": "Einstellungen ändern",
     "design.expert": "Expert-Design: eigene Farben und Designs wählen",
     "admin.audit": "Protokolle und Systeminformationen",

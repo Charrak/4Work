@@ -5,6 +5,8 @@ Passwort verschlüsselt gespeichert) – oder, wenn dort nichts eingetragen ist,
 """
 import logging
 import smtplib
+import socket
+import ssl
 from dataclasses import dataclass
 from email.message import EmailMessage
 from email.utils import formataddr
@@ -49,6 +51,22 @@ def load_config(tenant_id: Optional[int] = None) -> MailConfig:
                       settings.smtp_from, "", "env" if settings.smtp_host else "")
 
 
+def _ipv4(host: str, port: int) -> str:
+    """Docker-Container auf Oracle Cloud haben oft kein IPv6 – Gmail & Co. liefern aber zuerst IPv6. Daher fest IPv4."""
+    return socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)[0][4][0]
+
+
+class _SMTP4(smtplib.SMTP):
+    def _get_socket(self, host, port, timeout):
+        return socket.create_connection((_ipv4(host, port), port), timeout, self.source_address)
+
+
+class _SMTPSSL4(smtplib.SMTP_SSL):
+    def _get_socket(self, host, port, timeout):
+        sock = socket.create_connection((_ipv4(host, port), port), timeout, self.source_address)
+        return self.context.wrap_socket(sock, server_hostname=host)
+
+
 def send_mail(to: str, subject: str, body: str) -> bool:
     """Sendet per SMTP. Ohne Konfiguration wird nur ein Hinweis ins Server-Log geschrieben."""
     return send_mail_detail(to, subject, body)[0]
@@ -66,13 +84,13 @@ def send_mail_detail(to: str, subject: str, body: str, cfg: Optional[MailConfig]
     msg.set_content(body)
     try:
         if cfg.port == 465:          # SSL von Anfang an (z. B. GoDaddy, IONOS, Strato)
-            with smtplib.SMTP_SSL(cfg.host, 465, timeout=15) as s:
+            with _SMTPSSL4(cfg.host, 465, timeout=20, context=ssl.create_default_context()) as s:
                 if cfg.user:
                     s.login(cfg.user, cfg.password)
                 s.send_message(msg)
         else:                        # 587: STARTTLS
-            with smtplib.SMTP(cfg.host, cfg.port, timeout=15) as s:
-                s.starttls()
+            with _SMTP4(cfg.host, cfg.port, timeout=20) as s:
+                s.starttls(context=ssl.create_default_context())
                 if cfg.user:
                     s.login(cfg.user, cfg.password)
                 s.send_message(msg)
@@ -83,6 +101,16 @@ def send_mail_detail(to: str, subject: str, body: str, cfg: Optional[MailConfig]
     except smtplib.SMTPSenderRefused:
         log.exception("E-Mail-Versand fehlgeschlagen (Absender)")
         return False, "Absender abgelehnt – die Absender-Adresse muss zum Mail-Konto passen."
+    except socket.gaierror:
+        log.exception("E-Mail-Versand fehlgeschlagen (DNS)")
+        return False, f"Mailserver „{cfg.host}“ nicht gefunden – Schreibweise prüfen."
+    except (TimeoutError, socket.timeout):
+        log.exception("E-Mail-Versand fehlgeschlagen (Zeitüberschreitung)")
+        return False, (f"Keine Antwort von {cfg.host}:{cfg.port}. Vermutlich blockiert eine Firewall den Ausgang – "
+                       "bitte den anderen Port probieren (465 statt 587 oder umgekehrt) bzw. in Oracle Cloud die Egress-Regeln prüfen.")
+    except ssl.SSLError as e:
+        log.exception("E-Mail-Versand fehlgeschlagen (TLS)")
+        return False, f"Verschlüsselung mit dem Mailserver fehlgeschlagen ({e.reason or e}). Port prüfen: 465 = SSL, 587 = STARTTLS."
     except (OSError, smtplib.SMTPException) as e:
         log.exception("E-Mail-Versand fehlgeschlagen")
         return False, f"Mailserver nicht erreichbar ({type(e).__name__}: {e}). Server/Port prüfen – Oracle Cloud sperrt Port 25, bitte 587 oder 465."
