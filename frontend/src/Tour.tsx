@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { get, post } from "./api";
 import { useAuth } from "./context";
@@ -51,8 +51,9 @@ export default function Tour() {
   const [i, setI] = useState(0);
   const [rect, setRect] = useState<DOMRect | null>(null);
   // nur die Schritte, die zur Rolle bzw. zu den eigenen Rechten passen
-  const steps = STEPS.filter((s) => !s.perm || s.perm.some((p) => can(p)))
-    .map((s) => ({ ...s, text: s.text.replace("{intro}", INTRO[role] ?? INTRO.benutzer) }));
+  const permKey = STEPS.map((s) => (!s.perm || s.perm.some((p) => can(p)) ? "1" : "0")).join("");
+  const steps = useMemo(() => STEPS.filter((_, k) => permKey[k] === "1")
+    .map((s) => ({ ...s, text: s.text.replace("{intro}", INTRO[role] ?? INTRO.benutzer) })), [permKey, role]);
   const step = steps[i];
 
   const begin = useCallback(() => { setI(0); setOpen(true); }, []);
@@ -71,18 +72,30 @@ export default function Tour() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [me?.id]);
 
+  const sel = step?.sel?.join("|") ?? "";
   const measure = useCallback(() => {
-    if (!open || !step) return;
-    const el = findTarget(step.sel);
-    if (el) { el.scrollIntoView({ block: "nearest", inline: "nearest" }); setRect(el.getBoundingClientRect()); } else setRect(null);
-  }, [open, step]);
-  useLayoutEffect(() => { measure(); }, [measure, i]);
+    if (!open) return;
+    const el = findTarget(sel ? sel.split("|") : undefined);
+    const r = el ? el.getBoundingClientRect() : null;
+    // nur aktualisieren, wenn sich die Position wirklich geändert hat (sonst Endlosschleife)
+    setRect((old) => (old && r && old.top === r.top && old.left === r.left && old.width === r.width && old.height === r.height) || (!old && !r) ? old : r);
+  }, [open, sel]);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const el = findTarget(sel ? sel.split("|") : undefined);
+    el?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    measure();
+  }, [open, sel, i, measure]);
   useEffect(() => {
     if (!open) return;
     window.addEventListener("resize", measure); window.addEventListener("scroll", measure, true);
+    return () => { window.removeEventListener("resize", measure); window.removeEventListener("scroll", measure, true); };
+  }, [open, measure]);
+  useEffect(() => {
+    if (!open) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") finish(); if (e.key === "ArrowRight") next(); if (e.key === "ArrowLeft") setI((x) => Math.max(0, x - 1)); };
     window.addEventListener("keydown", onKey);
-    return () => { window.removeEventListener("resize", measure); window.removeEventListener("scroll", measure, true); window.removeEventListener("keydown", onKey); };
+    return () => window.removeEventListener("keydown", onKey);
   });
 
   const finish = () => { setOpen(false); if (!viewAs) post("/hanti/rundgang", { fertig: true }).catch(() => undefined); };
