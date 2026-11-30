@@ -24,12 +24,11 @@ export default function HantiSettings() {
   useEffect(() => { get<HantiConfig>("/hanti/einstellungen").then((c) => setCfg({ ...emptyConfig(), ...c })).catch((e) => setError((e as Error).message)); }, []);
   if (!cfg) return <ErrorBox error={error} />;
   const set = (p: Partial<HantiConfig>) => setCfg({ ...cfg, ...p });
-  const setList = (k: HantiListKey, text: string) => set({ [k]: text.split("\n") } as Partial<HantiConfig>);
   const setTask = (i: number, p: Partial<AufgabeVorschlag>) => set({ aufgaben: cfg.aufgaben.map((a, j) => (j === i ? { ...a, ...p } : a)) });
   const save = async () => {
     setError(null);
     try {
-      const body = { ...cfg, aufgaben: cfg.aufgaben.filter((a) => a.titel.trim()) };
+      const body = { ...cfg, nur_eigene: false, aufgaben: cfg.aufgaben.filter((a) => a.titel.trim()) };
       const r = await put<HantiConfig>("/hanti/einstellungen", body);
       setCfg({ ...emptyConfig(), ...r }); toast("Hanti-Einstellungen gespeichert");
     } catch (e) { setError((e as Error).message); }
@@ -53,33 +52,17 @@ export default function HantiSettings() {
                 <option value="oft">oft</option>
               </select>
             </Field>
-            <label className="row"><input type="checkbox" checked={cfg.nur_eigene} onChange={(e) => set({ nur_eigene: e.target.checked })} />
-              Nur eigene Sprüche verwenden (Standard-Sprüche weglassen, wo eigene vorhanden sind)</label>
+
           </div>
         </div>
       </Card>
 
       <Card title="💬 Sprüche">
-        <p className="muted small">Ein Spruch pro Zeile. <b>{"{name}"}</b> wird durch den Vornamen ersetzt. Eigene Sprüche kommen doppelt so oft wie die Standard-Sprüche.</p>
-        {HANTI_LISTS.map(({ key, label, hint }) => {
-          const own = cfg[key].filter((x) => x.trim()).length;
-          return (
-            <details key={key} className="hanti-list">
-              <summary><b>{label}</b> <span className="muted small">· {own ? `${own} eigene` : "nur Standard"}</span></summary>
-              <p className="muted small">{hint}</p>
-              <textarea rows={Math.max(3, Math.min(8, cfg[key].length + 1))} value={cfg[key].join("\n")} placeholder={HANTI_DEFAULTS[key].slice(0, 2).join("\n")}
-                onChange={(e) => setList(key, e.target.value)} />
-              <div className="hanti-defaults">
-                <span className="muted small">Standard:</span>
-                {HANTI_DEFAULTS[key].map((d) => (
-                  <button type="button" key={d} className="chip" title="In meine Liste übernehmen und anpassen"
-                    onClick={() => !cfg[key].includes(d) && setList(key, [...cfg[key].filter((x) => x.trim()), d].join("\n"))}>{d} ＋</button>
-                ))}
-              </div>
-              <button type="button" className="link small" onClick={() => tryIt(key)}>▶ Probieren</button>
-            </details>
-          );
-        })}
+        <p className="muted small">Jede Liste startet mit Hantis Standard-Sätzen. Sätze ändern, mit ✕ entfernen oder mit <b>＋ Satz hinzufügen</b> beliebig viele eigene dazunehmen – alles zusammen ist dann Hantis Auswahl. <b>{"{name}"}</b> wird durch den Vornamen ersetzt.</p>
+        {HANTI_LISTS.map(({ key, label, hint }) => (
+          <SentenceList key={key} label={label} hint={hint} defaults={HANTI_DEFAULTS[key]} value={cfg[key]}
+            onChange={(v) => set({ [key]: v } as Partial<HantiConfig>)} onTry={() => tryIt(key)} />
+        ))}
       </Card>
 
       <Card title="📋 Aufgaben-Vorschläge" actions={cfg.aufgaben.length === 0 ? <Btn onClick={() => set({ aufgaben: BEISPIELE })}>Beispiele einfügen</Btn> : undefined}>
@@ -103,5 +86,37 @@ export default function HantiSettings() {
       <ErrorBox error={error} />
       <div className="row" style={{ marginBottom: "2rem" }}><Btn kind="primary" onClick={save}>Speichern</Btn></div>
     </>
+  );
+}
+
+/** Eine Satz-Liste: jede Zeile ein Satz, ✕ entfernt, ＋ fügt hinzu. Ungespeichert = Standard-Sätze. */
+function SentenceList({ label, hint, defaults, value, onChange, onTry }: {
+  label: string; hint: string; defaults: string[]; value: string[]; onChange: (v: string[]) => void; onTry: () => void;
+}) {
+  const [focusLast, setFocusLast] = useState(false);
+  const list = value.length ? value : defaults;
+  const custom = value.length > 0 && JSON.stringify(value) !== JSON.stringify(defaults);
+  const edit = (next: string[]) => onChange(next.length ? next : [""]);
+  return (
+    <details className="hanti-list">
+      <summary><b>{label}</b> <span className="muted small">· {list.filter((x) => x.trim()).length} Sätze{custom ? " · angepasst" : " · Standard"}</span></summary>
+      <p className="muted small">{hint}</p>
+      <div className="sentences">
+        {list.map((t, i) => (
+          <div className="sentence" key={i}>
+            <input value={t} maxLength={200} placeholder="Neuer Satz, z. B. „Super Arbeit, {name}! 💪“"
+              ref={(el) => { if (el && focusLast && i === list.length - 1) { el.focus(); setFocusLast(false); } }}
+              onChange={(e) => edit(list.map((x, j) => (j === i ? e.target.value : x)))}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); edit([...list, ""]); setFocusLast(true); } }} />
+            <button type="button" className="icon-x" aria-label="Satz entfernen" onClick={() => edit(list.filter((_, j) => j !== i))}>✕</button>
+          </div>
+        ))}
+      </div>
+      <div className="row" style={{ marginTop: ".4rem" }}>
+        <Btn onClick={() => { edit([...list, ""]); setFocusLast(true); }}>＋ Satz hinzufügen</Btn>
+        <button type="button" className="link small" onClick={onTry}>▶ Probieren</button>
+        {custom && <button type="button" className="link small" onClick={() => onChange([])}>↺ Standard wiederherstellen</button>}
+      </div>
+    </details>
   );
 }

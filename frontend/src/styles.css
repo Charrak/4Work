@@ -1183,3 +1183,6 @@ pre { background: var(--surface2); border: 1px solid var(--border); border-radiu
 .hanti-defaults { display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; margin-bottom: .3rem; }
 .hanti-defaults .chip { font-size: .8rem; }
 .hanti-task { border: 1px solid var(--border); border-radius: 12px; padding: .6rem .8rem; margin-bottom: .6rem; }
+.sentences { display: flex; flex-direction: column; gap: .35rem; margin-top: .3rem; }
+.sentence { display: flex; gap: .4rem; align-items: center; }
+.sentence input { flex: 1; }
