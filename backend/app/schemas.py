@@ -447,6 +447,8 @@ class TaskIn(BaseModel):
     priority: int = Field(default=1, ge=0, le=2)
     items: list[str] = Field(default_factory=list, max_length=30)
     require_comment: bool = False
+    hanti: bool = False                                   # Hanti informiert und motiviert die Person
+    hanti_note: str = Field(default="", max_length=300)  # persönliche Nachricht (optional)
 
     @field_validator("items")
     @classmethod
@@ -505,6 +507,8 @@ class TaskOut(BaseModel):
     can_complete: bool
     can_edit: bool
     version: int
+    hanti: bool = False
+    hanti_note: str = ""
 
 
 class TaskTemplateIn(BaseModel):

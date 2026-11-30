@@ -393,6 +393,10 @@ class Task(Base):
     template_id: Mapped[Optional[int]] = mapped_column(ForeignKey("task_templates.id", ondelete="SET NULL"), nullable=True)
     created_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # Hanti informiert und motiviert die zugewiesene Person (Sprechblase in der App)
+    hanti: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    hanti_note: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    hanti_seen_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     version: Mapped[int] = mapped_column(Integer, default=1)
     deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 

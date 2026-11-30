@@ -93,7 +93,8 @@ def _outs(db: Session, tasks: list[Task], user: User, perms: set[str]) -> list[T
             completion_comment=t.completion_comment, template_id=t.template_id, created_by=t.created_by,
             created_by_name=names.get(t.created_by),
             overdue=t.status == "open" and t.due_at is not None and t.due_at < now,
-            can_complete=_can_complete(t, user, perms), can_edit=_can_edit(t, user, perms), version=t.version))
+            can_complete=_can_complete(t, user, perms), can_edit=_can_edit(t, user, perms), version=t.version,
+            hanti=bool(t.hanti), hanti_note=t.hanti_note or ""))
     return out
 
 
@@ -210,12 +211,14 @@ def update_task(task_id: int, body: TaskUpdate, request: Request, user: User = D
         raise HTTPException(403, "Diese Aufgabe darf nicht bearbeitet werden")
     check_version(t, body.version)
     _check_targets(db, user, body)
-    old_assignee = t.assignee_id
+    old_assignee, old_hanti = t.assignee_id, bool(t.hanti)
     old = {i["text"]: i for i in _items(t)}
     new_items = [old.get(x, {"text": x, "done": False, "by": None, "at": None}) for x in body.items]
     for k, v in body.model_dump(exclude={"items", "version"}).items():
         setattr(t, k, v)
     t.items = json.dumps(new_items, ensure_ascii=False)
+    if t.assignee_id != old_assignee or (t.hanti and not old_hanti):
+        t.hanti_seen_at = None          # Hanti meldet die Aufgabe (erneut) bei der neuen Person
     t.version += 1
     audit(db, user, "task.update", f"task={t.id}", request)
     if t.assignee_id and t.assignee_id != old_assignee and t.assignee_id != user.id:

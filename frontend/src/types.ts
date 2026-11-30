@@ -80,6 +80,7 @@ export interface Task {
   completed_by: number | null; completed_by_name: string | null; completion_comment: string;
   template_id: number | null; created_by: number | null; created_by_name: string | null;
   overdue: boolean; can_complete: boolean; can_edit: boolean; version: number;
+  hanti?: boolean; hanti_note?: string;
 }
 export interface TaskTemplate {
   id: number; title: string; description: string; department_id: number | null; assignee_id: number | null;

@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { get, post } from "./api";
+import { fmtDay, fmtTime } from "./dates";
+import { useLive } from "./live";
 import { useAuth } from "./context";
 
 /** „Hanti“ – kleine animierte Hantel als Hilfe. Eigene Zeichnung in den Logo-Farben.
@@ -8,12 +11,12 @@ import { useAuth } from "./context";
  *  look (umschauen), love (Herzchen), sleep (schläft mit Zzz), wake (erschrickt und wacht auf). */
 export type Mood = "idle" | "wave" | "lift" | "hop" | "flex" | "wink" | "dance" | "spin" | "stretch" | "look" | "love" | "sleep" | "wake";
 
-export function Hanti({ size = 64, mood = "idle", look = [0, 0] }: { size?: number; mood?: Mood; look?: [number, number] }) {
+export function Hanti({ size = 64, mood = "idle", look = [0, 0], still = false }: { size?: number; mood?: Mood; look?: [number, number]; still?: boolean }) {
   const closed = mood === "sleep" || mood === "stretch";
   const happy = mood === "love" || mood === "hop" || mood === "dance";
   const [lx, ly] = mood === "sleep" ? [0, 0] : look;
   return (
-    <svg className={`hanti ${mood}`} width={size} height={size} viewBox="0 0 120 120" aria-hidden>
+    <svg className={`hanti ${mood}${still ? " still" : ""}`} width={size} height={size} viewBox="0 0 120 120" aria-hidden>
       <ellipse className="h-shadow" cx="60" cy="110" rx="34" ry="5" />
       <g className="h-jump">
         <g className="h-body">
@@ -93,20 +96,31 @@ export function Hanti({ size = 64, mood = "idle", look = [0, 0] }: { size?: numb
   );
 }
 
+type Lage = {
+  new_tasks: { id: number; title: string; due_at: string | null; priority: number; from: string; note: string }[];
+  open_tasks: number; overdue_tasks: number; due_today: number; done_today: number;
+  next_shift: { start: string; end: string; department: string } | null; clocked_in: boolean;
+  leave_to_decide: number; swaps_to_decide: number;
+};
+type Say = { text: string; task?: Lage["new_tasks"][number] } | null;
+
 const IDLE_ACTIONS: { mood: Mood; ms: number; say?: string[] }[] = [
   { mood: "wink", ms: 900 },
   { mood: "look", ms: 2200 },
   { mood: "hop", ms: 1300, say: ["Hopp hopp! 🐰", "Juhu!"] },
   { mood: "flex", ms: 1800, say: ["Schau mal, Muckis! 💪", "Stark, oder?"] },
   { mood: "dance", ms: 2600, say: ["♪ Kleine Pause? ♪", "Tanzpause! 💃"] },
-  { mood: "stretch", ms: 2000, say: ["Mal kurz strecken … 🙆", "Schultern locker lassen!"] },
+  { mood: "stretch", ms: 2000, say: ["Mal kurz strecken … 🙆", "Schultern locker lassen!", "Schluck Wasser? 💧"] },
   { mood: "lift", ms: 1800, say: ["Noch eine Wiederholung! 🏋️", "Hau ruck!"] },
   { mood: "spin", ms: 1100 },
   { mood: "wave", ms: 1400 },
 ];
 const CLICK_SAY = ["Hihi, das kitzelt! 😆", "Wie kann ich helfen?", "Da bin ich! 👋", "Frag mich ruhig!"];
+const PUSH = ["Du schaffst das! 💪", "Ich glaub an dich! ✨", "Schritt für Schritt – los geht’s! 🚀", "Gemeinsam sind wir stark! 💚", "Das wird super! ⭐"];
+const CHEER = ["Super gemacht! ✅", "Klasse, erledigt! 🎉", "Stark! Weiter so! 💪", "Wieder eins geschafft! 🙌", "Du rockst das! 🤘"];
 const pick = <T,>(a: T[]): T => a[Math.floor(Math.random() * a.length)];
 const SLEEP_AFTER = 90_000;
+const ANIM_KEY = "hanti_anim";
 
 function greeting(first: string): string {
   const h = new Date().getHours();
@@ -117,56 +131,131 @@ function greeting(first: string): string {
   return `Guten Abend, ${first}! 🌆`;
 }
 
-/** Steuert Hantis Leben: Zufallsaktionen, Augen folgen der Maus, Einschlafen bei Ruhe, Sprechblasen. */
-function useHantiLife(first: string, paused: boolean) {
+function dueText(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso), now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  const tomorrow = new Date(now.getTime() + 86400000).toDateString() === d.toDateString();
+  if (d < now) return "– war schon fällig";
+  if (sameDay) return `– bis heute ${fmtTime(iso)} Uhr`;
+  if (tomorrow) return `– bis morgen ${fmtTime(iso)} Uhr`;
+  return `– bis ${fmtDay(d)}`;
+}
+
+/** Ein kluger Satz zur aktuellen Lage (nächste Schicht, überfällige Aufgaben, Freigaben). */
+function smartLine(l: Lage | null): string | null {
+  if (!l) return null;
+  const now = Date.now();
+  if (l.overdue_tasks) return `Da wartet noch ${l.overdue_tasks === 1 ? "eine überfällige Aufgabe" : `${l.overdue_tasks} überfällige Aufgaben`} 👀`;
+  if (l.leave_to_decide) return `${l.leave_to_decide === 1 ? "Ein Urlaubsantrag wartet" : `${l.leave_to_decide} Urlaubsanträge warten`} auf deine Entscheidung 📅`;
+  if (l.next_shift) {
+    const st = new Date(l.next_shift.start).getTime();
+    if (st > now && st - now < 3 * 3600_000) return `Deine Schicht beginnt um ${fmtTime(l.next_shift.start)} Uhr – bis gleich! 👋`;
+    if (st <= now && !l.clocked_in) return "Deine Schicht läuft – schon eingestempelt? ⏱️";
+  }
+  if (l.done_today >= 3) return `Schon ${l.done_today} Aufgaben erledigt heute – Wahnsinn! 🏆`;
+  if (l.due_today) return `Heute ${l.due_today === 1 ? "ist noch eine Aufgabe" : `sind noch ${l.due_today} Aufgaben`} fällig ✔️`;
+  return null;
+}
+
+function taskMessage(t: Lage["new_tasks"][number]): string {
+  const von = t.from ? ` von ${t.from}` : "";
+  const extra = t.priority >= 2 ? "Ist wichtig – danke, dass du dich kümmerst! ⭐" : pick(PUSH);
+  return `📋 Neue Aufgabe${von}: „${t.title}“ ${dueText(t.due_at)}${t.note ? `\n💬 „${t.note}“` : ""}\n${extra}`;
+}
+
+/** Steuert Hantis Leben: Zufallsaktionen, Augen folgen der Maus, Einschlafen bei Ruhe, Sprechblasen, Lage. */
+function useHantiLife(first: string, paused: boolean, animOn: boolean) {
   const [mood, setMood] = useState<Mood>("wave");
-  const [say, setSay] = useState<string | null>(null);
+  const [say, setSay] = useState<Say>(null);
   const [look, setLook] = useState<[number, number]>([0, 0]);
+  const [lage, setLage] = useState<Lage | null>(null);
   const moodRef = useRef<Mood>("wave");
+  const sayRef = useRef<Say>(null);
   const timers = useRef<number[]>([]);
   const lastActive = useRef(Date.now());
-  const quiet = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  const reduced = typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  const moving = animOn && !reduced;
 
   const later = (fn: () => void, ms: number) => { timers.current.push(window.setTimeout(fn, ms)); };
+  const speak = (v: Say, ms?: number) => {
+    sayRef.current = v; setSay(v);
+    if (v && ms) later(() => { if (sayRef.current === v) { sayRef.current = null; setSay(null); } }, ms);
+  };
   const act = (m: Mood, ms: number, text?: string) => {
+    if (text) speak({ text }, Math.max(ms, 3200));
+    if (!moving) return;
     moodRef.current = m; setMood(m);
-    if (text) { setSay(text); later(() => setSay(null), Math.max(ms, 2600)); }
     later(() => { if (moodRef.current === m) { moodRef.current = "idle"; setMood("idle"); } }, ms);
   };
 
-  // Begrüßung
+  const refresh = async () => {
+    try {
+      const l = await get<Lage>("/hanti/lage");
+      setLage(l);
+      const t = l.new_tasks[0];
+      if (t && !sayRef.current?.task) { act("hop", 1300); speak({ text: taskMessage(t), task: t }); }   // bleibt, bis bestätigt
+    } catch { /* offline o. ä. – Hanti schweigt dann einfach */ }
+  };
+
   useEffect(() => {
-    if (quiet) { setMood("idle"); return; }
+    if (!moving) { moodRef.current = "idle"; setMood("idle"); }
     act("wave", 2400, greeting(first));
-    return () => { timers.current.forEach(clearTimeout); timers.current = []; };
+    refresh();
+    const iv = window.setInterval(refresh, 120_000);
+    return () => { clearInterval(iv); timers.current.forEach(clearTimeout); timers.current = []; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  useLive(["tasks.changed"], () => { refresh(); });
 
-  // Zufällige kleine Aktionen + Einschlafen
+  // Jubel beim Abhaken einer Aufgabe
   useEffect(() => {
-    if (quiet || paused) return;
+    const on = (e: Event) => {
+      const d = (e as CustomEvent).detail ?? {};
+      const rest = typeof d.open === "number" && d.open > 0 ? ` Noch ${d.open} offen.` : typeof d.open === "number" ? " Alles erledigt! 🏁" : "";
+      act("love", 1500, `${pick(CHEER)}${rest}`);
+      later(refresh, 1500);
+    };
+    window.addEventListener("hanti-cheer", on);
+    return () => window.removeEventListener("hanti-cheer", on);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [moving]);
+
+  // Zufällige kleine Aktionen, ab und zu ein kluger Hinweis, Einschlafen
+  useEffect(() => {
+    if (paused) return;
     let t: number;
+    let n = 0;
     const tick = () => {
+      n++;
       const idleFor = Date.now() - lastActive.current;
-      if (idleFor > SLEEP_AFTER) {
-        if (moodRef.current !== "sleep") { moodRef.current = "sleep"; setMood("sleep"); setSay(null); }
-      } else if (moodRef.current === "idle" && !document.hidden) {
-        const a = pick(IDLE_ACTIONS);
-        act(a.mood, a.ms, a.say && Math.random() < 0.35 ? pick(a.say) : undefined);
+      if (moving && idleFor > SLEEP_AFTER) {
+        if (moodRef.current !== "sleep") { moodRef.current = "sleep"; setMood("sleep"); if (!sayRef.current?.task) speak(null); }
+      } else if (!document.hidden && !sayRef.current?.task) {
+        const smart = n % 4 === 2 ? smartLine(lageRef.current) : null;
+        if (smart) act("look", 2200, smart);
+        else if (moving && moodRef.current === "idle") {
+          const a = pick(IDLE_ACTIONS);
+          act(a.mood, a.ms, a.say && Math.random() < 0.3 ? pick(a.say) : undefined);
+        }
       }
       t = window.setTimeout(tick, 7000 + Math.random() * 9000);
     };
     t = window.setTimeout(tick, 6000);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paused, quiet]);
+  }, [paused, moving]);
+  const lageRef = useRef<Lage | null>(null);
+  lageRef.current = lage;
 
   // Augen folgen der Maus; Aktivität weckt Hanti
   useEffect(() => {
+    if (!moving) return;
     let raf = 0;
+    const wake = () => { if (moodRef.current === "sleep") act("wake", 900, "Huch! Bin wach! 😳"); };
     const onMove = (e: PointerEvent) => {
       lastActive.current = Date.now();
-      if (moodRef.current === "sleep") { act("wake", 900, "Huch! Bin wach! 😳"); return; }
+      if (moodRef.current === "sleep") { wake(); return; }
       if (raf) return;
       raf = requestAnimationFrame(() => {
         raf = 0;
@@ -178,29 +267,47 @@ function useHantiLife(first: string, paused: boolean) {
         setLook([Math.round((dx / d) * 1.6 * 10) / 10, Math.round((dy / d) * 1.6 * 10) / 10]);
       });
     };
-    const onKey = () => { lastActive.current = Date.now(); if (moodRef.current === "sleep") act("wake", 900, "Huch! Bin wach! 😳"); };
+    const onKey = () => { lastActive.current = Date.now(); wake(); };
     window.addEventListener("pointermove", onMove, { passive: true });
     window.addEventListener("keydown", onKey);
     return () => { window.removeEventListener("pointermove", onMove); window.removeEventListener("keydown", onKey); cancelAnimationFrame(raf); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [moving]);
 
   return {
-    mood, say, look,
-    poke: () => { lastActive.current = Date.now(); act("love", 1400, pick(CLICK_SAY)); },
-    hover: (on: boolean) => { if (on && moodRef.current === "idle") act("hop", 1300); },
-    hush: () => setSay(null),
+    mood: moving ? mood : "idle" as Mood, say, look: moving ? look : [0, 0] as [number, number], lage, moving,
+    poke: () => { lastActive.current = Date.now(); if (!sayRef.current?.task) act("love", 1400, pick(CLICK_SAY)); },
+    hover: () => { if (moving && moodRef.current === "idle") act("hop", 1300); },
+    done: async (task?: { id: number }) => {
+      speak(null);
+      if (task) { try { await post("/hanti/gesehen", { ids: [task.id] }); } catch { /* egal */ } refresh(); }
+    },
   };
+}
+
+/** Alle Tipps durchsuchen – „Frag Hanti“. */
+function searchTips(q: string, can: (p: string) => boolean): Tip[] {
+  const words = q.toLowerCase().split(/\s+/).filter((w) => w.length > 1);
+  if (!words.length) return [];
+  const all = [...Object.values(TIPS).flat(), ...GENERAL].filter((t) => !t.perm || can(t.perm));
+  const seen = new Set<string>();
+  return all.map((t) => {
+    const hay = (t.q + " " + t.a).toLowerCase();
+    return { t, score: words.reduce((s, w) => s + (hay.includes(w) ? (t.q.toLowerCase().includes(w) ? 3 : 1) : 0), 0) };
+  }).filter((x) => x.score > 0 && !seen.has(x.t.q) && seen.add(x.t.q)).sort((a, b) => b.score - a.score).slice(0, 6).map((x) => x.t);
 }
 
 export default function HelpBuddy() {
   const { can, me } = useAuth();
   const loc = useLocation();
+  const nav = useNavigate();
   const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
   const [hidden, setHidden] = useState(() => localStorage.getItem("hanti") === "aus");
+  const [animOn, setAnimOn] = useState(() => localStorage.getItem(ANIM_KEY) !== "aus");
   const first = (me?.name ?? "").split(" ")[0];
-  const life = useHantiLife(first, open);
-  useEffect(() => { setOpen(false); }, [loc.pathname]);
+  const life = useHantiLife(first, open, animOn);
+  useEffect(() => { setOpen(false); setQ(""); }, [loc.pathname]);
   useEffect(() => {
     const on = () => { setHidden(false); localStorage.removeItem("hanti"); setOpen(true); };
     window.addEventListener("hanti-open", on);
@@ -208,32 +315,59 @@ export default function HelpBuddy() {
   }, []);
   if (!me || hidden) return null;
   const base = "/" + (loc.pathname.split("/")[1] ?? "");
-  const tips = [...(TIPS[base] ?? []), ...GENERAL].filter((t) => !t.perm || can(t.perm));
+  const tips = q.trim() ? searchTips(q, can) : [...(TIPS[base] ?? []), ...GENERAL].filter((t) => !t.perm || can(t.perm));
+  const l = life.lage;
+  const toggleAnim = () => { const v = !animOn; localStorage.setItem(ANIM_KEY, v ? "an" : "aus"); setAnimOn(v); };
+  const facts: [string, string, string][] = [];
+  if (l) {
+    if (l.next_shift) facts.push(["🗓️", `Nächste Schicht: ${fmtDay(new Date(l.next_shift.start))} ${fmtTime(l.next_shift.start)}–${fmtTime(l.next_shift.end)}${l.next_shift.department ? ` · ${l.next_shift.department}` : ""}`, "/plan"]);
+    if (l.open_tasks) facts.push(["📋", `${l.open_tasks} offene Aufgabe${l.open_tasks === 1 ? "" : "n"}${l.overdue_tasks ? ` (${l.overdue_tasks} überfällig)` : ""}`, "/aufgaben"]);
+    if (l.leave_to_decide) facts.push(["📅", `${l.leave_to_decide} Urlaubsantr${l.leave_to_decide === 1 ? "ag wartet" : "äge warten"} auf dich`, "/urlaub"]);
+    if (l.swaps_to_decide) facts.push(["🔁", `${l.swaps_to_decide} Schichttausch${l.swaps_to_decide === 1 ? "" : "e"} zur Freigabe`, "/plan"]);
+    if (l.done_today) facts.push(["🏆", `Heute schon ${l.done_today} erledigt – stark!`, "/aufgaben"]);
+  }
   return (
     <div className={`buddy no-print ${open ? "open" : ""}`}>
       {open && (
         <div className="buddy-panel" role="dialog" aria-label="Hilfe">
           <div className="buddy-head">
-            <Hanti size={46} mood="wave" />
-            <div><b>Hallo {first}, ich bin Hanti!</b><br /><span className="muted small">Kurze Hilfe zu dieser Seite</span></div>
+            <Hanti size={46} mood={life.moving ? "wave" : "idle"} still={!life.moving} />
+            <div><b>Hallo {first}, ich bin Hanti!</b><br /><span className="muted small">Dein Überblick und Hilfe zu dieser Seite</span></div>
             <button className="icon-x" aria-label="Hilfe schließen" onClick={() => setOpen(false)}>✕</button>
           </div>
           <div className="buddy-body">
+            {facts.length > 0 && !q && (
+              <div className="buddy-facts">
+                {facts.map(([i, t, to]) => <Link key={t} to={to} onClick={() => setOpen(false)}><span aria-hidden>{i}</span> {t}</Link>)}
+              </div>
+            )}
+            <input className="buddy-search" type="search" placeholder="🔎 Frag Hanti … z. B. „Urlaub beantragen“" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Hilfe durchsuchen" />
+            {q.trim() && tips.length === 0 && <p className="muted small">Dazu weiß ich leider noch nichts 🤔 – frag am besten deine Leitung.</p>}
             {tips.map((t) => (
-              <details key={t.q}><summary>{t.q}</summary><p>{t.a}</p>{t.link && <Link to={t.link[0]}>{t.link[1]} →</Link>}</details>
+              <details key={t.q} open={!!q.trim() && tips.length <= 2}><summary>{t.q}</summary><p>{t.a}</p>{t.link && <Link to={t.link[0]}>{t.link[1]} →</Link>}</details>
             ))}
           </div>
           <div className="buddy-foot">
+            <button className="link small" onClick={toggleAnim}>{animOn ? "🔇 Animation aus" : "✨ Animation an"}</button>
             <button className="link small" onClick={() => { localStorage.setItem("hanti", "aus"); setHidden(true); }}>Hanti ausblenden</button>
-            <span className="muted small">wieder einblenden: Menü → Hilfe</span>
           </div>
         </div>
       )}
-      {!open && life.say && <div className="buddy-say" role="status" onClick={life.hush}>{life.say}</div>}
+      {!open && life.say && (
+        <div className={`buddy-say ${life.say.task ? "task" : ""}`} role="status" onClick={() => !life.say?.task && life.done()}>
+          {life.say.text.split("\n").map((line, i) => <div key={i}>{line}</div>)}
+          {life.say.task && (
+            <div className="row" style={{ marginTop: ".45rem", gap: ".4rem" }}>
+              <button className="btn small primary" onClick={() => { const t = life.say!.task!; life.done(t); nav("/aufgaben"); }}>Ansehen</button>
+              <button className="btn small" onClick={() => life.done(life.say!.task)}>Okay 👍</button>
+            </div>
+          )}
+        </div>
+      )}
       <button type="button" className="buddy-btn" aria-label="Hilfe öffnen" aria-expanded={open}
         onClick={() => { setOpen((o) => !o); life.poke(); }}
-        onMouseEnter={() => life.hover(true)}>
-        <Hanti size={78} mood={life.mood} look={life.look} />
+        onMouseEnter={life.hover}>
+        <Hanti size={78} mood={life.mood} look={life.look} still={!life.moving} />
         {!open && <span className="buddy-q" aria-hidden>?</span>}
       </button>
     </div>

@@ -3,6 +3,7 @@ import { ApiError, del, downloadFile, get, mutateOrQueue, patch, post, put } fro
 import { useAuth, useToast } from "../context";
 import { useLoad } from "../hooks";
 import { useLive } from "../live";
+import { Hanti } from "../HelpBuddy";
 import { addDays, fmtDateTime, fromInput, toInput, ymd } from "../dates";
 import { PRIORITY_LABEL, WEEKDAYS, type Dept, type Task, type TaskStats, type TaskTemplate, type User } from "../types";
 import { Badge, Btn, Card, Empty, ErrorBox, Field, Modal, Spinner } from "../ui";
@@ -77,8 +78,9 @@ function TaskList({ scope }: { scope: "mine" | "all" }) {
         <TaskCard key={t.id} t={t} meId={me!.id} canManage={can("tasks.manage")}
           onToggle={(i, done) => act(`Punkt „${t.items[i].text}“`, `/tasks/${t.id}/items/${i}`, { done },
             (x) => ({ ...x, items: x.items.map((it, j) => (j === i ? { ...it, done } : it)) }), t)}
-          onComplete={(comment) => act(`Aufgabe „${t.title}“ abhaken`, `/tasks/${t.id}/complete`, { comment },
-            (x) => ({ ...x, status: "done", completed_by_name: me!.name, completion_comment: comment }), t)}
+          onComplete={(comment) => { window.dispatchEvent(new CustomEvent("hanti-cheer", { detail: { title: t.title, open: rows.filter((x) => x.status === "open").length - 1 } }));
+            act(`Aufgabe „${t.title}“ abhaken`, `/tasks/${t.id}/complete`, { comment },
+            (x) => ({ ...x, status: "done", completed_by_name: me!.name, completion_comment: comment }), t); }}
           onReopen={() => act(`Aufgabe „${t.title}“ öffnen`, `/tasks/${t.id}/reopen`, {})}
           onEdit={() => setEdit(t)}
           onDelete={async () => {
@@ -168,6 +170,7 @@ function TaskModal({ task, onClose, onSaved }: { task: Task | null; onClose: () 
     title: task?.title ?? "", description: task?.description ?? "", department_id: task?.department_id ?? ("" as number | ""),
     assignee_id: task?.assignee_id ?? ("" as number | ""), due: task?.due_at ? toInput(task.due_at) : "", priority: task?.priority ?? 1,
     items: (task?.items ?? []).map((i) => i.text).join("\n"), require_comment: task?.require_comment ?? false,
+    hanti: task?.hanti ?? true, hanti_note: task?.hanti_note ?? "",
   });
   const [error, setError] = useState<string | null>(null);
   const save = async () => {
@@ -176,6 +179,7 @@ function TaskModal({ task, onClose, onSaved }: { task: Task | null; onClose: () 
       title: f.title, description: f.description, department_id: f.department_id === "" ? null : f.department_id,
       assignee_id: f.assignee_id === "" ? null : f.assignee_id, due_at: f.due ? fromInput(f.due) : null, priority: f.priority,
       items: f.items.split("\n").map((x) => x.trim()).filter(Boolean), require_comment: f.require_comment,
+      hanti: f.assignee_id !== "" && f.hanti, hanti_note: f.assignee_id !== "" && f.hanti ? f.hanti_note.trim() : "",
     };
     try {
       if (task) await patch(`/tasks/${task.id}`, { ...body, version: task.version }); else await post("/tasks", body);
@@ -211,6 +215,20 @@ function TaskModal({ task, onClose, onSaved }: { task: Task | null; onClose: () 
         </div>
         <Field label="Checkliste (ein Punkt pro Zeile, optional)"><textarea rows={4} value={f.items} onChange={(e) => setF({ ...f, items: e.target.value })} /></Field>
         <label className="row"><input type="checkbox" checked={f.require_comment} onChange={(e) => setF({ ...f, require_comment: e.target.checked })} /> Beim Abhaken ist ein Kommentar Pflicht</label>
+        {f.assignee_id !== "" && (
+          <div className="hanti-opt">
+            <Hanti size={44} mood={f.hanti ? "flex" : "idle"} still={!f.hanti} />
+            <div className="grow stack" style={{ gap: ".35rem" }}>
+              <label className="row"><input type="checkbox" checked={f.hanti} onChange={(e) => setF({ ...f, hanti: e.target.checked })} />
+                <b>Hanti informiert und motiviert {users.find((u) => u.id === f.assignee_id)?.name.split(" ")[0] ?? "die Person"}</b></label>
+              {f.hanti && <>
+                <input maxLength={300} placeholder="Persönliche Nachricht (optional), z. B. „Danke, dass du das übernimmst!“" value={f.hanti_note}
+                  onChange={(e) => setF({ ...f, hanti_note: e.target.value })} />
+                <span className="muted small">Beim nächsten Öffnen der App hüpft Hanti hervor, zeigt die Aufgabe mit Fälligkeit und feuert an. Beim Abhaken jubelt er mit.</span>
+              </>}
+            </div>
+          </div>
+        )}
         <ErrorBox error={error} />
         <div className="row"><Btn kind="primary" onClick={save}>Speichern</Btn><Btn onClick={onClose}>Abbrechen</Btn></div>
       </div>
