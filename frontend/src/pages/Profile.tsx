@@ -30,6 +30,7 @@ export function More() {
     { to: "/verwaltung", label: "⚙️ Verwaltung", show: manage },
     { to: "/profil", label: "👤 Profil & Einstellungen", show: true },
     { to: "/datenschutz", label: "🔒 Datenschutz", show: true },
+    { to: "/hilfe", label: "📖 Hilfe & Handbuch", show: true },
   ];
   return (
     <>

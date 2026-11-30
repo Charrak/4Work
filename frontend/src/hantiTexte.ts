@@ -2,7 +2,7 @@
 export type HantiListKey = "begruessung" | "motivation" | "jubel" | "zwischendurch" | "studio" | "kommen" | "pause" | "gehen" | "nachrichten";
 export type AufgabeVorschlag = { titel: string; checkliste: string[]; prioritaet: number };
 export type HantiConfig = Record<HantiListKey, string[]> & {
-  aufgaben: AufgabeVorschlag[]; haeufigkeit: "aus" | "selten" | "normal" | "oft"; nur_eigene: boolean;
+  aufgaben: AufgabeVorschlag[]; haeufigkeit: "aus" | "selten" | "normal" | "oft"; nur_eigene: boolean; rundgang_auto: boolean;
 };
 
 export const HANTI_LISTS: { key: HantiListKey; label: string; hint: string }[] = [
@@ -58,7 +58,7 @@ export const HANTI_DEFAULTS: Record<HantiListKey, string[]> = {
 
 export const emptyConfig = (): HantiConfig => ({
   begruessung: [], motivation: [], jubel: [], zwischendurch: [], studio: [], kommen: [], pause: [], gehen: [], nachrichten: [],
-  aufgaben: [], haeufigkeit: "normal", nur_eigene: false,
+  aufgaben: [], haeufigkeit: "normal", nur_eigene: false, rundgang_auto: true,
 });
 
 /** Texte einer Liste: die in „Verwaltung → Hanti“ gepflegte Liste – oder, solange dort nichts gespeichert ist, die Standard-Sätze. */

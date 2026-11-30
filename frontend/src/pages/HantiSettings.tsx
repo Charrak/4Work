@@ -53,6 +53,8 @@ export default function HantiSettings() {
               </select>
             </Field>
 
+            <label className="row"><input type="checkbox" checked={cfg.rundgang_auto} onChange={(e) => set({ rundgang_auto: e.target.checked })} />
+              Rundgang bei der ersten Anmeldung automatisch zeigen (jede Person sieht nur die Schritte ihrer Rolle)</label>
           </div>
         </div>
       </Card>

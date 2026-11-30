@@ -29,6 +29,8 @@ import Privacy from "./pages/Privacy";
 import Autoplan from "./pages/Autoplan";
 import Tasks from "./pages/Tasks";
 import { More, Profile } from "./pages/Profile";
+import Hilfe from "./pages/Hilfe";
+import Tour, { startTour } from "./Tour";
 
 function OfflineBanner() {
   const online = useOnline();
@@ -110,7 +112,8 @@ function Layout() {
               { to: "/datenschutz", label: <MI icon="🔒">Datenschutz</MI> },
               ...(can("design.expert") ? [{ to: "/design", label: <MI icon="🎨">Expert-Design</MI> }] : []),
               design ? { to: can("design.expert") ? "/design" : "/profil", label: <MI icon="☀️">Darstellung: sonnig</MI> } : { onClick: nextTheme, label: <MI icon={themeIcon}>Darstellung: {themeLabel}</MI> },
-              { onClick: () => window.dispatchEvent(new Event("hanti-open")), label: <MI icon="❓">Hilfe (Hanti)</MI> },
+              { to: "/hilfe", label: <MI icon="📖">Hilfe & Handbuch</MI> },
+              { onClick: startTour, label: <MI icon="🧭">Rundgang starten</MI> },
               { custom: <div className="dd-sep" /> },
               { onClick: () => { if (window.confirm("Wirklich abmelden?")) logout(); }, label: <MI icon="🚪">Abmelden</MI> },
             ]} />
@@ -125,11 +128,13 @@ function Layout() {
       {viewAs && (
         <div className="viewas-bar no-print" role="status">
           👀 Vorschau: So sieht ein/e <b>{ROLE_LABEL[viewAs as keyof typeof ROLE_LABEL]}</b> die App. Nur Anzeige – deine Admin-Rechte bleiben.
+          <button className="btn small" onClick={startTour}>🧭 Rundgang als {ROLE_LABEL[viewAs as keyof typeof ROLE_LABEL]}</button>
           <button className="btn small" onClick={() => setViewAs(null)}>Zurück zur Admin-Ansicht</button>
         </div>
       )}
       <main className="content"><Outlet /></main>
       <HelpBuddy />
+      <Tour />
       <PrintGuard name={me!.name} />
       <nav className="tabbar" aria-label="Hauptnavigation">
         {visible.filter((i) => i.mobile).map((i) => (
@@ -240,6 +245,7 @@ export default function App() {
             <Route path="/dokumente" element={<Guard perm={["documents.view", "documents.manage"]}><Documents /></Guard>} />
             <Route path="/datenschutz" element={<Privacy />} />
             <Route path="/mehr" element={<More />} />
+            <Route path="/hilfe" element={<Hilfe />} />
             <Route path="/profil" element={<Profile />} />
             <Route path="/design" element={<Guard perm={["design.expert"]}><DesignPage /></Guard>} />
           </Route>
