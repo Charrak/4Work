@@ -64,9 +64,12 @@ def get_file(user_id: int, request: Request, user: User = Depends(require("users
                 if x["user_id"] == t.id), {})
     # Dokumente (Verträge, Atteste = Gesundheitsdaten) nur mit zusätzlichem Recht „documents.manage“
     docs = []
-    if "documents.manage" in permissions_for(db, user):
-        docs = db.scalars(select(Document).where(Document.user_id == t.id, Document.deleted_at.is_(None))
-                          .order_by(Document.created_at.desc())).all()
+    perms = permissions_for(db, user)
+    health = "health.view" in perms
+    if "documents.manage" in perms:
+        docs = [d for d in db.scalars(select(Document).where(Document.user_id == t.id, Document.deleted_at.is_(None))
+                                      .order_by(Document.created_at.desc())).all()
+                if health or d.category != "attest"]
     wages = db.scalars(select(WageHistory).where(WageHistory.user_id == t.id)
                        .order_by(WageHistory.valid_from.desc(), WageHistory.id.desc())).all()
     needle = f"user={t.id}"
@@ -94,7 +97,7 @@ def get_file(user_id: int, request: Request, user: User = Depends(require("users
                    "valid_from": w.valid_from.isoformat()} for w in wages],
         "year": year,
         "leave": {"entitlement": bal.entitlement, "used": bal.used, "pending": bal.pending, "remaining": bal.remaining,
-                  "vacation_days_taken": vac, "sick_days": sick},
+                  "vacation_days_taken": vac, "sick_days": sick if health else None},
         "time": {k: row.get(k) for k in ("worked_hours", "planned_hours", "overtime_hours", "night_hours",
                                          "sunday_hours", "holiday_hours", "gross_cost", "over_limit_days",
                                          "over_limit_weeks", "avg_weekly_hours_26w", "minijob_months_over")},

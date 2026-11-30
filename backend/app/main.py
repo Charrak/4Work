@@ -46,8 +46,51 @@ async def lifespan(app: FastAPI):
         Base.metadata.create_all(engine)
         _add_missing_columns()
     _load_bundesland()
+    task = asyncio.create_task(_nightly()) if settings.backup_auto_hour >= 0 else None
     log.info("Dienstplan %s gestartet (%s)", settings.version, settings.env)
     yield
+    if task:
+        task.cancel()
+
+
+def _nightly_once() -> None:
+    """Nachts: verschlüsselte Sicherung + Wiederherstellungstest, danach Löschfristen anwenden."""
+    from datetime import datetime as _dt
+    from .services import backup as backup_service
+    last = backup_service.read_status().get("last_run")
+    recent = False
+    try:
+        recent = bool(last) and (_dt.utcnow() - _dt.fromisoformat(last)).total_seconds() < 20 * 3600 \
+            and backup_service.read_status().get("last_ok")
+    except ValueError:
+        pass
+    if not recent:   # z. B. schon per cron (scripts/backup.sh) gesichert → nicht doppelt
+        st = backup_service.backup_and_verify(source="auto")
+        log.info("Nächtliche Sicherung: ok=%s %s", st.get("last_ok"), st.get("last_detail"))
+    from sqlalchemy import select as _sel
+    from .db import SessionLocal
+    from .models import Tenant
+    from .services import loeschfristen
+    with SessionLocal() as db:
+        for tid in db.scalars(_sel(Tenant.id)).all():
+            res = loeschfristen.run(db, tid, dry_run=False)
+            db.commit()
+            if any(res.values()):
+                log.info("Löschfristen Betrieb %s: %s", tid, res)
+
+
+async def _nightly() -> None:
+    from datetime import datetime, timedelta
+    while True:
+        now = datetime.now()
+        nxt = now.replace(hour=settings.backup_auto_hour, minute=7, second=0, microsecond=0)
+        if nxt <= now:
+            nxt += timedelta(days=1)
+        await asyncio.sleep((nxt - now).total_seconds())
+        try:
+            await asyncio.to_thread(_nightly_once)
+        except Exception:  # noqa: BLE001
+            log.exception("Nächtlicher Lauf fehlgeschlagen")
 
 
 def _load_bundesland() -> None:

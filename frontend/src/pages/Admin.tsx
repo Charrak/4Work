@@ -12,8 +12,9 @@ import MitarbeiterAssistent from "./Assistent";
 import { FeiertagListe, InvitesCard, MailCard, NfcModal, RightsModal, TerminalCard } from "./PersonalTools";
 import { BUNDESLAENDER } from "../types";
 import { AuditTab, LogsTab } from "./Protokolle";
+import { LoeschfristenCard, SicherheitCard } from "./Datenschutz";
 
-type Tab = "users" | "roles" | "depts" | "templates" | "vertraege" | "settings" | "system" | "audit" | "logs" | "backups";
+type Tab = "datenschutz" | "users" | "roles" | "depts" | "templates" | "vertraege" | "settings" | "system" | "audit" | "logs" | "backups";
 
 export default function Admin() {
   const { can } = useAuth();
@@ -28,6 +29,7 @@ export default function Admin() {
     { id: "audit", label: "Protokoll", show: can("admin.audit") },
     { id: "logs", label: "Fehlerprotokoll", show: can("admin.audit") },
     { id: "backups", label: "Backups", show: can("admin.backup") },
+    { id: "datenschutz", label: "Datenschutz", show: can("admin.audit") || can("settings.manage") },
   ];
   const visible = tabs.filter((t) => t.show);
   const [tab, setTab] = useState<Tab>(visible[0]?.id ?? "users");
@@ -47,6 +49,7 @@ export default function Admin() {
       {tab === "audit" && <AuditTab />}
       {tab === "logs" && <LogsTab />}
       {tab === "backups" && <Backups />}
+      {tab === "datenschutz" && <>{can("admin.audit") && <SicherheitCard />}{can("settings.manage") && <LoeschfristenCard />}</>}
     </>
   );
 }
@@ -521,7 +524,7 @@ function Backups() {
   const create = async () => { try { await post("/admin/backups"); toast("Backup erstellt"); b.reload(); } catch (e) { toast((e as Error).message, "error"); } };
   return (
     <Card title="Backups" actions={<Btn kind="primary" onClick={create}>Backup jetzt erstellen</Btn>}>
-      <p className="muted small">Automatische Backups laufen täglich auf dem Server. Wiederherstellen erfolgt bewusst per Skript auf dem Server (siehe Wartungsanleitung), damit nicht versehentlich Daten überschrieben werden.</p>
+      <p className="muted small">Automatische, verschlüsselte Backups laufen jede Nacht – mit Wiederherstellungstest (siehe Tab „Datenschutz“). Wiederherstellen erfolgt bewusst per Skript auf dem Server (siehe Wartungsanleitung), damit nicht versehentlich Daten überschrieben werden.</p>
       <ErrorBox error={b.error} onRetry={b.reload} />
       {(b.data ?? []).length === 0 && !b.loading && <Empty>Noch keine Backups.</Empty>}
       {(b.data ?? []).map((x) => (

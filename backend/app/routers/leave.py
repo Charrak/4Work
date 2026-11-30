@@ -64,11 +64,22 @@ def min_entitlement(user: User) -> int:
     return 4 * len(parse_work_days(user.work_days))
 
 
-def _out(db: Session, r: LeaveRequest, name: str, wd: str = "12345") -> LeaveOut:
+HIDDEN = "🔒 vertraulich (Gesundheitsdaten)"
+
+
+def note_for(db: Session, viewer: Optional[User], r: LeaveRequest, text: str) -> str:
+    """Notizen zu Krankmeldungen sind Gesundheitsdaten: sichtbar nur für die Person selbst und mit Recht „health.view“."""
+    if r.kind != "sick" or not text or viewer is None or viewer.id == r.user_id:
+        return text
+    return text if "health.view" in permissions_for(db, viewer) else HIDDEN
+
+
+def _out(db: Session, r: LeaveRequest, name: str, wd: str = "12345", viewer: Optional[User] = None) -> LeaveOut:
     appr = db.get(User, r.approver_id) if r.approver_id else None
     return LeaveOut(id=r.id, user_id=r.user_id, user_name=name, start_date=r.start_date,
-                    end_date=r.end_date, days=leave_days(db, r.user_id, wd, r.start_date, r.end_date), kind=r.kind, note=r.note,
-                    status=r.status, decision_comment=r.decision_comment,
+                    end_date=r.end_date, days=leave_days(db, r.user_id, wd, r.start_date, r.end_date), kind=r.kind,
+                    note=note_for(db, viewer, r, r.note),
+                    status=r.status, decision_comment=note_for(db, viewer, r, r.decision_comment),
                     approver_id=r.approver_id, approver_name=appr.name if appr else None)
 
 
@@ -115,7 +126,7 @@ def create_leave(body: LeaveCreate, request: Request, user: User = Depends(requi
     if sup:
         notify_users(db, user.tenant_id, [sup.id], "Neuer Urlaubsantrag",
                      f"{user.name}: {KIND_DE.get(r.kind, r.kind)} {r.start_date:%d.%m.%Y} bis {r.end_date:%d.%m.%Y} wartet auf deine Entscheidung.")
-    return _out(db, r, user.name, user.work_days)
+    return _out(db, r, user.name, user.work_days, viewer=user)
 
 
 @router.get("", response_model=list[LeaveOut])
@@ -135,7 +146,7 @@ def list_leave(all: bool = False, status: Optional[str] = None, start: Optional[
         q = q.where(LeaveRequest.start_date <= end)
     if user_id and all and can_all:
         q = q.where(LeaveRequest.user_id == user_id)
-    return [_out(db, r, n, w) for r, n, w in db.execute(q.order_by(LeaveRequest.start_date.desc()).limit(500)).all()]
+    return [_out(db, r, n, w, viewer=user) for r, n, w in db.execute(q.order_by(LeaveRequest.start_date.desc()).limit(500)).all()]
 
 
 WD = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
@@ -241,7 +252,7 @@ def decide(leave_id: int, body: LeaveDecision, request: Request,
                  f"Dein Urlaub {r.start_date:%d.%m.%Y} bis {r.end_date:%d.%m.%Y} wurde "
                  f"{'genehmigt' if body.approve else 'abgelehnt'}.")
     _u = db.get(User, r.user_id)
-    out = _out(db, r, _u.name, _u.work_days)
+    out = _out(db, r, _u.name, _u.work_days, viewer=user)
     out.released_shifts = len(released)
     return out
 
@@ -259,7 +270,7 @@ def cancel(leave_id: int, request: Request, user: User = Depends(require("leave.
     audit(db, user, "leave.cancel", f"leave={r.id}", request)
     db.commit()
     changed(user.tenant_id, "leave")
-    return _out(db, r, user.name, user.work_days)
+    return _out(db, r, user.name, user.work_days, viewer=user)
 
 
 # ---------- Übersicht für Genehmiger ----------
@@ -377,7 +388,7 @@ def export_csv(request: Request, year: Optional[int] = None, status: Optional[st
             continue
         w.writerow([u.name, KIND_DE.get(r.kind, r.kind), f"{r.start_date:%d.%m.%Y}", f"{r.end_date:%d.%m.%Y}",
                     leave_days(db, u.id, u.work_days, r.start_date, r.end_date), STATUS_DE.get(r.status, r.status),
-                    r.note, r.decision_comment])
+                    note_for(db, user, r, r.note), note_for(db, user, r, r.decision_comment)])
         n += 1
     audit(db, user, "leave.export", f"jahr={y} zeilen={n}", request)
     db.commit()
@@ -427,7 +438,7 @@ def forward(leave_id: int, body: ForwardIn, request: Request, user: User = Depen
                  + (f" Hinweis: {body.comment.strip()}" if body.comment.strip() else ""))
     notify_users(db, user.tenant_id, [r.user_id], "Urlaubsantrag weitergeleitet",
                  f"Dein Antrag {span} liegt jetzt bei {to.name}.")
-    return _out(db, r, owner.name, owner.work_days)
+    return _out(db, r, owner.name, owner.work_days, viewer=user)
 
 
 ACTION_DE = {"created": "Antrag gestellt", "forwarded": "weitergeleitet", "approved": "genehmigt",

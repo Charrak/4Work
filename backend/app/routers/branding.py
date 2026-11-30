@@ -64,6 +64,9 @@ async def upload_logo(request: Request, user: User = Depends(require("settings.m
     mime = _detect(bytes(data))
     if not mime:
         raise HTTPException(422, "Bitte ein Bild als PNG, JPG oder WebP hochladen")
+    from fastapi.concurrency import run_in_threadpool
+    from ..services import virenscan
+    await run_in_threadpool(virenscan.check_upload, bytes(data))
     version = str(int(time.time()))
     for key, value in (("logo_data", base64.b64encode(bytes(data)).decode()), ("logo_mime", mime), ("logo_version", version)):
         row = _get(db, key, user.tenant_id)

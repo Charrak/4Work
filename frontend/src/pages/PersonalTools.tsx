@@ -14,7 +14,7 @@ const GROUPS: [string, string[]][] = [
   ["Urlaub", ["leave.request", "leave.approve"]],
   ["Zeiterfassung", ["time.clock", "time.approve"]],
   ["Aufgaben & Chat", ["tasks.do", "tasks.create", "tasks.manage", "tasks.stats", "tasks.stats_people", "chat.use"]],
-  ["Personal", ["users.view", "users.manage", "contracts.templates", "documents.view", "documents.manage"]],
+  ["Personal", ["users.view", "users.manage", "contracts.templates", "documents.view", "documents.manage", "health.view"]],
   ["Berichte", ["reports.view", "reports.wages"]],
   ["System", ["roles.manage", "settings.manage", "design.expert", "admin.audit", "admin.backup"]],
 ];
@@ -219,6 +219,7 @@ export function FeiertagListe({ land, saved }: { land: string; saved: boolean })
 /* ---------------- E-Mail-Versand ---------------- */
 interface MailInfo { configured: boolean; source: string; host: string; port: number; user: string; from: string; from_name: string; password_set: boolean; app_url: string }
 const PROVIDERS: [string, string, number, string][] = [
+  ["brevo", "Brevo (empfohlen: nur Versand, SMTP-Schlüssel)", 587, "smtp-relay.brevo.com"],
   ["godaddy", "GoDaddy (Professional Email)", 465, "smtpout.secureserver.net"],
   ["m365", "Microsoft 365 / Outlook (auch über GoDaddy)", 587, "smtp.office365.com"],
   ["ionos", "IONOS (1&1)", 465, "smtp.ionos.de"],
@@ -288,7 +289,7 @@ export function MailCard() {
             <Btn onClick={test} disabled={!d?.configured}>Test-E-Mail an mich senden</Btn>
             {d?.source === "app" && <Btn onClick={async () => { if (!window.confirm("E-Mail-Einstellungen löschen?")) return; m.setData(await put<MailInfo>("/admin/mail", { host: "", port: 465, user: "", password: "", sender: "", sender_name: "" })); setF(null); }}>Leeren</Btn>}
           </div>
-          <p className="muted small">Gmail/Outlook verlangen ein App-Passwort statt des normalen Passworts; bei Microsoft 365 muss „Authentifiziertes SMTP“ für das Postfach erlaubt sein. Oracle Cloud sperrt Port 25 – deshalb 465 oder 587.</p>
+          <p className="muted small">Empfohlen: Brevo – Benutzer ist der SMTP-Login aus Brevo (Einstellungen → SMTP & API), Passwort ist der SMTP-Schlüssel (kann nur senden, jederzeit widerrufbar). Absender: eine bestätigte Adresse Ihrer Domain. Oracle Cloud sperrt Port 25 – deshalb 465 oder 587.</p>
         </> : <p className="muted small">Die Zugangsdaten kann nur ein Administrator ändern.</p>)}
         {!isAdmin && <div className="row"><Btn onClick={test} disabled={!d?.configured}>Test-E-Mail an mich senden</Btn></div>}
         {res && <p className={res.ok ? "small" : "notice"}>{res.ok ? "✅ " : "⚠️ "}{res.message}</p>}
