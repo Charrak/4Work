@@ -1151,3 +1151,17 @@ pre { background: var(--surface2); border: 1px solid var(--border); border-radiu
 .modal:has(.day-times) { max-width: 660px; width: min(660px, calc(100vw - 1.5rem)); }
 .day-time-day { width: 8.8rem; }
 .day-time-fields .copy-all { font-size: 1.15rem; padding: 0 .3rem; text-decoration: none; }
+
+/* Pause mit Uhrzeit (§ 4 ArbZG) */
+.brk-line { display: flex; align-items: center; gap: .35rem; flex-wrap: wrap; width: 100%; padding: .15rem 0 .1rem 9.3rem; }
+.day-times .brk-line { flex-basis: 100%; }
+.field > .brk-line { padding-left: 0; }
+.brk-line.on .time-select .muted { display: none; }
+.brk-line .time-select select, .brk-line > select { width: auto; min-width: 0; min-height: 34px; padding: .15rem .3rem; font-size: .95rem; }
+.brk-ico { font-size: 1.05rem; }
+.brk-end { font-variant-numeric: tabular-nums; min-width: 2.8rem; }
+.brk-add { border: 1px dashed var(--border); background: none; border-radius: 999px; padding: .2rem .7rem; font-size: .85rem; color: var(--muted); cursor: pointer; }
+.brk-add:hover { border-color: var(--info); color: var(--text); }
+.brk-add.need { border-color: #d97706; color: #b45309; background: #fff7ed; font-weight: 600; }
+.brk-hint { font-size: .8rem; color: #b45309; }
+@media (max-width: 560px) { .brk-line { padding-left: 1.9rem; } }

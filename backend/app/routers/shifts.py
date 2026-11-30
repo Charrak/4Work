@@ -33,11 +33,13 @@ def _active_user(db: Session, tenant_id: int, user_id: int) -> User:
     return u
 
 
-def _warn(db, user: User, target_id: int, start, end, ignore: bool, exclude_id, break_minutes: int = 0) -> None:
+def _warn(db, user: User, target_id: int, start, end, ignore: bool, exclude_id, break_minutes: int = 0,
+          break_start=None) -> None:
     """Weiche Planungshinweise: 422 mit Liste, außer der Planer bestätigt ausdrücklich."""
     # Begründungstexte der Verfügbarkeit sieht nur, wer die Verfügbarkeit anderer sehen darf
     show_notes = "availability.manage" in permissions_for(db, user)
-    warnings = shift_warnings(db, user.tenant_id, target_id, start, end, exclude_id, break_minutes, show_notes)
+    warnings = shift_warnings(db, user.tenant_id, target_id, start, end, exclude_id, break_minutes, show_notes,
+                              break_start=break_start)
     if warnings and not ignore:
         raise HTTPException(422, detail={"message": "Planungshinweis: " + " ".join(warnings),
                                          "warnings": warnings})
@@ -63,7 +65,7 @@ def _outs(db: Session, tenant_id: int, shifts: list[Shift], manage: bool) -> lis
     return [ShiftOut(id=s.id, department_id=s.department_id, user_id=s.user_id,
                      user_name=names.get(s.user_id), start=s.start, end=s.end, note=s.note,
                      published=s.published, claim_requires_approval=s.claim_requires_approval, break_minutes=s.break_minutes,
-                     pending_claims=pending.get(s.id, 0), change_pending=s.id in changes, version=s.version) for s in shifts]
+                     break_start=s.break_start, pending_claims=pending.get(s.id, 0), change_pending=s.id in changes, version=s.version) for s in shifts]
 
 
 @router.get("", response_model=list[ShiftOut])
@@ -90,10 +92,11 @@ def create_shift(body: ShiftCreate, request: Request, user: User = Depends(requi
     if body.user_id:
         _active_user(db, user.tenant_id, body.user_id)
         check_assignable(db, user.tenant_id, body.user_id, body.start, body.end)
-        _warn(db, user, body.user_id, body.start, body.end, body.ignore_warnings, None, body.break_minutes)
+        _warn(db, user, body.user_id, body.start, body.end, body.ignore_warnings, None, body.break_minutes, body.break_start)
     s = Shift(tenant_id=user.tenant_id, department_id=body.department_id, user_id=body.user_id,
               start=body.start, end=body.end, note=body.note,
-              claim_requires_approval=body.claim_requires_approval, break_minutes=body.break_minutes)
+              claim_requires_approval=body.claim_requires_approval, break_minutes=body.break_minutes,
+              break_start=body.break_start)
     db.add(s)
     db.flush()
     audit(db, user, "shift.create", f"shift={s.id}", request)
@@ -118,13 +121,26 @@ def update_shift(shift_id: int, body: ShiftUpdate, request: Request,
     new_start, new_end = data.get("start", s.start), data.get("end", s.end)
     if new_end <= new_start or (new_end - new_start) > timedelta(hours=24):
         raise HTTPException(422, "Schichtzeiten ungültig")
+    new_bs = data["break_start"] if "break_start" in data else s.break_start
+    new_bm = data.get("break_minutes", s.break_minutes)
+    if "break_start" not in data and (new_start != s.start or new_end != s.end) and s.break_start:
+        # Schicht verschoben: Pause mitschieben, wenn sie sonst herausfällt
+        new_bs = s.break_start + (new_start - s.start)
+        if not (new_start < new_bs and new_bs + timedelta(minutes=new_bm or 0) < new_end):
+            new_bs = None
+        data["break_start"] = new_bs
+    try:
+        from ..schemas import check_break
+        check_break(new_start, new_end, new_bs, new_bm)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
     old_user, new_user = s.user_id, data.get("user_id", s.user_id)
     if new_user:
         _active_user(db, user.tenant_id, new_user)
         if (new_user != old_user or new_start != s.start or new_end != s.end
-                or data.get("break_minutes", s.break_minutes) != s.break_minutes):
+                or new_bm != s.break_minutes or new_bs != s.break_start):
             check_assignable(db, user.tenant_id, new_user, new_start, new_end, exclude_id=s.id)
-            _warn(db, user, new_user, new_start, new_end, ignore, s.id, data.get("break_minutes", s.break_minutes))
+            _warn(db, user, new_user, new_start, new_end, ignore, s.id, new_bm, new_bs)
     time_changed = new_start != s.start or new_end != s.end
     for k, v in data.items():
         setattr(s, k, v)
@@ -215,7 +231,8 @@ def copy_week(body: CopyWeekIn, request: Request, user: User = Depends(require("
                 open_due_to_conflict += 1
         db.add(Shift(tenant_id=user.tenant_id, department_id=s.department_id, user_id=uid,
                      start=new_start, end=new_end, note=s.note,
-                     claim_requires_approval=s.claim_requires_approval, break_minutes=s.break_minutes))
+                     claim_requires_approval=s.claim_requires_approval, break_minutes=s.break_minutes,
+                     break_start=s.break_start + (new_start - s.start) if s.break_start else None))
         db.flush()  # damit spätere Überschneidungsprüfungen die neuen Schichten sehen
         created += 1
     audit(db, user, "shift.copy_week", f"{body.source_start} -> {body.target_start}, neu={created}", request)

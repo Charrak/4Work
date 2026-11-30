@@ -146,6 +146,7 @@ class ShiftCreate(BaseModel):
     note: str = Field(default="", max_length=500)
     claim_requires_approval: bool = True
     break_minutes: int = Field(default=0, ge=0, le=240)
+    break_start: Optional[UTCDateTime] = None   # Beginn der Pause (Lage im Dienstplan)
     ignore_warnings: bool = False
 
     @model_validator(mode="after")
@@ -154,7 +155,19 @@ class ShiftCreate(BaseModel):
             raise ValueError("Das Schichtende muss nach dem Beginn liegen")
         if (self.end - self.start).total_seconds() > 24 * 3600:
             raise ValueError("Eine Schicht darf höchstens 24 Stunden dauern")
+        check_break(self.start, self.end, self.break_start, self.break_minutes)
         return self
+
+
+def check_break(start, end, break_start, minutes) -> None:
+    """Pause muss innerhalb der Schicht liegen und eine Dauer haben."""
+    if break_start is None:
+        return
+    from datetime import timedelta
+    if not minutes:
+        raise ValueError("Für eine Pause mit Uhrzeit bitte auch die Dauer angeben")
+    if break_start <= start or break_start + timedelta(minutes=minutes) >= end:
+        raise ValueError("Die Pause muss innerhalb der Schicht liegen (nicht ganz am Anfang oder Ende)")
 
 
 class ShiftUpdate(BaseModel):
@@ -166,6 +179,7 @@ class ShiftUpdate(BaseModel):
     note: Optional[str] = Field(default=None, max_length=500)
     claim_requires_approval: Optional[bool] = None
     break_minutes: Optional[int] = Field(default=None, ge=0, le=240)
+    break_start: Optional[UTCDateTime] = None
     ignore_warnings: bool = False
 
 
@@ -180,6 +194,7 @@ class ShiftOut(BaseModel):
     published: bool
     claim_requires_approval: bool
     break_minutes: int
+    break_start: Optional[UTCDateTime] = None
     pending_claims: int
     change_pending: bool = False
     version: int

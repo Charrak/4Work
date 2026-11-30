@@ -18,9 +18,36 @@ def _net(s: Shift) -> float:
     return max(0.0, (s.end - s.start).total_seconds() / 3600 - s.break_minutes / 60)
 
 
+def required_break(duration_min: float, minor: bool = False) -> int:
+    """Gesetzliche Mindestpause: Erwachsene § 4 ArbZG (> 6 h: 30 min, > 9 h: 45 min),
+    Jugendliche § 11 JArbSchG (> 4,5 h: 30 min, > 6 h: 60 min)."""
+    if minor:
+        return 60 if duration_min > 360 else 30 if duration_min > 270 else 0
+    return 45 if duration_min > 540 else 30 if duration_min > 360 else 0
+
+
+def break_warnings(start: datetime, end: datetime, break_minutes: int, break_start: Optional[datetime],
+                   minor: bool = False) -> list[str]:
+    out: list[str] = []
+    dur = (end - start).total_seconds() / 60
+    need = required_break(dur, minor)
+    law = "§ 11 JArbSchG" if minor else "§ 4 ArbZG"
+    if need and break_minutes and break_minutes < need:
+        out.append(f"Pause zu kurz: bei {dur / 60:.1f} h Schicht mindestens {need} Minuten ({law})")
+    if break_start and break_minutes:
+        limit = 270 if minor else 360
+        before = (break_start - start).total_seconds() / 60
+        after = (end - break_start).total_seconds() / 60 - break_minutes
+        if before > limit or after > limit:
+            out.append(f"Mehr als {limit / 60:g} Stunden am Stück ohne Pause – Pause anders legen ({law})")
+        if minor and (before < 60 or after < 60):
+            out.append("Jugendliche: Pause frühestens 1 Stunde nach Beginn und spätestens 1 Stunde vor Ende (§ 11 JArbSchG)")
+    return out
+
+
 def shift_warnings(db, tenant_id: int, user_id: int, start: datetime, end: datetime,
                    exclude_id: Optional[int] = None, break_minutes: int = 0,
-                   show_notes: bool = False) -> list[str]:
+                   show_notes: bool = False, break_start: Optional[datetime] = None) -> list[str]:
     from ..models import User
     from .limits import get_limit
     person = db.get(User, user_id)
@@ -29,7 +56,7 @@ def shift_warnings(db, tenant_id: int, user_id: int, start: datetime, end: datet
     min_rest = MIN_REST_H
     if minor:  # Jugendarbeitsschutzgesetz: 8 h/Tag, 40 h/Woche, 12 h Ruhe, 5-Tage-Woche, 6–20 Uhr
         max_day, max_week, min_rest = 8.0, 40.0, 12
-    out: list[str] = []
+    out: list[str] = break_warnings(start, end, break_minutes, break_start, minor)
     q = select(Shift).where(Shift.tenant_id == tenant_id, Shift.user_id == user_id,
                             Shift.deleted_at.is_(None),
                             Shift.end > start - timedelta(hours=min_rest),

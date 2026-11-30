@@ -141,6 +141,7 @@ class Shift(Base):
     published: Mapped[bool] = mapped_column(Boolean, default=False)
     claim_requires_approval: Mapped[bool] = mapped_column(Boolean, default=True)
     break_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    break_start: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)   # Lage der Pause (§ 4 ArbZG: im Voraus feststehend)
     version: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
