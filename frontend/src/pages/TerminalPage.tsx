@@ -9,7 +9,10 @@ import { sayFrom, textsFor, type HantiConfig, type HantiListKey } from "../hanti
  * Lesegeräte: USB-NFC-Leser (tippen die Kennung wie eine Tastatur + Enter) oder Web-NFC (Android/Chrome, nur über HTTPS).
  */
 const KEY = "terminal_token";
-interface Result { action: string; name?: string; message: string; at?: string; can_go?: boolean; worked?: string; error?: boolean }
+interface Heute { kommen?: string; pause_min?: number; pause_seit?: string | null; gehen?: string | null; bisher?: string }
+interface Result { action: string; name?: string; message: string; at?: string; can_go?: boolean; worked?: string; error?: boolean; heute?: Heute }
+type Log = { name: string; action: string; at: string; t: number };
+const LOG_KEY = "terminal_log";
 const ICON: Record<string, string> = { in: "👋", break_start: "☕", break_end: "💪", out: "🏠", ignored: "👍" };
 const HANTI_REACT: Record<string, [Mood, HantiListKey]> = { in: ["wave", "kommen"], break_start: ["stretch", "pause"], break_end: ["flex", "studio"], out: ["love", "gehen"] };
 const TITLE: Record<string, string> = { in: "Kommen", break_start: "Pause", break_end: "Pause zurück", out: "Gehen", ignored: "Schon erfasst" };
@@ -24,9 +27,12 @@ let demoStep = 0;
 async function call<T>(path: string, body?: unknown): Promise<T> {
   if (PREVIEW) {
     if (path in DEMO) return DEMO[path] as T;
-    if (path === "/terminal/gehen") return { action: "out", name: "Anna", message: "Feierabend – bis bald! (Vorschau)", at: "17:00", worked: "8:00 h" } as T;
+    if (path === "/terminal/gehen") return { action: "out", name: "Anna", message: "Feierabend – bis bald! (Vorschau)", at: "17:00", worked: "8:00 h", heute: { kommen: "08:30", pause_min: 30, gehen: "17:00", bisher: "8:00 h" } } as T;
     const seq = [{ action: "in", message: "Willkommen! Du bist eingestempelt. (Vorschau – nichts gespeichert)" }, { action: "break_start", message: "Pause gestartet – guten Appetit! (Vorschau)", can_go: true }, { action: "break_end", message: "Pause beendet – weiter geht's! (Vorschau)" }];
-    return { ...seq[demoStep++ % 3], name: "Anna", at: new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) } as T;
+    const at = new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+    const step = demoStep++ % 3;
+    const heute = step === 0 ? { kommen: at, pause_min: 0, bisher: "0:00 h" } : step === 1 ? { kommen: "08:30", pause_min: 0, pause_seit: at, bisher: "4:00 h" } : { kommen: "08:30", pause_min: 30, bisher: "4:30 h" };
+    return { ...seq[step], name: "Anna", at, heute } as T;
   }
   const res = await fetch("/api" + path, {
     method: body ? "POST" : "GET", headers: { "Content-Type": "application/json", "X-Terminal-Token": localStorage.getItem(KEY) ?? "" },
@@ -41,6 +47,13 @@ export default function TerminalPage() {
   const [sp] = useSearchParams();
   PREVIEW = sp.get("vorschau") === "1" && !localStorage.getItem(KEY);
   const [focused, setFocused] = useState(() => document.hasFocus());
+  // Letzte Stempelungen an diesem Gerät (nur Vorname + Uhrzeit, 30 Minuten lang sichtbar)
+  const [log, setLog] = useState<Log[]>(() => { try { return JSON.parse(sessionStorage.getItem(LOG_KEY) || "[]"); } catch { return []; } });
+  const remember = (r: Result) => {
+    if (r.error || !r.at || r.action === "ignored") return;
+    setLog((l) => { const n = [{ name: r.name ?? "", action: r.action, at: r.at!, t: Date.now() }, ...l].filter((x) => Date.now() - x.t < 30 * 60000).slice(0, 8);
+      try { sessionStorage.setItem(LOG_KEY, JSON.stringify(n)); } catch { /* egal */ } return n; });
+  };
   const [raw, setRaw] = useState<{ v: string; at: number } | null>(null);
   const [info, setInfo] = useState<{ name: string; company: string; hanti?: Partial<HantiConfig> } | null>(null);
   const [setupError, setSetupError] = useState<string | null>(null);
@@ -66,7 +79,8 @@ export default function TerminalPage() {
   // Ergebnis nach einigen Sekunden ausblenden (bei „Pause“ etwas länger, damit „Feierabend“ wählbar ist)
   useEffect(() => {
     if (!res) return;
-    setCount(res.can_go ? 12 : 5);
+    setCount(res.can_go ? 12 : res.error ? 6 : 8);
+    remember(res);
     const t = setInterval(() => setCount((c) => { if (c <= 1) { clearInterval(t); setRes(null); return 0; } return c - 1; }), 1000);
     return () => clearInterval(t);
   }, [res]);
@@ -201,6 +215,14 @@ export default function TerminalPage() {
           {nfcOn && <p className="muted">NFC ist aktiv – Band an die Rückseite des Tablets halten.</p>}
           <button className="btn term-nopin" onClick={openPin}>🔢 Ohne Band: mit Name + PIN</button>
           {!focused && <button className="term-focus" onClick={() => window.focus()}>👆 Einmal hier auf den Bildschirm tippen – sonst kommt das Band vom USB-Lesegerät nicht an</button>}
+          {log.filter((x) => Date.now() - x.t < 30 * 60000).length > 0 && (
+            <div className="term-log" aria-label="Letzte Stempelungen">
+              <b>Zuletzt gestempelt</b>
+              {log.filter((x) => Date.now() - x.t < 30 * 60000).slice(0, 5).map((x) => (
+                <div key={x.t}><span>{ICON[x.action]} {x.name}</span><span>{TITLE[x.action]}</span><b>{x.at}</b></div>
+              ))}
+            </div>
+          )}
           {raw && Date.now() - raw.at < 60000 && <p className="term-raw muted small">Zuletzt gelesen: {raw.v}</p>}
         </main>
       ) : (
@@ -212,9 +234,22 @@ export default function TerminalPage() {
               <div className="buddy-say">{reactText}</div>
             </div>
           )}
-          {!res.error && <div className="term-action">{TITLE[res.action] ?? ""}{res.at ? ` · ${res.at} Uhr` : ""}</div>}
           <h1>{res.error ? "Das hat nicht geklappt" : `${res.action === "out" ? "Tschüss" : "Hallo"} ${res.name ?? ""}!`}</h1>
-          <p className="term-msg">{res.message}{res.worked ? ` Heute gearbeitet: ${res.worked}.` : ""}</p>
+          {!res.error && res.at && (
+            <div className="term-stamp">
+              <span className="term-stamp-what">{TITLE[res.action] ?? ""}</span>
+              <span className="term-stamp-time">{res.at} <small>Uhr</small></span>
+            </div>
+          )}
+          <p className="term-msg">{res.message}</p>
+          {!res.error && res.heute && res.heute.kommen && (
+            <div className="term-day" aria-label="Dein Tag heute">
+              <span>👋 Kommen <b>{res.heute.kommen}</b></span>
+              {res.heute.pause_seit ? <span>☕ Pause seit <b>{res.heute.pause_seit}</b></span> : (res.heute.pause_min ?? 0) > 0 && <span>☕ Pause <b>{res.heute.pause_min} min</b></span>}
+              {res.heute.gehen && <span>🏠 Gehen <b>{res.heute.gehen}</b></span>}
+              <span>⏱️ {res.heute.gehen ? "Heute gearbeitet" : "Bisher"} <b>{res.worked ?? res.heute.bisher}</b></span>
+            </div>
+          )}
           {res.can_go && <button className="btn term-go" onClick={goHome}>🏠 Stattdessen Feierabend (Gehen)</button>}
           <button className="link" onClick={() => setRes(null)}>Fertig ({count})</button>
         </main>

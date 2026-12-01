@@ -100,3 +100,25 @@ def test_band_schreibweisen_usb_und_handy():
     assert hexform & uid_variants(str(int("9C3BA204", 16)).zfill(10))    # Dezimal, umgekehrt, 10-stellig
     assert hexform & uid_variants("9C3BA204")                             # Hex umgekehrt
     assert not (hexform & uid_variants("11:22:33:44"))
+
+
+
+def test_terminal_zeigt_tagesstand(world, monkeypatch):
+    """Nach dem Antippen sieht man, wann gestempelt wurde (Kommen, Pause, bisher gearbeitet)."""
+    from datetime import timedelta
+    import app.routers.terminal as T
+    monkeypatch.setattr(T, "DOUBLE_TAP", timedelta(seconds=30))
+    admin, ids = world["admin"], world["ids"]
+    r = admin.post(f"/api/users/{ids['anna']}/nfc", json={"uid": "04:A2:3B:9C", "label": "Band"})
+    assert r.status_code == 201, r.text
+    tok = admin.post("/api/terminals", json={"name": "Empfang"}).json()["token"]
+    from fastapi.testclient import TestClient
+    from app.main import app
+    term = TestClient(app)
+    term.headers["X-Terminal-Token"] = tok
+    a = term.post("/api/terminal/tap", json={"uid": "0077740956"})      # USB-Leser, Dezimal, umgekehrt
+    assert a.status_code == 200, a.text
+    j = a.json()
+    assert j["action"] == "in" and j["heute"]["kommen"] == j["at"] and j["heute"]["bisher"] == "0:00 h"
+    again = term.post("/api/terminal/tap", json={"uid": "04A23B9C"}).json()  # Doppel-Tippen
+    assert again["action"] == "ignored" and again["at"] == j["at"] and again["heute"]["kommen"] == j["at"]
