@@ -1263,3 +1263,15 @@ pre { background: var(--surface2); border: 1px solid var(--border); border-radiu
 
 .term-focus { margin-top: .8rem; border: 2px dashed #f59e0b; background: #fff7ed; color: #92400e; border-radius: 12px; padding: .6rem 1rem; font-weight: 700; cursor: pointer; animation: say-in .3s ease; }
 .term-raw { margin-top: .5rem; font-family: ui-monospace, monospace; }
+
+/* Terminal: klar sehen, wann gestempelt wurde */
+.term-stamp { display: inline-flex; flex-direction: column; align-items: center; padding: .6rem 1.8rem; margin: .4rem 0; border-radius: 18px; background: var(--surface); border: 2px solid color-mix(in srgb, var(--primary) 40%, var(--border)); box-shadow: 0 12px 30px -18px rgba(0, 0, 0, .4); }
+.term-stamp-what { font-size: 1.2rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--primary); }
+.term-stamp-time { font-size: 3.6rem; font-weight: 800; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.term-stamp-time small { font-size: 1.2rem; font-weight: 600; }
+.term-day { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; justify-content: center; margin: .4rem 0 .8rem; font-size: 1.1rem; }
+.term-day span { padding: .3rem .8rem; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); }
+.term-log { margin: 1rem auto 0; width: min(420px, 92vw); text-align: left; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: .6rem .9rem; }
+.term-log > b { display: block; font-size: .85rem; opacity: .8; margin-bottom: .3rem; text-transform: uppercase; letter-spacing: .05em; }
+.term-log > div { display: grid; grid-template-columns: 1fr auto 3.5rem; gap: .6rem; padding: .25rem 0; border-top: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.term-log > div b { text-align: right; }

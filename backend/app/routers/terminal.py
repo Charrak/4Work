@@ -196,6 +196,20 @@ def _first(name: str) -> str:
     return (name or "").split(" ")[0]
 
 
+def _today(e, now) -> dict:
+    """Kurzer Tagesstand für die Anzeige am Terminal: wann eingestempelt, Pause, bisher gearbeitet."""
+    if not e:
+        return {}
+    brk = e.break_taken_min or 0
+    running = int((now - e.break_start).total_seconds() // 60) if e.break_start else 0
+    end = e.clock_out or now
+    worked = max(0, int((end - e.clock_in).total_seconds() // 60) - brk - running)
+    return {"kommen": to_local(e.clock_in).strftime("%H:%M"), "pause_min": brk + running,
+            "pause_seit": to_local(e.break_start).strftime("%H:%M") if e.break_start else None,
+            "gehen": to_local(e.clock_out).strftime("%H:%M") if e.clock_out else None,
+            "bisher": f"{worked // 60}:{worked % 60:02d} h"}
+
+
 def _do_tap(db: Session, request: Request, t: Terminal, u: User, how: str) -> dict:
     now = utcnow()
     via = f" via Terminal „{t.name}“ ({how})"
@@ -214,7 +228,7 @@ def _do_tap(db: Session, request: Request, t: Terminal, u: User, how: str) -> di
     db.commit()
     changed(u.tenant_id, "time")
     return {"action": action, "name": _first(u.name), "message": msg, "at": to_local(now).strftime("%H:%M"),
-            "can_go": action == "break_start", "break_min": e.break_taken_min or 0}
+            "can_go": action == "break_start", "break_min": e.break_taken_min or 0, "heute": _today(e, now)}
 
 
 @router.post("/terminal/tap")
@@ -223,7 +237,8 @@ def tap(body: TapIn, request: Request, t: Terminal = Depends(current_terminal), 
     now = utcnow()
     if tag.last_used and now - tag.last_used < DOUBLE_TAP:
         db.commit()
-        return {"action": "ignored", "name": _first(u.name), "message": "Schon erfasst – bitte nur einmal antippen."}
+        return {"action": "ignored", "name": _first(u.name), "message": "Schon erfasst – bitte nur einmal antippen.",
+                "at": to_local(tag.last_used).strftime("%H:%M"), "heute": _today(_open_entry(db, u), now)}
     tag.last_used = now
     return _do_tap(db, request, t, u, "Band")
 
@@ -357,4 +372,4 @@ def go_home(body: GoIn, request: Request, t: Terminal = Depends(current_terminal
     changed(u.tenant_id, "time")
     worked = int((e.clock_out - e.clock_in).total_seconds() // 60) - (e.break_taken_min or 0)
     return {"action": "out", "name": _first(u.name), "message": "Feierabend – bis bald!", "at": to_local(now).strftime("%H:%M"),
-            "worked": f"{worked // 60}:{worked % 60:02d} h"}
+            "worked": f"{worked // 60}:{worked % 60:02d} h", "heute": _today(e, now)}
