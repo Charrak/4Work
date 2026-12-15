@@ -36,7 +36,7 @@ export interface TimeEntry {
 export interface Message { id: number; user_id: number; user_name: string; text: string; created_at: string }
 export interface ReportRow {
   user_id: number; name: string; email: string; planned_hours: number; worked_hours: number;
-  approved_hours: number; overtime_hours: number; contract_hours: number;
+  approved_hours: number; overtime_hours: number; contract_hours: number; is_casual?: boolean;
   over_limit_days: number; over_limit_weeks: number; avg_weekly_hours_26w: number; avg_over_limit: boolean;
   night_hours: number; sunday_hours: number; holiday_hours: number; labor_cost: number; surcharge_cost: number; gross_cost: number;
   is_minijob: boolean; minijob_limit: number; minijob_months_over: number; is_minor: boolean;

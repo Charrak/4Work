@@ -8,7 +8,7 @@ import { useLogo } from "../branding";
 import { useLive } from "../live";
 import { fmtDateTime, fromInput, hm, toInput } from "../dates";
 import { ClockPanel } from "../clock";
-import { billingPeriod, fmtPeriod, Period, PeriodPicker, periodQuery } from "../period";
+import { fmtPeriod, PeriodPicker, periodQuery, useBillingPeriod } from "../period";
 import type { Company, Dept, Shift, TimeEntry, User } from "../types";
 import { Badge, Btn, Card, Empty, ErrorBox, Field, Modal } from "../ui";
 
@@ -97,7 +97,7 @@ export default function Time() {
   const toast = useToast();
   const approver = can("time.approve");
   const [editing, setEditing] = useState<TimeEntry | null>(null);
-  const [period, setPeriod] = useState<Period>(billingPeriod(0));
+  const [period, setPeriod] = useBillingPeriod(approver ? "general" : "mine");
   const [params] = useSearchParams();
   const checkLink = approver && params.get("filter") === "pruefen";
   const [who, setWho] = useState<Who>(checkLink ? "all" : "me");

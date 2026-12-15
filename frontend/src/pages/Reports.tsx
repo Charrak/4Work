@@ -4,7 +4,7 @@ import { get } from "../api";
 import { useAuth } from "../context";
 import { useLoad } from "../hooks";
 import { useLogo } from "../branding";
-import { billingPeriod, fmtPeriod, Period, PeriodPicker, periodQuery } from "../period";
+import { billingPeriod, fmtPeriod, isCasualPeriod, Period, PeriodPicker, periodQuery, rhythmLabel, useBillingPeriod, useStartDays } from "../period";
 import type { Dept, Report, ReportRow, Shift, TimeEntry, User } from "../types";
 import { buildRow, DEVIATION_LIMIT, PauseCell, type Row } from "./Time";
 import { hm } from "../dates";
@@ -49,7 +49,17 @@ type SumKey = (typeof SUM_KEYS)[number];
 export default function Reports() {
   const logo = useLogo();
   const { can } = useAuth();
-  const [period, setPeriod] = useState<Period>(billingPeriod(0));
+  const days = useStartDays();
+  const ownCasual = days.start_day_casual !== days.start_day;
+  const [period, setPeriodRaw] = useBillingPeriod("general");
+  const [art, setArt] = useState<"alle" | "fest" | "aushilfen">("alle");
+  const setPeriod = (p: Period) => {
+    setPeriodRaw(p);
+    if (!ownCasual) return;
+    const g0 = billingPeriod(0, new Date(), days.start_day), g1 = billingPeriod(-1, new Date(), days.start_day);
+    if (isCasualPeriod(p, days)) { setArt("aushilfen"); setSelected(null); }
+    else if ([g0, g1].some((g) => g.from === p.from && g.to === p.to)) { setArt("fest"); setSelected(null); }
+  };
   const [dept, setDept] = useState<number | "">("");
   const [selected, setSelected] = useState<Set<number> | null>(null); // null = alle
   const [showMoney, setShowMoney] = useState(true);
@@ -74,6 +84,8 @@ export default function Reports() {
     const u = userById.get(r.user_id);
     if (onlyActive && u && !u.is_active && r.worked_hours === 0 && r.planned_hours === 0) return false;
     if (dept !== "" && u && !u.department_ids.includes(dept)) return false;
+    if (ownCasual && art === "fest" && r.is_casual) return false;
+    if (ownCasual && art === "aushilfen" && !r.is_casual) return false;
     return true;
   });
   const rows = pool.filter((r) => selected === null || selected.has(r.user_id));
@@ -124,7 +136,7 @@ export default function Reports() {
         </div>
       </div>
 
-      {datev && valid && <DatevExport q={q} ids={selected === null && dept === "" ? null : rows.map((r) => r.user_id)} onClose={() => setDatev(false)} />}
+      {datev && valid && <DatevExport q={q} ids={selected === null && dept === "" && (!ownCasual || art === "alle") ? null : rows.map((r) => r.user_id)} onClose={() => setDatev(false)} />}
 
       <section className="card no-print">
         <div className="card-head"><h2>Filter</h2></div>
@@ -139,6 +151,17 @@ export default function Reports() {
                 </select>
               </Field>
             </div>
+            {ownCasual && (
+              <div className="grow">
+                <Field label="Personen" hint={`Aushilfen rechnen ${rhythmLabel(days.start_day_casual)} ab, alle anderen ${rhythmLabel(days.start_day)}`}>
+                  <select value={art} onChange={(e) => { setArt(e.target.value as typeof art); setSelected(null); }}>
+                    <option value="alle">Alle</option>
+                    <option value="fest">Ohne Aushilfen</option>
+                    <option value="aushilfen">Nur Aushilfen</option>
+                  </select>
+                </Field>
+              </div>
+            )}
             <div className="grow stack" style={{ paddingTop: "1.2rem" }}>
               {wagesVisible
                 ? <label className="inline-check"><input type="checkbox" checked={showMoney} onChange={(e) => setShowMoney(e.target.checked)} /><span>Lohnkosten (€) anzeigen</span></label>

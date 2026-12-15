@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { resetStartDays } from "../period";
 import { Link } from "react-router-dom";
 import { ApiError, del, get, patch, post, put, uploadFile } from "../api";
 import { refreshLogo, useLogo } from "../branding";
@@ -384,6 +385,7 @@ function SettingsTab() {
   const [rep, setRep] = useState<string | null>(null);
   const [bnr, setBnr] = useState<string | null>(null);
   const [land, setLand] = useState<string | null>(null);
+  const [psdc, setPsdc] = useState<string | null>(null);
   const save = async () => {
     const values: Record<string, string> = {};
     if (company !== null) values.company_name = company;
@@ -398,11 +400,12 @@ function SettingsTab() {
     if (mj !== null) values.minijob_limit = mj;
     if (blk !== null) values.block_clock_over_limit = blk ? "1" : "0";
     if (psd !== null) values.period_start_day = psd;
+    if (psdc !== null) values.period_start_day_casual = psdc;
     if (addr !== null) values.company_address = addr;
     if (rep !== null) values.company_representative = rep;
     if (bnr !== null) values.company_betriebsnummer = bnr.replace(/\s/g, "");
     if (land !== null) values.bundesland = land;
-    try { await put("/admin/settings", { values }); toast("Gespeichert"); s.reload(); } catch (e) { toast((e as Error).message, "error"); }
+    try { await put("/admin/settings", { values }); if (psd !== null || psdc !== null) resetStartDays(); toast("Gespeichert"); s.reload(); } catch (e) { toast((e as Error).message, "error"); }
   };
   if (s.loading && !s.data) return <Spinner />;
   return (
@@ -423,7 +426,17 @@ function SettingsTab() {
         <Field label="Vertreten durch (Inhaber/in, Geschäftsführung)" hint="Erscheint in Arbeitsverträgen"><input value={rep ?? s.data?.company_representative ?? ""} maxLength={200} onChange={(e) => setRep(e.target.value)} /></Field>
         <Field label="Standard-Urlaubstage pro Jahr" hint="Vorgabe für neue Mitarbeiter"><input inputMode="numeric" value={vac ?? s.data?.default_vacation_days ?? "30"} onChange={(e) => setVac(e.target.value)} /></Field>
         <Field label="Datenschutz-Ansprechpartner" hint="Wird allen Mitarbeitern unter „Datenschutz“ angezeigt (Name, E-Mail, Telefon)"><input value={pc ?? s.data?.privacy_contact ?? ""} maxLength={300} onChange={(e) => setPc(e.target.value)} /></Field>
-        <Field label="Abrechnungszeitraum beginnt am Tag (1–28)" hint="15 = vom 15. bis zum 14. des Folgemonats (Autoplaner und Stundenübersicht); 1 = Kalendermonat"><input inputMode="numeric" maxLength={2} value={psd ?? s.data?.period_start_day ?? "15"} onChange={(e) => setPsd(e.target.value)} /></Field>
+        <div className="row">
+          <div className="grow"><Field label="Abrechnungszeitraum" hint="Für Stundenübersicht, Berichte, DATEV-Export und Autoplaner">
+            <select value={psd ?? s.data?.period_start_day ?? "15"} onChange={(e) => setPsd(e.target.value)}>
+              {Array.from({ length: 28 }, (_, i) => String(i + 1)).map((d) => <option key={d} value={d}>{d === "1" ? "Kalendermonat (1. bis Monatsende)" : `vom ${d}. bis zum ${Number(d) - 1}. des Folgemonats`}</option>)}
+            </select></Field></div>
+          <div className="grow"><Field label="Abrechnungszeitraum Aushilfen" hint="Eigener Rhythmus für alle mit dem Haken „Aushilfe“, z. B. vom 16. bis zum 15.">
+            <select value={psdc ?? s.data?.period_start_day_casual ?? ""} onChange={(e) => setPsdc(e.target.value)}>
+              <option value="">wie alle anderen</option>
+              {Array.from({ length: 28 }, (_, i) => String(i + 1)).map((d) => <option key={d} value={d}>{d === "1" ? "Kalendermonat (1. bis Monatsende)" : `vom ${d}. bis zum ${Number(d) - 1}. des Folgemonats`}</option>)}
+            </select></Field></div>
+        </div>
         <Field label="Gesetzlicher Mindestlohn (€/Std.)" hint="Beim Speichern eines niedrigeren Stundenlohns erscheint ein Hinweis. Bitte bei Änderung des Mindestlohns anpassen."><input inputMode="decimal" value={mw ?? s.data?.minimum_wage ?? "13.9"} onChange={(e) => setMw(e.target.value)} /></Field>
         <div className="row">
           <div className="grow"><Field label="Höchstarbeitszeit pro Tag (h)" hint="Gesetz: 10 h"><input inputMode="decimal" value={md ?? s.data?.max_daily_hours ?? "10.0"} onChange={(e) => setMd(e.target.value)} /></Field></div>

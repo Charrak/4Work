@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..deps import require
+from ..deps import get_current_user, require
 from ..models import Shift, TimeEntry, User
 from ..services.limits import get_limit
 from ..services.common import permissions_for
@@ -57,7 +57,7 @@ def compute_summary(db: Session, tenant_id: int, start, end) -> dict:
                    "avg_weekly_hours_26w": 0.0, "avg_over_limit": False,
                    "night_hours": 0.0, "sunday_hours": 0.0, "holiday_hours": 0.0,
                    "labor_cost": 0.0, "surcharge_cost": 0.0, "gross_cost": 0.0,
-                   "is_minijob": bool(u.is_minijob), "minijob_limit": u.minijob_limit or minijob_default, "minijob_months_over": 0, "is_minor": bool(u.is_minor), "pay_type": "hourly"} for u in users}
+                   "is_minijob": bool(u.is_minijob), "minijob_limit": u.minijob_limit or minijob_default, "minijob_months_over": 0, "is_minor": bool(u.is_minor), "is_casual": bool(u.is_casual), "pay_type": "hourly"} for u in users}
     max_day, max_week = get_limit(db, tenant_id, "max_daily_hours"), get_limit(db, tenant_id, "max_weekly_hours")
     night_pct, sun_pct, hol_pct = (get_limit(db, tenant_id, k) for k in
                                    ("surcharge_night_pct", "surcharge_sunday_pct", "surcharge_holiday_pct"))
@@ -323,3 +323,12 @@ def datev_file(start: UTCDateTime, end: UTCDateTime, monat: Optional[str] = None
     body = d["content"].encode("cp1252", errors="replace")   # DATEV erwartet ANSI (Windows-1252)
     return Response(body, media_type="text/plain; charset=windows-1252",
                     headers={"Content-Disposition": f'attachment; filename="DATEV_LODAS_{d["monat"]}.txt"'})
+
+
+@router.get("/zeitraum")
+def abrechnungszeitraum(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Starttage der Abrechnungszeiträume (allgemein, Aushilfen, eigener) – für die Zeitraum-Auswahl."""
+    from ..services.limits import start_day_for
+    general = start_day_for(db, user.tenant_id, casual=False)
+    casual = start_day_for(db, user.tenant_id, casual=True)
+    return {"start_day": general, "start_day_casual": casual, "mine": casual if user.is_casual else general}
