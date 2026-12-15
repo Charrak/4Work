@@ -1,3 +1,5 @@
+import json
+import re
 from collections import defaultdict
 from typing import Optional
 from datetime import date, timedelta
@@ -209,3 +211,115 @@ def payroll_csv(start: UTCDateTime, end: UTCDateTime, user: User = Depends(requi
     body = "\ufeff" + "\r\n".join(lines) + "\r\n"
     return Response(body, media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": 'attachment; filename="lohnvorbereitung.csv"'})
+
+
+# ---------------------------------------------------------------- DATEV (LODAS, ASCII)
+from fastapi import Body  # noqa: E402
+
+from ..services import datev  # noqa: E402
+
+
+def _datev_period(start, end, monat: Optional[str]):
+    _validate(start, end)
+    d0, d1 = datev.period_days(start, end)
+    if monat:
+        m = re.fullmatch(r"(\d{4})-(\d{2})", monat)
+        if not m or not 1 <= int(m.group(2)) <= 12:
+            raise HTTPException(422, "Abrechnungsmonat bitte als JJJJ-MM angeben")
+        mon = date(int(m.group(1)), int(m.group(2)), 1)
+    else:
+        mon = datev.default_month(d0, d1)
+    return d0, d1, mon
+
+
+def _datev_data(db: Session, user: User, start, end, monat: Optional[str], ids: Optional[str]):
+    d0, d1, mon = _datev_period(start, end, monat)
+    cfg = datev.load(db, user.tenant_id)
+    data = compute_summary(db, user.tenant_id, start, end)
+    if ids:
+        try:
+            want = {int(x) for x in ids.split(",") if x.strip()}
+        except ValueError:
+            raise HTTPException(422, "ids: Liste von Zahlen")
+        data["rows"] = [r for r in data["rows"] if r["user_id"] in want]
+    users = {u.id: u for u in db.scalars(select(User).where(User.tenant_id == user.tenant_id)).all()}
+    health = "health.view" in permissions_for(db, user)
+    urlaub = datev.absence_days(db, user.tenant_id, users, d0, d1, "vacation")
+    krank = datev.absence_days(db, user.tenant_id, users, d0, d1, "sick") if health else None
+    content, posten = datev.build(cfg, data, users, mon, d0, d1, urlaub, krank)
+    active = lambda r: (r["worked_hours"] or 0) > 0 or r["pay_type"] == "monthly" or urlaub.get(r["user_id"])  # noqa: E731
+    missing = [{"user_id": r["user_id"], "name": r["name"]} for r in data["rows"]
+               if active(r) and not cfg["pnr"].get(str(r["user_id"]))]
+    hints = []
+    if not cfg["berater_nr"] or not cfg["mandant_nr"]:
+        hints.append("Berater- und Mandantennummer fehlen (bekommen Sie vom Steuerbüro).")
+    if not any(cfg[k] for k in datev.LOHNARTEN):
+        hints.append("Es sind noch keine Lohnarten-Nummern hinterlegt.")
+    if not health and cfg.get("la_krank"):
+        hints.append("Krankheitstage werden nur mit dem Recht „Gesundheitsdaten sehen“ exportiert.")
+    if cfg["nur_freigegeben"]:
+        offen = [r["name"] for r in data["rows"] if cfg["pnr"].get(str(r["user_id"]))
+                 and r["worked_hours"] - r["approved_hours"] > 0.009]
+        if offen:
+            hints.append("Noch nicht freigegebene Stunden (nicht im Export): " + ", ".join(offen))
+    return {"content": content, "posten": posten, "missing": missing, "hints": hints,
+            "monat": mon.strftime("%Y-%m"), "von": d0.isoformat(), "bis": d1.isoformat(),
+            "health": health and krank is not None and bool(cfg.get("la_krank"))}
+
+
+@router.get("/datev/config")
+def datev_config(user: User = Depends(require("reports.view")), db: Session = Depends(get_db)):
+    cfg = datev.load(db, user.tenant_id)
+    people = db.scalars(select(User).where(User.tenant_id == user.tenant_id, User.deleted_at.is_(None))
+                        .order_by(User.name)).all()
+    perms = permissions_for(db, user)
+    return {**cfg,
+            "people": [{"user_id": u.id, "name": u.name, "pnr": cfg["pnr"].get(str(u.id), ""),
+                        "festgehalt": bool(u.monthly_salary)} for u in people],
+            "lohnarten": [{"key": k, "label": lbl, "einheit": "Tage" if bs == 10 else "Stunden"}
+                          for k, (lbl, bs) in datev.LOHNARTEN.items()],
+            "can_edit": "settings.manage" in perms, "health_visible": "health.view" in perms}
+
+
+@router.put("/datev/config")
+def datev_config_put(body: dict = Body(...), user: User = Depends(require("settings.manage")),
+                     db: Session = Depends(get_db)):
+    from ..models import Setting
+    from ..services.audit import audit
+    try:
+        cfg = datev.validate(body)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    valid_ids = {str(i) for i in db.scalars(select(User.id).where(User.tenant_id == user.tenant_id))}
+    cfg["pnr"] = {k: v for k, v in cfg["pnr"].items() if k in valid_ids}
+    row = db.get(Setting, (user.tenant_id, datev.KEY))
+    if row:
+        row.value = json.dumps(cfg)
+    else:
+        db.add(Setting(tenant_id=user.tenant_id, key=datev.KEY, value=json.dumps(cfg)))
+    audit(db, user, "settings.update", f"datev pnr={len(cfg['pnr'])}")
+    db.commit()
+    return datev_config(user, db)
+
+
+@router.get("/datev/preview")
+def datev_preview(start: UTCDateTime, end: UTCDateTime, monat: Optional[str] = None, ids: Optional[str] = None,
+                  user: User = Depends(require("reports.view")), db: Session = Depends(get_db)):
+    d = _datev_data(db, user, start, end, monat, ids)
+    d.pop("content")
+    return d
+
+
+@router.get("/datev.txt")
+def datev_file(start: UTCDateTime, end: UTCDateTime, monat: Optional[str] = None, ids: Optional[str] = None,
+               user: User = Depends(require("reports.view")), db: Session = Depends(get_db)):
+    from ..services.audit import audit
+    d = _datev_data(db, user, start, end, monat, ids)
+    if not d["posten"]:
+        raise HTTPException(422, "Keine Daten für den DATEV-Export (Personalnummern und Lohnarten prüfen)")
+    audit(db, user, "report.export", f"datev lodas {d['monat']} zeilen={len(d['posten'])}"
+          + (" gesundheit=ja" if d["health"] else ""))
+    db.commit()
+    body = d["content"].encode("cp1252", errors="replace")   # DATEV erwartet ANSI (Windows-1252)
+    return Response(body, media_type="text/plain; charset=windows-1252",
+                    headers={"Content-Disposition": f'attachment; filename="DATEV_LODAS_{d["monat"]}.txt"'})

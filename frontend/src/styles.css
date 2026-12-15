@@ -107,6 +107,10 @@ button.icon:hover { background: var(--surface2); color: var(--text); }
 .badge.info { background: color-mix(in srgb, var(--info) 15%, transparent); color: var(--info); }
 .alert { padding: .75rem 1rem; border-radius: var(--radius-sm); margin: .5rem 0; border: 1px solid transparent; }
 .alert.error { background: color-mix(in srgb, var(--bad) 10%, transparent); border-color: color-mix(in srgb, var(--bad) 25%, transparent); color: var(--bad); }
+.alert.warn { background: color-mix(in srgb, var(--warn) 10%, transparent); border-color: color-mix(in srgb, var(--warn) 28%, transparent); }
+.datev-head { justify-content: space-between; flex-wrap: wrap; }
+.datev-la { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: .45rem .9rem; }
+.datev-la label { gap: .5rem; align-items: center; }
 .alert.info { background: color-mix(in srgb, var(--info) 9%, transparent); border-color: color-mix(in srgb, var(--info) 22%, transparent); }
 .offline-banner { position: sticky; top: 0; z-index: 60; background: var(--warn); color: #fff; text-align: center; padding: .45rem .75rem; font-size: .88rem; font-weight: 600; }
 .toasts { position: fixed; left: 0; right: 0; bottom: calc(84px + var(--safe-bottom)); display: flex; flex-direction: column; align-items: center; gap: .45rem; z-index: 100; pointer-events: none; }
