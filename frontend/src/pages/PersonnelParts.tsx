@@ -183,7 +183,7 @@ async function generateFromTemplate(userId: number, c: ContractRow): Promise<Con
   const filled = await fillPdf(tpl, d.template.fields, d.values);
   return uploadBytes<ContractRow>(`/personnel/${userId}/vertraege/${c.id}/pdf?art=vertrag`, filled, `vertrag-${c.id}.pdf`);
 }
-interface ContractList { contracts: ContractRow[]; defaults: Terms; employer: { name: string; address: string; representative: string } }
+interface ContractList { contracts: ContractRow[]; defaults: Terms; employer: { name: string; address: string; representative: string; betriebsnummer?: string; lohnfirma?: string } }
 
 const KIND_LABEL: Record<Kind, string> = {
   unbefristet: "Unbefristet", befristet: "Befristet", minijob: "Minijob", aenderung: "Änderung (z. B. Stunden, Lohn)", sonstiges: "Sonstiges (z. B. Schlüsselübergabe)",
@@ -220,6 +220,7 @@ export function VertraegeTab({ userId }: { userId: number }) {
       {!L.employer.address && (
         <p className="notice no-print">Tipp: Unter Verwaltung → Einstellungen Firmenanschrift und Vertretung (Inhaber/in) eintragen – sie erscheinen im Vertragskopf.</p>
       )}
+      {L.employer.lohnfirma && <p className="muted small no-print">Arbeitgeber in Verträgen: <b>{L.employer.name}</b> (Lohnfirma {L.employer.lohnfirma}{L.employer.betriebsnummer ? `, Betriebsnr. ${L.employer.betriebsnummer}` : ""})</p>}
       <Card title="Verträge und Vereinbarungen" actions={<Btn kind="primary" onClick={() => setEdit("new")}>＋ Vertrag / Vereinbarung anlegen</Btn>}>
         {L.contracts.length === 0 && <Empty>Noch kein Vertrag angelegt.</Empty>}
         {L.contracts.map((c) => (

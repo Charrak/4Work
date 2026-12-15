@@ -231,12 +231,28 @@ def _setting(db: Session, tenant_id: int, key: str) -> str:
     return s.value if s else ""
 
 
-def _employer(db: Session, tenant_id: int) -> dict:
+def _employer(db: Session, tenant_id: int, user_id: Optional[int] = None) -> dict:
+    """Arbeitgeber für Verträge und Formulare: die Lohnfirma der Person (z. B. Fitness oder Physio),
+    fehlende Angaben aus Verwaltung → Einstellungen."""
     tenant = db.get(Tenant, tenant_id)
-    return {"name": _setting(db, tenant_id, "company_name") or (tenant.name if tenant else ""),
+    base = {"name": _setting(db, tenant_id, "company_name") or (tenant.name if tenant else ""),
             "address": _setting(db, tenant_id, "company_address"),
             "representative": _setting(db, tenant_id, "company_representative"),
             "betriebsnummer": _setting(db, tenant_id, "company_betriebsnummer")}
+    if user_id is None:
+        return base
+    from ..services import datev
+    cfg = datev.load(db, tenant_id)
+    if len(cfg["firmen"]) < 2:
+        f = cfg["firmen"][0]
+        return {**base, "betriebsnummer": base["betriebsnummer"] or f.get("betriebsnummer", "")}
+    key = datev.firma_for(cfg, user_id)
+    if not key:
+        return base
+    f = datev.get_firma(cfg, key)
+    return {"name": f.get("firmenname") or base["name"], "address": f.get("anschrift") or base["address"],
+            "representative": f.get("vertreten") or base["representative"],
+            "betriebsnummer": f.get("betriebsnummer") or base["betriebsnummer"], "lohnfirma": f.get("name", "")}
 
 
 def _employee(db: Session, t: User) -> dict:
@@ -297,10 +313,10 @@ def _contract_text(db: Session, user: User, t: User, c: Contract, tpl: Optional[
         return custom
     if source == "vorlage" and tpl is not None and not tpl.stored_name:
         values = vorlagenfelder.werte(_record(db, t), t.name, t.email, c.kind, c.start_date, c.end_date,
-                                      terms, _employer(db, user.tenant_id))
+                                      terms, _employer(db, user.tenant_id, t.id))
         return vertraege.fill_placeholders(tpl.text or "", values)
     if source == "text":
-        return vertraege.render(c.kind, terms, _employer(db, user.tenant_id), _employee(db, t), c.start_date, c.end_date)
+        return vertraege.render(c.kind, terms, _employer(db, user.tenant_id, t.id), _employee(db, t), c.start_date, c.end_date)
     return ""
 
 
@@ -352,7 +368,7 @@ def list_contracts(user_id: int, user: User = Depends(require("users.manage")), 
            "hourly_rate": None if t.monthly_salary else t.hourly_rate, "monthly_salary": t.monthly_salary,
            "probation_months": 6}
     return {"contracts": [_contract_out(c) for c in rows], "defaults": {k: v for k, v in tpl.items() if v is not None},
-            "employer": _employer(db, user.tenant_id)}
+            "employer": _employer(db, user.tenant_id, t.id)}
 
 
 @router.get("/{user_id}/vertraege/{cid}")
@@ -505,7 +521,7 @@ def contract_field_values(user_id: int, cid: int, request: Request, user: User =
     c = _get_contract(db, user, t.id, cid)
     tpl = db.get(ContractTemplate, c.template_id) if c.template_id else None
     values = vorlagenfelder.werte(_record(db, t), t.name, t.email, c.kind, c.start_date, c.end_date,
-                                  json.loads(c.terms or "{}"), _employer(db, user.tenant_id))
+                                  json.loads(c.terms or "{}"), _employer(db, user.tenant_id, t.id))
     audit(db, user, "contract.fill", f"user={t.id} vertrag={c.id}", request)
     db.commit()
     return {"values": values, "template": {"id": tpl.id, "name": tpl.name, "fields": json.loads(tpl.fields or "[]")}
