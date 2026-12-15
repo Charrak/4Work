@@ -23,7 +23,7 @@ from sqlalchemy import select
 
 from ..models import Availability, LeaveRequest, Shift, ShiftTemplate, User
 from ..utils import parse_work_days, to_local, utcnow
-from .limits import get_limit, start_day_for
+from .limits import get_limit, minijob_limit_on, start_day_for
 from .payroll import RateTable
 from .rules import availability_conflicts, shift_warnings
 from .tasks import local_to_utc
@@ -73,6 +73,8 @@ def classify(warning: str) -> str:
         return "Arbeitszeit-Höchstgrenze"
     if w.startswith("Minijob"):
         return "Minijob-Grenze"
+    if w.startswith("Abruf"):
+        return "Arbeit auf Abruf (§ 12 TzBfG)"
     if w.startswith("Jugendliche"):
         return "Jugendschutz"
     return "Planungsregel"
@@ -96,7 +98,8 @@ class Person:
         return not ((u.hire_date and d < u.hire_date) or (u.contract_end and d > u.contract_end))
 
 
-def _budget(p: Person, ps: date, pe: date, pct: float, rt: RateTable, mj_default: float) -> dict:
+def _budget(p: Person, ps: date, pe: date, pct: float, rt: RateTable, mj_default) -> dict:
+    """mj_default(tag, persönliche_grenze) → Minijob-Grenze an diesem Tag (gesetzlich, mit Stichtag)."""
     u = p.u
     lo, hi = max(ps, u.hire_date or ps), min(pe, u.contract_end or pe)
     days = max(0, (hi - lo).days + 1)
@@ -105,7 +108,7 @@ def _budget(p: Person, ps: date, pe: date, pct: float, rt: RateTable, mj_default
         if u.is_minijob:
             rate = rt.rate(u.id, pe)
             if rate > 0:
-                mj = round((u.minijob_limit or mj_default) / rate, 2)
+                mj = round(mj_default(pe, u.minijob_limit) / rate, 2)
         return {"soll": None, "credit": 0.0, "ziel": None, "cap": mj, "target": None, "minijob_h": mj}
     soll = round(u.weekly_hours * days / 7, 2) if u.weekly_hours else None
     credit = 0.0
@@ -117,7 +120,7 @@ def _budget(p: Person, ps: date, pe: date, pct: float, rt: RateTable, mj_default
     cap = round(ziel * (1 + pct / 100), 2) if ziel is not None else None
     mj_h = None
     if u.is_minijob:
-        limit = u.minijob_limit or mj_default
+        limit = mj_default(pe, u.minijob_limit)
         rate = rt.rate(u.id, pe)
         if rate > 0:
             mj_h = round(limit / rate, 2)
@@ -130,7 +133,7 @@ def run(db, tenant_id: int, body, dry_run: bool) -> dict:
     """Plant (oder zeigt nur) den Vorschlag. Bei dry_run wird alles zurückgerollt."""
     start_day = int(get_limit(db, tenant_id, "period_start_day"))
     casual_day = start_day_for(db, tenant_id, casual=True)   # Aushilfen: ggf. eigener Rhythmus (z. B. 16.–15.)
-    mj_default = get_limit(db, tenant_id, "minijob_limit")
+    mj_default = lambda d, personal=None: minijob_limit_on(db, tenant_id, d, personal)  # noqa: E731
     d0, d1 = body.start, body.end
     periods = periods_between(d0, d1, start_day)
     casual_periods = periods_between(d0, d1, casual_day)
@@ -331,7 +334,7 @@ def hours_overview(db, tenant_id: int, department_id: Optional[int], day: date, 
     ps, pe = period_bounds(day, start_day)
     cps, cpe = period_bounds(day, casual_day)
     bounds = lambda u: (cps, cpe) if u.is_casual else (ps, pe)  # noqa: E731
-    mj_default = get_limit(db, tenant_id, "minijob_limit")
+    mj_default = lambda d, personal=None: minijob_limit_on(db, tenant_id, d, personal)  # noqa: E731
     users = [u for u in db.scalars(select(User).where(
         User.tenant_id == tenant_id, User.deleted_at.is_(None), User.is_active.is_(True)).order_by(User.name)).all()
         if department_id is None or department_id in u.department_ids]

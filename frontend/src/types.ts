@@ -42,7 +42,7 @@ export interface ReportRow {
   is_minijob: boolean; minijob_limit: number; minijob_months_over: number; is_minor: boolean;
 }
 /** wages_visible = false: Geldbeträge sind null (nur mit Recht „reports.wages“ sichtbar) */
-export interface Report { rows: ReportRow[]; totals: Omit<ReportRow, "user_id" | "name" | "email">; wages_visible?: boolean }
+export interface Report { rows: ReportRow[]; totals: Omit<ReportRow, "user_id" | "name" | "email">; wages_visible?: boolean; hinweise?: { kind: "bad" | "warn" | "info"; law: string; text: string }[] }
 export interface Wage { id: number; hourly_rate: number; monthly_salary?: number | null; valid_from: string }
 export interface Absence { user_id: number; user_name: string; start_date: string; end_date: string; kind: string; leave_id?: number | null }
 export interface ShiftTemplate { id: number; name: string; department_id: number | null; start_time: string; end_time: string; break_minutes: number; note: string }

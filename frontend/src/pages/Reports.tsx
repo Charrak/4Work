@@ -191,6 +191,14 @@ export default function Reports() {
       </section>
 
       <ErrorBox error={rep.error} onRetry={rep.reload} />
+      {(rep.data?.hinweise ?? []).length > 0 && (
+        <section className="card no-print">
+          <div className="card-head"><h2>⚖️ Gesetzliche Hinweise</h2></div>
+          {rep.data!.hinweise!.map((h, i) => (
+            <div key={i} className={`alert ${h.kind === "bad" ? "error" : h.kind === "warn" ? "warn" : "info"} small`}><b>{h.law}:</b> {h.text}</div>
+          ))}
+        </section>
+      )}
       {!valid && <div className="alert error">Bitte einen gültigen Zeitraum wählen („Bis“ nach „Von“).</div>}
       {rep.loading && !rep.data && <Spinner />}
       {wantDetail && tooLong && <div className="alert error">Der Einzelnachweis mit Soll-Werten ist für höchstens 93 Tage möglich.</div>}

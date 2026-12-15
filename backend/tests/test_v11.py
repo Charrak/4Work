@@ -280,9 +280,12 @@ def test_minimum_wage_warning_and_override(world):
     assert r.status_code == 422 and "Mindestlohn" in r.json()["detail"]["message"]
     assert admin.post("/api/users", json={**body, "ignore_warnings": True}).status_code == 201
     assert admin.post("/api/users", json={**body, "email": "ok@test.de", "hourly_rate": 15.0}).status_code == 201
-    # Grenzwert einstellbar
+    # Firmenvorgabe kann den Mindestlohn nur erhöhen (z. B. Tarif), nie unter das Gesetz senken
     assert admin.put("/api/admin/settings", json={"values": {"minimum_wage": "8,50"}}).status_code == 200
-    assert admin.post("/api/users", json={**body, "email": "x2@test.de", "hourly_rate": 9.0}).status_code == 201
+    assert admin.post("/api/users", json={**body, "email": "x2@test.de", "hourly_rate": 9.0}).status_code == 422
+    assert admin.put("/api/admin/settings", json={"values": {"minimum_wage": "16"}}).status_code == 200
+    r = admin.post("/api/users", json={**body, "email": "x3@test.de", "hourly_rate": 15.0})
+    assert r.status_code == 422 and "16.00" in r.json()["detail"]["message"]
     assert admin.put("/api/admin/settings", json={"values": {"max_daily_hours": "abc"}}).status_code == 422
 
 

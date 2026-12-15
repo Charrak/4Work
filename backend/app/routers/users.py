@@ -79,7 +79,9 @@ def _check_wage(db, user: User, rate, ignore: bool) -> None:
     """Stundenlohn unter dem gesetzlichen Mindestlohn: Hinweis, bewusst übergehbar (z. B. Azubi, Praktikum)."""
     if rate is None or rate <= 0:
         return
-    minimum = get_limit(db, user.tenant_id, "minimum_wage")
+    from ..services.limits import minimum_wage_on
+    from ..utils import to_local, utcnow
+    minimum = minimum_wage_on(db, user.tenant_id, to_local(utcnow()).date())
     if rate < minimum and not ignore:
         raise HTTPException(422, detail={
             "message": f"Der Stundenlohn {rate:.2f} € liegt unter dem Mindestlohn ({minimum:.2f} €). "
