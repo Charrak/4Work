@@ -109,6 +109,8 @@ button.icon:hover { background: var(--surface2); color: var(--text); }
 .alert.error { background: color-mix(in srgb, var(--bad) 10%, transparent); border-color: color-mix(in srgb, var(--bad) 25%, transparent); color: var(--bad); }
 .alert.warn { background: color-mix(in srgb, var(--warn) 10%, transparent); border-color: color-mix(in srgb, var(--warn) 28%, transparent); }
 .datev-head { justify-content: space-between; flex-wrap: wrap; }
+.datev-firma { border: 1px solid var(--border, #dde3ea); border-radius: var(--radius-sm); padding: .6rem .9rem .8rem; margin: 0; }
+.datev-firma legend { font-weight: 700; padding: 0 .35rem; }
 .datev-la { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: .45rem .9rem; }
 .datev-la label { gap: .5rem; align-items: center; flex-wrap: nowrap; }
 .datev-la label > span { flex: 1; min-width: 0; }

@@ -9,7 +9,7 @@ import type { Dept, Report, ReportRow, Shift, TimeEntry, User } from "../types";
 import { buildRow, DEVIATION_LIMIT, PauseCell, type Row } from "./Time";
 import { hm } from "../dates";
 import { Badge, ErrorBox, Field, Spinner } from "../ui";
-import DatevExport from "./DatevExport";
+import DatevExport, { type DatevConfig } from "./DatevExport";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const clk = (iso: string) => { const d = new Date(iso); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
@@ -68,6 +68,10 @@ export default function Reports() {
   const [showDetail, setShowDetail] = useState(false);
   const [openIds, setOpenIds] = useState<Set<number>>(new Set());
   const [datev, setDatev] = useState(false);
+  const [firma, setFirma] = useState("");
+  const dcfg = useLoad(() => get<DatevConfig>("/reports/datev/config").catch(() => null), []);
+  const firmen = dcfg.data?.firmen ?? [];
+  const firmaOf = (uid: number) => (firmen.length === 1 ? firmen[0].key : dcfg.data?.firma_of[String(uid)] ?? "");
   const detailAllowed = can("time.approve");
   const { q, valid } = periodQuery(period);
   const rep = useLoad(() => (valid ? get<Report>(`/reports/summary?${q}`) : Promise.resolve(null)), [q]);
@@ -84,6 +88,7 @@ export default function Reports() {
     const u = userById.get(r.user_id);
     if (onlyActive && u && !u.is_active && r.worked_hours === 0 && r.planned_hours === 0) return false;
     if (dept !== "" && u && !u.department_ids.includes(dept)) return false;
+    if (firmen.length > 1 && firma && firmaOf(r.user_id) !== firma) return false;
     if (ownCasual && art === "fest" && r.is_casual) return false;
     if (ownCasual && art === "aushilfen" && !r.is_casual) return false;
     return true;
@@ -121,8 +126,8 @@ export default function Reports() {
     setSelected(next.size === pool.length ? null : next);
   };
   const isOn = (id: number) => selected === null || selected.has(id);
-  const csvHref = valid ? `/api/reports/payroll.csv?${q}` : undefined;
-  const deptName = dept === "" ? "" : depts.data?.find((d) => d.id === dept)?.name ?? "";
+  const csvHref = valid ? `/api/reports/payroll.csv?${q}${firma && firmen.length > 1 ? `&firma=${encodeURIComponent(firma)}` : ""}` : undefined;
+  const deptName = [firma ? firmen.find((f) => f.key === firma)?.name ?? "" : "", dept === "" ? "" : depts.data?.find((d) => d.id === dept)?.name ?? ""].filter(Boolean).join(" · ");
   usePrintInfo(`Stundenübersicht · ${fmtPeriod(period)}${deptName ? ` · ${deptName}` : ""} · ${count(rows.length, "Person", "Personen")}: ${nameList(rows.map((r) => r.name))}${rep.data?.wages_visible ? " · mit Lohnangaben" : ""}`);
 
   return (
@@ -136,7 +141,7 @@ export default function Reports() {
         </div>
       </div>
 
-      {datev && valid && <DatevExport q={q} ids={selected === null && dept === "" && (!ownCasual || art === "alle") ? null : rows.map((r) => r.user_id)} onClose={() => setDatev(false)} />}
+      {datev && valid && <DatevExport q={q} firmaKey={firma || undefined} ids={selected === null && dept === "" && (!ownCasual || art === "alle") ? null : rows.map((r) => r.user_id)} onClose={() => { setDatev(false); dcfg.reload(); }} />}
 
       <section className="card no-print">
         <div className="card-head"><h2>Filter</h2></div>
@@ -151,6 +156,16 @@ export default function Reports() {
                 </select>
               </Field>
             </div>
+            {firmen.length > 1 && (
+              <div className="grow">
+                <Field label="Lohnfirma" hint="Fitness und Physio getrennt auswerten, drucken und exportieren">
+                  <select value={firma} onChange={(e) => { setFirma(e.target.value); setSelected(null); }}>
+                    <option value="">Alle Firmen</option>
+                    {firmen.map((f, i) => <option key={f.key} value={f.key}>{f.name || `Firma ${i + 1}`}</option>)}
+                  </select>
+                </Field>
+              </div>
+            )}
             {ownCasual && (
               <div className="grow">
                 <Field label="Personen" hint={`Aushilfen rechnen ${rhythmLabel(days.start_day_casual)} ab, alle anderen ${rhythmLabel(days.start_day)}`}>

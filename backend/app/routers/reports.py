@@ -258,21 +258,28 @@ def summary(start: UTCDateTime, end: UTCDateTime, user: User = Depends(require("
 
 
 @router.get("/payroll.csv")
-def payroll_csv(start: UTCDateTime, end: UTCDateTime, user: User = Depends(require("reports.view")),
-                db: Session = Depends(get_db)):
-    """Lohnvorbereitung: Stunden pro Person als CSV (Excel/DATEV-Import vorbereitbar)."""
+def payroll_csv(start: UTCDateTime, end: UTCDateTime, firma: Optional[str] = None,
+                user: User = Depends(require("reports.view")), db: Session = Depends(get_db)):
+    """Lohnvorbereitung: Stunden pro Person als CSV (Excel/DATEV-Import vorbereitbar); mit Lohnfirma."""
     _validate(start, end)
+    from ..services import datev as _dv
     data = compute_summary(db, user.tenant_id, start, end)
+    dcfg = _dv.load(db, user.tenant_id)
+    multi = len(dcfg["firmen"]) > 1
+    fname = {f["key"]: f["name"] for f in dcfg["firmen"]}
+    if firma:
+        data["rows"] = [r for r in data["rows"] if _dv.firma_for(dcfg, r["user_id"]) == firma]
     money = _wages_visible(db, user)
     de = lambda x: f"{x:.2f}".replace(".", ",")  # noqa: E731
-    head = ["Name", "E-Mail", "Vertrag (h)", "Geplant (h)", "Gearbeitet (h)", "Freigegeben (h)", "Mehr/Minder (h)",
+    head = ["Name", *(["Lohnfirma"] if multi else []), "E-Mail", "Vertrag (h)", "Geplant (h)", "Gearbeitet (h)", "Freigegeben (h)", "Mehr/Minder (h)",
             "Nacht (h)", "Sonntag (h)", "Feiertag (h)"]
     if money:
         head += ["Grundlohn (EUR)", "Zuschläge (EUR)", "Brutto (EUR)"]
     head += ["Tage über Höchstarbeitszeit", "Wochen über Höchstarbeitszeit", "Minijob-Monate über Grenze"]
     lines = [";".join(head)]
     for r in data["rows"]:
-        vals = [csv_safe(r["name"]), csv_safe(r["email"]), de(r["contract_hours"]), de(r["planned_hours"]),
+        vals = [csv_safe(r["name"]), *([csv_safe(fname.get(_dv.firma_for(dcfg, r["user_id"]) or "", "—"))] if multi else []),
+                csv_safe(r["email"]), de(r["contract_hours"]), de(r["planned_hours"]),
                 de(r["worked_hours"]), de(r["approved_hours"]), de(r["overtime_hours"]),
                 de(r["night_hours"]), de(r["sunday_hours"]), de(r["holiday_hours"])]
         if money:
@@ -306,9 +313,12 @@ def _datev_period(start, end, monat: Optional[str]):
     return d0, d1, mon
 
 
-def _datev_data(db: Session, user: User, start, end, monat: Optional[str], ids: Optional[str]):
+def _datev_data(db: Session, user: User, start, end, monat: Optional[str], ids: Optional[str],
+                firma_key: Optional[str] = None):
     d0, d1, mon = _datev_period(start, end, monat)
     cfg = datev.load(db, user.tenant_id)
+    firma = datev.get_firma(cfg, firma_key)
+    multi = len(cfg["firmen"]) > 1
     data = compute_summary(db, user.tenant_id, start, end)
     if ids:
         try:
@@ -320,25 +330,29 @@ def _datev_data(db: Session, user: User, start, end, monat: Optional[str], ids: 
     health = "health.view" in permissions_for(db, user)
     urlaub = datev.absence_days(db, user.tenant_id, users, d0, d1, "vacation")
     krank = datev.absence_days(db, user.tenant_id, users, d0, d1, "sick") if health else None
-    content, posten = datev.build(cfg, data, users, mon, d0, d1, urlaub, krank)
+    content, posten = datev.build(cfg, data, users, mon, d0, d1, urlaub, krank, firma)
     active = lambda r: (r["worked_hours"] or 0) > 0 or r["pay_type"] == "monthly" or urlaub.get(r["user_id"])  # noqa: E731
-    missing = [{"user_id": r["user_id"], "name": r["name"]} for r in data["rows"]
+    mine = [r for r in data["rows"] if datev.firma_for(cfg, r["user_id"]) == firma["key"]]
+    missing = [{"user_id": r["user_id"], "name": r["name"]} for r in mine
                if active(r) and not cfg["pnr"].get(str(r["user_id"]))]
+    ohne_firma = [{"user_id": r["user_id"], "name": r["name"]} for r in data["rows"]
+                  if multi and active(r) and not datev.firma_for(cfg, r["user_id"])]
     hints = []
-    if not cfg["berater_nr"] or not cfg["mandant_nr"]:
+    if not firma["berater_nr"] or not firma["mandant_nr"]:
         hints.append("Berater- und Mandantennummer fehlen (bekommen Sie vom Steuerbüro).")
-    if not any(cfg[k] for k in datev.LOHNARTEN):
+    if not any(firma[k] for k in datev.LOHNARTEN):
         hints.append("Es sind noch keine Lohnarten-Nummern hinterlegt.")
-    if not health and cfg.get("la_krank"):
+    if not health and firma.get("la_krank"):
         hints.append("Krankheitstage werden nur mit dem Recht „Gesundheitsdaten sehen“ exportiert.")
     if cfg["nur_freigegeben"]:
-        offen = [r["name"] for r in data["rows"] if cfg["pnr"].get(str(r["user_id"]))
+        offen = [r["name"] for r in mine if cfg["pnr"].get(str(r["user_id"]))
                  and r["worked_hours"] - r["approved_hours"] > 0.009]
         if offen:
             hints.append("Noch nicht freigegebene Stunden (nicht im Export): " + ", ".join(offen))
-    return {"content": content, "posten": posten, "missing": missing, "hints": hints,
+    return {"content": content, "posten": posten, "missing": missing, "ohne_firma": ohne_firma, "hints": hints,
+            "firma": {"key": firma["key"], "name": firma["name"]},
             "monat": mon.strftime("%Y-%m"), "von": d0.isoformat(), "bis": d1.isoformat(),
-            "health": health and krank is not None and bool(cfg.get("la_krank"))}
+            "health": health and krank is not None and bool(firma.get("la_krank"))}
 
 
 @router.get("/datev/config")
@@ -349,6 +363,7 @@ def datev_config(user: User = Depends(require("reports.view")), db: Session = De
     perms = permissions_for(db, user)
     return {**cfg,
             "people": [{"user_id": u.id, "name": u.name, "pnr": cfg["pnr"].get(str(u.id), ""),
+                        "firma": cfg["firma_of"].get(str(u.id), ""),
                         "festgehalt": bool(u.monthly_salary)} for u in people],
             "lohnarten": [{"key": k, "label": lbl, "einheit": "Tage" if bs == 10 else "Stunden"}
                           for k, (lbl, bs) in datev.LOHNARTEN.items()],
@@ -366,37 +381,47 @@ def datev_config_put(body: dict = Body(...), user: User = Depends(require("setti
         raise HTTPException(422, str(e))
     valid_ids = {str(i) for i in db.scalars(select(User.id).where(User.tenant_id == user.tenant_id))}
     cfg["pnr"] = {k: v for k, v in cfg["pnr"].items() if k in valid_ids}
+    cfg["firma_of"] = {k: v for k, v in cfg["firma_of"].items() if k in valid_ids}
     row = db.get(Setting, (user.tenant_id, datev.KEY))
     if row:
         row.value = json.dumps(cfg)
     else:
         db.add(Setting(tenant_id=user.tenant_id, key=datev.KEY, value=json.dumps(cfg)))
-    audit(db, user, "settings.update", f"datev pnr={len(cfg['pnr'])}")
+    audit(db, user, "settings.update", f"datev firmen={len(cfg['firmen'])} pnr={len(cfg['pnr'])}")
     db.commit()
     return datev_config(user, db)
 
 
 @router.get("/datev/preview")
 def datev_preview(start: UTCDateTime, end: UTCDateTime, monat: Optional[str] = None, ids: Optional[str] = None,
+                  firma: Optional[str] = None,
                   user: User = Depends(require("reports.view")), db: Session = Depends(get_db)):
-    d = _datev_data(db, user, start, end, monat, ids)
+    d = _datev_data(db, user, start, end, monat, ids, firma)
     d.pop("content")
     return d
 
 
 @router.get("/datev.txt")
 def datev_file(start: UTCDateTime, end: UTCDateTime, monat: Optional[str] = None, ids: Optional[str] = None,
+               firma: Optional[str] = None,
                user: User = Depends(require("reports.view")), db: Session = Depends(get_db)):
     from ..services.audit import audit
-    d = _datev_data(db, user, start, end, monat, ids)
+    d = _datev_data(db, user, start, end, monat, ids, firma)
     if not d["posten"]:
         raise HTTPException(422, "Keine Daten für den DATEV-Export (Personalnummern und Lohnarten prüfen)")
-    audit(db, user, "report.export", f"datev lodas {d['monat']} zeilen={len(d['posten'])}"
+    audit(db, user, "report.export", f"datev lodas {d['monat']} firma={d['firma']['key']} zeilen={len(d['posten'])}"
           + (" gesundheit=ja" if d["health"] else ""))
     db.commit()
     body = d["content"].encode("cp1252", errors="replace")   # DATEV erwartet ANSI (Windows-1252)
     return Response(body, media_type="text/plain; charset=windows-1252",
-                    headers={"Content-Disposition": f'attachment; filename="DATEV_LODAS_{d["monat"]}.txt"'})
+                    headers={"Content-Disposition": f'attachment; filename="DATEV_LODAS_{_fn(d["firma"]["name"])}{d["monat"]}.txt"'})
+
+
+def _fn(name: str) -> str:
+    """Firmenname für den Dateinamen (nur Buchstaben/Ziffern), z. B. „Physio_“."""
+    t = re.sub(r"[^A-Za-z0-9ÄÖÜäöüß]+", "_", name or "").strip("_")[:30]
+    return (t.replace("Ä", "Ae").replace("Ö", "Oe").replace("Ü", "Ue").replace("ä", "ae").replace("ö", "oe")
+             .replace("ü", "ue").replace("ß", "ss") + "_") if t else ""
 
 
 @router.get("/zeitraum")
