@@ -144,6 +144,8 @@ def build(cfg: dict, summary: dict, users: dict, monat: date, d0: date, d1: date
 
 def default_month(d0: date, d1: date) -> date:
     """Abrechnungsmonat: Monat des letzten Tages im Zeitraum."""
+    if d1.day == 1 and d1 > d0:   # Zeitraum endet um Mitternacht am Monatsersten → Vormonat
+        d1 -= timedelta(days=1)
     return (d1 if d1 >= d0 else d0).replace(day=1)
 
 

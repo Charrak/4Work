@@ -4,7 +4,8 @@ from datetime import date, timedelta
 
 def _day(n=10) -> date:
     d = date.today() + timedelta(days=n)
-    while d.weekday() > 4:
+    from app.holidays import is_holiday
+    while d.weekday() > 4 or is_holiday(d):   # Wochenende und Feiertage (z. B. 25.12.) sind keine Urlaubstage
         d += timedelta(days=1)
     return d
 
