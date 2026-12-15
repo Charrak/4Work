@@ -106,3 +106,24 @@ def test_datev_two_companies_fitness_physio(world):
     assert [m["name"] for m in prev["ohne_firma"]] == ["Ben"]
     csv = admin.get(f"/api/reports/payroll.csv?{Q}&firma=fit").text
     assert csv.splitlines()[0].startswith("﻿Name;Lohnfirma;") and "Anna;Fitness;" in csv and "Ben;" not in csv
+
+
+def test_contract_uses_company_of_person(world):
+    admin, ids = world["admin"], world["ids"]
+    admin.put("/api/admin/settings", json={"values": {"company_name": "physio & fit VitalZentrum", "company_address": "Markt 1, 52249 Eschweiler",
+                                                      "company_representative": "Ines Berndt"}})
+    r = admin.put("/api/reports/datev/config", json={
+        "firmen": [{"key": "fit", "name": "Fitness", "firmenname": "Fit Eschweiler GmbH", "betriebsnummer": "11111111"},
+                   {"key": "phy", "name": "Physio", "firmenname": "Physiotherapie Berndt", "anschrift": "Dürener Str. 5, 52249 Eschweiler",
+                    "betriebsnummer": "22222222"}],
+        "firma_of": {str(ids["anna"]): "phy", str(ids["ben"]): "fit"}})
+    assert r.status_code == 200, r.text
+    terms = {"job_title": "Physiotherapeutin", "weekly_hours": 20, "work_days": "135", "pay_type": "hourly",
+             "hourly_rate": 18, "vacation_days": 15, "probation_months": 3}
+    a = admin.post(f"/api/personnel/{ids['anna']}/vertraege", json={"kind": "unbefristet", "start_date": "2027-01-01", "terms": terms}).json()
+    assert "Physiotherapie Berndt" in a["text"] and "Dürener Str. 5" in a["text"] and "Ines Berndt" in a["text"]
+    assert "Fit Eschweiler" not in a["text"]
+    b = admin.post(f"/api/personnel/{ids['ben']}/vertraege", json={"kind": "unbefristet", "start_date": "2027-01-01", "terms": terms}).json()
+    assert "Fit Eschweiler GmbH" in b["text"] and "Markt 1" in b["text"]          # Anschrift fehlt → aus den Einstellungen
+    emp = admin.get(f"/api/personnel/{ids['anna']}/vertraege").json()["employer"]
+    assert emp["betriebsnummer"] == "22222222" and emp["lohnfirma"] == "Physio"

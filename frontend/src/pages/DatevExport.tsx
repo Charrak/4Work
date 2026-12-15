@@ -57,7 +57,7 @@ export default function DatevExport({ q, ids, onClose, firmaKey }: { q: string; 
     if (!c) return c;
     const used = new Set(c.firmen.map((f) => f.key));
     let n = c.firmen.length + 1; while (used.has(`f${n}`)) n++;
-    const blank: Firma = { key: `f${n}`, name: "", berater_nr: c.firmen[0]?.berater_nr ?? "", mandant_nr: "", betriebsnummer: "" };
+    const blank: Firma = { key: `f${n}`, name: "", berater_nr: c.firmen[0]?.berater_nr ?? "", mandant_nr: "", betriebsnummer: "", firmenname: "", anschrift: "", vertreten: "" };
     return { ...c, firmen: [...c.firmen, blank] };
   });
   const removeFirma = (i: number) => setEdit((c) => {
@@ -133,8 +133,15 @@ export default function DatevExport({ q, ids, onClose, firmaKey }: { q: string; 
                 {edit.firmen.length > 1 && <div className="grow"><Field label="Name"><input maxLength={60} value={f.name} placeholder={i === 0 ? "z. B. Fitness" : "z. B. Physio"} onChange={(e) => setF(i, "name", e.target.value)} /></Field></div>}
                 <div className="grow"><Field label="Beraternummer"><input inputMode="numeric" maxLength={7} value={f.berater_nr} onChange={(e) => setF(i, "berater_nr", digits(e.target.value, 7))} /></Field></div>
                 <div className="grow"><Field label="Mandantennummer"><input inputMode="numeric" maxLength={5} value={f.mandant_nr} onChange={(e) => setF(i, "mandant_nr", digits(e.target.value, 5))} /></Field></div>
-                <div className="grow"><Field label="Betriebsnummer (optional)"><input inputMode="numeric" maxLength={8} value={f.betriebsnummer} onChange={(e) => setF(i, "betriebsnummer", digits(e.target.value, 8))} /></Field></div>
+                <div className="grow"><Field label="Betriebsnummer" hint="für Verträge, Minijob- und SV-Formulare"><input inputMode="numeric" maxLength={8} value={f.betriebsnummer} onChange={(e) => setF(i, "betriebsnummer", digits(e.target.value, 8))} /></Field></div>
               </div>
+              {edit.firmen.length > 1 && (
+                <div className="row">
+                  <div className="grow"><Field label="Firmenname (für Verträge und Formulare)" hint="leer = Firmenname aus Verwaltung → Einstellungen"><input maxLength={200} value={f.firmenname ?? ""} placeholder="z. B. Physiotherapie Berndt" onChange={(e) => setF(i, "firmenname", e.target.value)} /></Field></div>
+                  <div className="grow"><Field label="Anschrift" hint="leer = Firmenanschrift"><input maxLength={300} value={f.anschrift ?? ""} placeholder="Straße, PLZ Ort" onChange={(e) => setF(i, "anschrift", e.target.value)} /></Field></div>
+                  <div className="grow"><Field label="Vertreten durch" hint="leer = aus den Einstellungen"><input maxLength={200} value={f.vertreten ?? ""} onChange={(e) => setF(i, "vertreten", e.target.value)} /></Field></div>
+                </div>
+              )}
               <div className="field"><span>Lohnarten-Nummern (aus LODAS)</span>
                 <div className="datev-la">
                   {edit.lohnarten.map((l) => (

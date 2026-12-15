@@ -422,7 +422,7 @@ function SettingsTab() {
           </select>
         </Field>
         <FeiertagListe land={land ?? s.data?.bundesland ?? "NW"} saved={(s.data?.bundesland ?? "NW") === (land ?? s.data?.bundesland ?? "NW")} />
-        <Field label="Betriebsnummer" hint="8 Ziffern, von der Bundesagentur für Arbeit – für Minijob- und Sozialversicherungsformulare"><input inputMode="numeric" value={bnr ?? s.data?.company_betriebsnummer ?? ""} maxLength={9} onChange={(e) => setBnr(e.target.value)} /></Field>
+        <Field label="Betriebsnummer" hint="8 Ziffern, von der Bundesagentur für Arbeit – für Minijob- und Sozialversicherungsformulare. Mehrere Firmen (z. B. Fitness und Physio): je Lohnfirma unter Berichte → DATEV-Export → Einstellungen."><input inputMode="numeric" value={bnr ?? s.data?.company_betriebsnummer ?? ""} maxLength={9} onChange={(e) => setBnr(e.target.value)} /></Field>
         <Field label="Vertreten durch (Inhaber/in, Geschäftsführung)" hint="Erscheint in Arbeitsverträgen"><input value={rep ?? s.data?.company_representative ?? ""} maxLength={200} onChange={(e) => setRep(e.target.value)} /></Field>
         <Field label="Standard-Urlaubstage pro Jahr" hint="Vorgabe für neue Mitarbeiter"><input inputMode="numeric" value={vac ?? s.data?.default_vacation_days ?? "30"} onChange={(e) => setVac(e.target.value)} /></Field>
         <Field label="Datenschutz-Ansprechpartner" hint="Wird allen Mitarbeitern unter „Datenschutz“ angezeigt (Name, E-Mail, Telefon)"><input value={pc ?? s.data?.privacy_contact ?? ""} maxLength={300} onChange={(e) => setPc(e.target.value)} /></Field>

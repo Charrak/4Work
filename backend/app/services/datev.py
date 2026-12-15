@@ -27,12 +27,13 @@ LOHNARTEN = {
     "la_krank": ("Krankheit (Tage)", 10),
 }
 
-FIRMA_KEYS = ("name", "berater_nr", "mandant_nr", "betriebsnummer", *LOHNARTEN)
+FIRMA_KEYS = ("name", "berater_nr", "mandant_nr", "betriebsnummer", "firmenname", "anschrift", "vertreten", *LOHNARTEN)
 MAX_FIRMEN = 5
 
 
 def _firma(key: str, name: str = "", **kw) -> dict:
     return {"key": key, "name": name, "berater_nr": "", "mandant_nr": "", "betriebsnummer": "",
+            "firmenname": "", "anschrift": "", "vertreten": "",
             **{k: "" for k in LOHNARTEN}, **{k: v for k, v in kw.items() if k in FIRMA_KEYS}}
 
 
@@ -102,7 +103,10 @@ def validate(cfg: dict) -> dict:
             raise ValueError(f"Die Mandantennummer{label} hat 1 bis 5 Ziffern")
         if bn and not re.fullmatch(r"\d{8}", bn):
             raise ValueError(f"Die Betriebsnummer{label} hat genau 8 Ziffern")
-        out = _firma(key, name, berater_nr=b, mandant_nr=m, betriebsnummer=bn)
+        out = _firma(key, name, berater_nr=b, mandant_nr=m, betriebsnummer=bn,
+                     firmenname=str(f.get("firmenname") or "").strip()[:200],
+                     anschrift=str(f.get("anschrift") or "").strip()[:300],
+                     vertreten=str(f.get("vertreten") or "").strip()[:200])
         for k, (lbl, _bs) in LOHNARTEN.items():
             v = str(f.get(k) or "").strip()
             if v and not re.fullmatch(r"\d{1,4}", v):
