@@ -9,7 +9,7 @@ export interface Dept { id: number; name: string }
 export interface Shift {
   id: number; department_id: number; user_id: number | null; user_name: string | null;
   start: string; end: string; note: string; published: boolean;
-  claim_requires_approval: boolean; break_minutes: number; break_start?: string | null; pending_claims: number; change_pending?: boolean; version: number;
+  claim_requires_approval: boolean; break_minutes: number; break_start?: string | null; pending_claims: number; change_pending?: boolean; abruf_pending?: boolean; version: number;
 }
 export interface Claim { id: number; shift_id: number; user_id: number; user_name: string; status: string }
 export interface Swap {
@@ -106,7 +106,7 @@ export interface AutoplanPerson {
 export interface AutoplanResult {
   applied: boolean; start_day: number; periods: { start: string; end: string }[];
   counts: { created?: number; filled_existing?: number; open_created?: number; unfilled?: number };
-  created: { shift_id: number | null; date: string; start: string; end: string; user_id: number | null; user_name: string | null; open: boolean; hours: number; break_minutes: number }[];
+  created: { shift_id: number | null; date: string; start: string; end: string; user_id: number | null; user_name: string | null; open: boolean; hours: number; break_minutes: number; angefragt?: boolean }[];
   unfilled: { date: string; start: string; end: string; missing: number; reasons: Record<string, number> }[];
   people: AutoplanPerson[];
 }

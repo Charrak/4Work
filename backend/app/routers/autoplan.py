@@ -22,6 +22,7 @@ def autoplan(body: AutoplanIn, request: Request, user: User = Depends(require("s
     """Vorschau (apply=false, wird nicht gespeichert) oder Übernahme (apply=true, Schichten unveröffentlicht)."""
     tenant_id = user.tenant_id
     get_department_or_404(db, tenant_id, body.department_id)
+    body.__dict__["actor_id"] = user.id
     result = svc.run(db, tenant_id, body, dry_run=not body.apply)
     if body.apply:
         c = result["counts"]
@@ -31,6 +32,12 @@ def autoplan(body: AutoplanIn, request: Request, user: User = Depends(require("s
               request)
         db.commit()
         changed(tenant_id)
+        asked = [r["shift_id"] for r in result["created"] if r.get("angefragt")]
+        if asked:
+            from sqlalchemy import select
+            from ..models import Shift
+            from ..services.abruf import notify_asks
+            notify_asks(db, tenant_id, list(db.scalars(select(Shift).where(Shift.id.in_(asked))).all()), user.name)
     return result
 
 

@@ -110,7 +110,7 @@ def shift_warnings(db, tenant_id: int, user_id: int, start: datetime, end: datet
         # Arbeit auf Abruf (§ 12 TzBfG): mind. 4 Tage Vorlauf, mind. 3 Stunden am Stück, wenn keine tägliche Dauer vereinbart ist
         from ..utils import utcnow
         if start > utcnow() and start < utcnow() + timedelta(days=4):
-            out.append("Abruf: Einsatz mindestens 4 Tage vorher ankündigen (§ 12 Abs. 3 TzBfG) – kürzer nur, wenn die Aushilfe freiwillig zusagt")
+            out.append("Abruf: Einsatz mindestens 4 Tage vorher ankündigen (§ 12 Abs. 3 TzBfG) – bei „Trotzdem speichern“ wird die Aushilfe gefragt und muss zusagen")
         if 0 < mine < 3 - 1e-9:
             out.append(f"Abruf: mindestens 3 Stunden am Stück einplanen (§ 12 Abs. 1 TzBfG) – sonst sind trotzdem 3 Stunden zu bezahlen ({mine:.1f} h geplant)")
     if person and person.is_minijob:

@@ -85,6 +85,7 @@ export default function Autoplan() {
   const [slots, setSlots] = useState<AutoplanSlot[]>([blankSlot()]);
   const [createOpen, setCreateOpen] = useState(true);
   const [workDays, setWorkDays] = useState(true);
+  const [ask, setAsk] = useState(true);
   const [res, setRes] = useState<AutoplanResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -97,7 +98,7 @@ export default function Autoplan() {
   };
 
   const body = (apply: boolean) => ({
-    department_id: deptId, start, end, apply, create_open: createOpen, overtime_pct: overtime, respect_work_days: workDays,
+    department_id: deptId, start, end, apply, create_open: createOpen, overtime_pct: overtime, respect_work_days: workDays, abruf_anfragen: ask,
     slots: slots.map((s) => ({ ...s, template_id: s.template_id ?? undefined })),
   });
   const run = async (apply: boolean) => {
@@ -184,6 +185,8 @@ export default function Autoplan() {
             <span>Nur an den Arbeitstagen laut Vertrag einteilen</span></label>
           <label className="inline-check"><input type="checkbox" checked={createOpen} onChange={(e) => { setCreateOpen(e.target.checked); setRes(null); }} />
             <span>Nicht besetzbare Schichten als offene Schichten anlegen (Mitarbeiter können sie übernehmen)</span></label>
+          <label className="inline-check"><input type="checkbox" checked={ask} onChange={(e) => { setAsk(e.target.checked); setRes(null); }} />
+            <span>Aushilfen auch kurzfristig (unter 4 Tagen) einplanen und um Zusage bitten – bei Absage wird die Schicht offen (§ 12 Abs. 3 TzBfG)</span></label>
         </div>
         <ErrorBox error={error} />
         <div className="row" style={{ marginTop: ".75rem" }}>
@@ -198,6 +201,7 @@ export default function Autoplan() {
             <p>
               <Badge kind="ok">{(res.counts.created ?? 0) + (res.counts.filled_existing ?? 0)} besetzt</Badge>{" "}
               {res.counts.open_created ? <Badge kind="info">{res.counts.open_created} offen angelegt</Badge> : null}{" "}
+              {res.counts.angefragt ? <Badge kind="warn">{res.counts.angefragt} kurzfristig {res.applied ? "angefragt" : "– Aushilfe wird gefragt"}</Badge> : null}{" "}
               {res.counts.unfilled ? <Badge kind="bad">{res.counts.unfilled} nicht besetzbar</Badge> : <Badge kind="ok">alles besetzt</Badge>}
             </p>
             {res.unfilled.length > 0 && (
@@ -217,7 +221,7 @@ export default function Autoplan() {
                     <tr key={`${d}-${i}-${c.start}`}>
                       <td>{i === 0 ? fmtDate(d) : ""}</td>
                       <td>{fmtTime(c.start)}–{fmtTime(c.end)}</td>
-                      <td>{c.open ? <Badge kind="info">offen</Badge> : c.user_name}</td>
+                      <td>{c.open ? <Badge kind="info">offen</Badge> : c.user_name}{c.angefragt && <> <Badge kind="warn">❓ Zusage nötig</Badge></>}</td>
                       <td>{h(c.hours)}</td>
                     </tr>
                   )))}

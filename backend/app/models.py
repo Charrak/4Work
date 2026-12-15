@@ -159,6 +159,8 @@ class ShiftChangeRequest(Base):
     new_start: Mapped[datetime] = mapped_column(DateTime)
     new_end: Mapped[datetime] = mapped_column(DateTime)
     new_break: Mapped[int] = mapped_column(Integer, default=0)
+    # aenderung = neue Zeiten; abruf = kurzfristiger Einsatz einer Aushilfe (< 4 Tage, § 12 Abs. 3 TzBfG) – Zusage nötig
+    kind: Mapped[str] = mapped_column(String(20), default="aenderung", server_default="aenderung")
     message: Mapped[str] = mapped_column(String(500), default="")
     status: Mapped[str] = mapped_column(String(20), default="pending")   # pending|accepted|declined|cancelled
     answer: Mapped[str] = mapped_column(String(500), default="")

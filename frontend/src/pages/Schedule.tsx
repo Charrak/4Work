@@ -418,6 +418,7 @@ export default function Schedule() {
                           {!s.published && <span className="tag">Entwurf</span>}
                           {s.pending_claims > 0 && <span className="tag warn">{s.pending_claims} Anfrage(n)</span>}
                           {s.change_pending && <span className="tag info">Änderung angefragt</span>}
+                          {s.abruf_pending && <span className="tag warn" title="Kurzfristiger Einsatz: Die Aushilfe muss noch zusagen (§ 12 Abs. 3 TzBfG)">❓ Zusage offen</span>}
                           {marking && <span className="mark-box" aria-hidden>{marked.has(s.id) ? "✓" : ""}</span>}
                         </button>
                         {manage && !marking && <button type="button" className="ev-more no-print" aria-label="Weitere Möglichkeiten" title="Weitere Möglichkeiten" onClick={(e) => openMenu(e, s)}>⋮</button>}
@@ -911,7 +912,7 @@ function PlanList({ days, shifts, absences, people, deptName, onOpen, holidays }
                     <td><b>{x.user_name ?? "— offen —"}</b></td>
                     <td>{deptName(x.department_id)}</td>
                     <td className="num">{x.break_start ? `${fmtTime(x.break_start)}–${fmtTime(new Date(new Date(x.break_start).getTime() + x.break_minutes * 60000).toISOString())}` : x.break_minutes ? `${x.break_minutes} min` : "–"}</td>
-                    <td>{[x.note, x.published ? "" : "Entwurf", x.change_pending ? "Änderung angefragt" : "", x.pending_claims ? `${x.pending_claims} Anfrage(n)` : ""].filter(Boolean).join(" · ")}</td>
+                    <td>{[x.note, x.published ? "" : "Entwurf", x.change_pending ? "Änderung angefragt" : "", x.abruf_pending ? "Zusage offen" : "", x.pending_claims ? `${x.pending_claims} Anfrage(n)` : ""].filter(Boolean).join(" · ")}</td>
                   </tr>))}</tbody>
               </table>
             )}

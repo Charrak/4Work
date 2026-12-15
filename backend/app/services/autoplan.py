@@ -11,7 +11,7 @@ Die Vergabe ist ein deterministisches Greedy-Verfahren: Schichten in zeitlicher 
 Person mit der niedrigsten Auslastung (geplant / Ziel), die alle Regeln einhält (Vertrag, Arbeitstage, Urlaub,
 Verfügbarkeit, Überschneidung, Stundenmax., Ruhezeit, Tages-/Wochenmaximum, Jugendschutz, Minijob).
 Aushilfen (Flag is_casual): kein Stundenkonto – weder Soll/Ziel noch Urlaubsgutschrift noch Vertragsstunden-Prüfung;
-nur Obergrenze (Minijob) und Ankündigungsfrist von 4 Tagen (§ 12 TzBfG). Sie werden nachrangig nach den Stammkräften eingeplant.
+nur Obergrenze (Minijob) und Ankündigungsfrist von 4 Tagen (§ 12 TzBfG): kürzer nur mit Anfrage und Zusage. Sie werden nachrangig nach den Stammkräften eingeplant.
 Bereits vorhandene Schichten (gleiche Abteilung, gleiche Zeit) zählen als Bedarf und werden nicht doppelt angelegt;
 unbesetzte davon werden befüllt. Die Vorschau läuft in derselben Transaktion und wird zurückgerollt.
 """
@@ -206,13 +206,16 @@ def run(db, tenant_id: int, body, dry_run: bool) -> dict:
         from fastapi import HTTPException
         raise HTTPException(422, f"Zu viele Schichten auf einmal ({len(items)}); bitte den Zeitraum verkleinern")
 
+    ask_short = getattr(body, "abruf_anfragen", True)
+    from .abruf import SHORT_PREFIX, ask, needs_ask
+
     def blocked(p: Person, it: dict) -> Optional[str]:
         d = it["date"]
         if not p.active_on(d):
             return "nicht im Vertragszeitraum"
         if body.respect_work_days and d.weekday() not in p.work_days:
             return "kein Arbeitstag laut Vertrag"
-        if p.u.is_casual and it["start"] < utcnow() + timedelta(days=CALL_NOTICE_DAYS):
+        if p.u.is_casual and it["start"] < utcnow() + timedelta(days=CALL_NOTICE_DAYS) and not ask_short:
             return "Ankündigungsfrist 4 Tage (§ 12 TzBfG)"
         if any(x in p.leave_days for x in (d, to_local(it["end"]).date())):
             return "Urlaub/Abwesenheit"
@@ -262,6 +265,8 @@ def run(db, tenant_id: int, body, dry_run: bool) -> dict:
             chosen = None
             for _, _, p in cands:
                 w = shift_warnings(db, tenant_id, p.u.id, s, e, open_sh.id if open_sh else None, brk, False)
+                if ask_short:   # kurzfristig: nicht ausschließen, sondern anfragen
+                    w = [x for x in w if not x.startswith(SHORT_PREFIX)]
                 if w:
                     reasons[classify(w[0])] += 1
                     continue
@@ -294,7 +299,12 @@ def run(db, tenant_id: int, body, dry_run: bool) -> dict:
             chosen.busy.append((s, e))
             chosen.planned[k] = chosen.planned.get(k, 0.0) + h
             chosen.new[k] = chosen.new.get(k, 0.0) + h
-            created.append(_row(sh, it, chosen.u.name, False))
+            row = _row(sh, it, chosen.u.name, False)
+            if ask_short and needs_ask(chosen.u, s):
+                ask(db, tenant_id, sh, getattr(body, "actor_id", None))
+                row["angefragt"] = True
+                counts["angefragt"] += 1
+            created.append(row)
         if missing:
             unfilled.append({"date": it["date"].isoformat(), "start": _z(s), "end": _z(e), "missing": missing,
                              "reasons": dict(reasons.most_common())})

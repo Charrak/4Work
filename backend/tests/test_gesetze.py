@@ -96,3 +96,49 @@ def test_minijob_months_follow_casual_period(world):
     assert ben()["minijob_months_over"] == 1                 # Kalendermonat Januar: 120 € > 100 €
     admin.put("/api/admin/settings", json={"values": {"period_start_day_casual": "16"}})
     assert ben()["minijob_months_over"] == 0                 # 14.01. → Zeitraum bis 15.01., 20.01. → bis 15.02.
+
+
+def test_short_notice_manual_asks_casual(world):
+    admin, ids, dept = world["admin"], world["ids"], world["dept"]
+    admin.patch(f"/api/users/{ids['ben']}", json={"version": 1, "is_casual": True, "weekly_hours": 8, "work_days": "1234567"})
+    ben = world["new_client"]("ben@test.de")
+    s = _future(2)
+    body = {"department_id": dept, "user_id": ids["ben"], "start": s.isoformat() + "Z",
+            "end": (s + timedelta(hours=4)).isoformat() + "Z"}
+    assert admin.post("/api/shifts", json=body).status_code == 422          # Hinweis
+    r = admin.post("/api/shifts", json={**body, "ignore_warnings": True})    # „Trotzdem speichern“
+    assert r.status_code == 201 and r.json()["abruf_pending"] is True
+    sid = r.json()["id"]
+    req = [c for c in ben.get("/api/shifts/aenderungen").json() if c["shift_id"] == sid]
+    assert len(req) == 1 and req[0]["kind"] == "abruf"
+    assert ben.post(f"/api/shifts/aenderungen/{req[0]['id']}/antwort", json={"accept": False, "comment": "Prüfung"}).json()["status"] == "declined"
+    with SessionLocal() as db:
+        assert db.get(Shift, sid).user_id is None                               # Absage → Schicht offen
+    # Zusage: Schicht bleibt, Anfrage erledigt
+    s2 = _future(3, 14)
+    r = admin.post("/api/shifts", json={**body, "start": s2.isoformat() + "Z",
+                                        "end": (s2 + timedelta(hours=4)).isoformat() + "Z", "ignore_warnings": True})
+    sid2 = r.json()["id"]
+    req = [c for c in ben.get("/api/shifts/aenderungen").json() if c["shift_id"] == sid2][0]
+    assert ben.post(f"/api/shifts/aenderungen/{req['id']}/antwort", json={"accept": True}).json()["status"] == "accepted"
+    with SessionLocal() as db:
+        assert db.get(Shift, sid2).user_id == ids["ben"]
+    # rechtzeitig geplant (≥ 4 Tage): keine Anfrage
+    s3 = _future(10)
+    r = admin.post("/api/shifts", json={**body, "start": s3.isoformat() + "Z", "end": (s3 + timedelta(hours=4)).isoformat() + "Z"})
+    assert r.status_code == 201 and r.json()["abruf_pending"] is False
+
+
+def test_autoplan_plans_short_notice_and_asks(world):
+    admin, ids = world["admin"], world["ids"]
+    admin.patch(f"/api/users/{ids['ben']}", json={"version": 1, "is_casual": True, "weekly_hours": 8, "work_days": "1234567"})
+    soon = date.today() + timedelta(days=2)
+    body = {"department_id": world["dept"], "start": str(soon), "end": str(soon), "user_ids": [ids["ben"]],
+            "slots": [{"weekdays": [soon.weekday()], "start_time": "17:00", "end_time": "21:00"}]}
+    prev = admin.post("/api/autoplan", json=body).json()
+    assert prev["counts"].get("angefragt") == 1 and prev["created"][0]["angefragt"] is True
+    assert admin.post("/api/autoplan", json={**body, "abruf_anfragen": False}).json()["counts"].get("angefragt") is None
+    res = admin.post("/api/autoplan", json={**body, "apply": True}).json()
+    sid = res["created"][0]["shift_id"]
+    ben = world["new_client"]("ben@test.de")
+    assert any(c["shift_id"] == sid and c["kind"] == "abruf" for c in ben.get("/api/shifts/aenderungen").json())
