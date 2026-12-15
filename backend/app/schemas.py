@@ -197,6 +197,7 @@ class ShiftOut(BaseModel):
     break_start: Optional[UTCDateTime] = None
     pending_claims: int
     change_pending: bool = False
+    abruf_pending: bool = False      # Aushilfe kurzfristig angefragt, Zusage steht aus
     version: int
 
 
@@ -598,6 +599,7 @@ class AutoplanIn(BaseModel):
     create_open: bool = False           # nicht besetzbare Schichten als offene Schichten anlegen (zum Übernehmen)
     overtime_pct: float = Field(default=0.0, ge=0, le=25)
     respect_work_days: bool = True      # nur an den Arbeitstagen laut Vertrag einteilen
+    abruf_anfragen: bool = True         # Aushilfen auch < 4 Tage vorher einplanen, aber um Zusage bitten (§ 12 Abs. 3 TzBfG)
     user_ids: Optional[list[int]] = Field(default=None, max_length=200)
 
     @model_validator(mode="after")

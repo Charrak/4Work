@@ -192,7 +192,7 @@ def _cr_out(db: Session, c: ShiftChangeRequest, s: Shift, names: dict) -> dict:
     return {"id": c.id, "shift_id": c.shift_id, "user_id": c.user_id, "user_name": names.get(c.user_id),
             "old_start": s.start.isoformat() + "Z", "old_end": s.end.isoformat() + "Z", "old_break": s.break_minutes,
             "new_start": c.new_start.isoformat() + "Z", "new_end": c.new_end.isoformat() + "Z", "new_break": c.new_break,
-            "message": c.message, "status": c.status, "answer": c.answer, "by": names.get(c.created_by),
+            "message": c.message, "status": c.status, "kind": c.kind or "aenderung", "answer": c.answer, "by": names.get(c.created_by),
             "created_at": c.created_at.isoformat() + "Z"}
 
 
@@ -209,7 +209,7 @@ def request_change(shift_id: int, body: ChangeIn, request: Request, user: User =
     if has_overlap(db, user.tenant_id, s.user_id, body.start, body.end, s.id):
         raise HTTPException(409, "Die neuen Zeiten überschneiden sich mit einer anderen Schicht der Person")
     for old in db.scalars(select(ShiftChangeRequest).where(ShiftChangeRequest.shift_id == s.id,
-                                                            ShiftChangeRequest.status == "pending")).all():
+                                                            ShiftChangeRequest.status == "pending", ShiftChangeRequest.kind != "abruf")).all():
         old.status = "cancelled"
     c = ShiftChangeRequest(tenant_id=user.tenant_id, shift_id=s.id, user_id=s.user_id, new_start=body.start,
                            new_end=body.end, new_break=body.break_minutes, message=body.message.strip(), created_by=user.id)
@@ -258,6 +258,21 @@ def answer_change(cr_id: int, body: AnswerIn, request: Request, user: User = Dep
         db.commit()
         raise HTTPException(409, "Die Schicht ist Ihnen nicht mehr zugeteilt")
     old = _span(s.start, s.end)
+    if c.kind == "abruf":
+        # Kurzfristiger Abruf einer Aushilfe: Zusage macht den Einsatz verbindlich, Absage gibt die Schicht frei
+        c.status = "accepted" if body.accept else "declined"
+        c.answer = body.comment.strip()
+        c.answered_at = utcnow()
+        if not body.accept:
+            s.user_id = None
+        audit(db, user, "shift.abruf_answer", f"shift={s.id} {'zugesagt' if body.accept else 'abgesagt – Schicht offen'}", request)
+        db.commit()
+        changed(user.tenant_id)
+        notify_users(db, user.tenant_id, [c.created_by] if c.created_by else [],
+                     "Kurzfristiger Einsatz " + ("zugesagt" if body.accept else "abgesagt"),
+                     f"{user.name} hat für {old} " + ("zugesagt." if body.accept else "abgesagt – die Schicht ist jetzt offen.")
+                     + (f" Kommentar: {c.answer}" if c.answer else ""))
+        return {"status": c.status}
     if body.accept:
         check_assignable(db, user.tenant_id, user.id, c.new_start, c.new_end, exclude_id=s.id)
         s.start, s.end, s.break_minutes = c.new_start, c.new_end, c.new_break

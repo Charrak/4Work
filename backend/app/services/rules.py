@@ -106,11 +106,22 @@ def shift_warnings(db, tenant_id: int, user_id: int, start: datetime, end: datet
                        and week_start <= to_local(o.start).date() < week_start + timedelta(days=7)} | {ls0.date()}
         if len(days_worked) > 5:
             out.append("Jugendliche: höchstens 5 Arbeitstage pro Woche (§ 15 JArbSchG)")
+    if person and person.is_casual:
+        # Arbeit auf Abruf (§ 12 TzBfG): mind. 4 Tage Vorlauf, mind. 3 Stunden am Stück, wenn keine tägliche Dauer vereinbart ist
+        from ..utils import utcnow
+        if start > utcnow() and start < utcnow() + timedelta(days=4):
+            out.append("Abruf: Einsatz mindestens 4 Tage vorher ankündigen (§ 12 Abs. 3 TzBfG) – bei „Trotzdem speichern“ wird die Aushilfe gefragt und muss zusagen")
+        if 0 < mine < 3 - 1e-9:
+            out.append(f"Abruf: mindestens 3 Stunden am Stück einplanen (§ 12 Abs. 1 TzBfG) – sonst sind trotzdem 3 Stunden zu bezahlen ({mine:.1f} h geplant)")
     if person and person.is_minijob:
-        from .limits import get_limit as _g
-        limit = person.minijob_limit or _g(db, tenant_id, "minijob_limit")
-        m_year, m_month = ls.year, ls.month
+        from .autoplan import period_bounds
+        from .limits import casual_own_day, minijob_limit_on
         from .payroll import RateTable
+        # Bezugszeitraum: Kalendermonat bzw. bei Aushilfen mit eigenem Rhythmus deren Abrechnungszeitraum
+        # (zeitversetzte Abrechnung: der Verdienst zählt in dem Monat, in dem der Zeitraum endet)
+        own = casual_own_day(db, tenant_id) if person.is_casual else None
+        ps, pe = period_bounds(ls.date(), own or 1)
+        limit = minijob_limit_on(db, tenant_id, pe, person.minijob_limit)
         rt = RateTable(db, tenant_id, {user_id: person.hourly_rate})
         month_shifts = db.scalars(select(Shift).where(
             Shift.tenant_id == tenant_id, Shift.user_id == user_id, Shift.deleted_at.is_(None),
@@ -120,10 +131,11 @@ def shift_warnings(db, tenant_id: int, user_id: int, start: datetime, end: datet
             if exclude_id and o.id == exclude_id:
                 continue
             lo = to_local(o.start)
-            if (lo.year, lo.month) == (m_year, m_month):
+            if ps <= lo.date() <= pe:
                 money += _net(o) * rt.rate(user_id, lo.date())
         if money > limit + 1e-9:
-            out.append(f"Minijob-Grenze: geplanter Verdienst im Monat {m_month:02d}/{m_year} = {money:.2f} € (Grenze {limit:.2f} €, ohne Zuschläge)")
+            zr = f"im Monat {pe:%m/%Y}" if ps.day == 1 else f"im Zeitraum {ps:%d.%m.}–{pe:%d.%m.%Y}"
+            out.append(f"Minijob-Grenze: geplanter Verdienst {zr} = {money:.2f} € (Grenze {limit:.2f} €, ohne Zuschläge)")
     # Verfügbarkeit (wöchentlich oder einzelner Tag)
     rows = db.scalars(select(Availability).where(
         Availability.tenant_id == tenant_id, Availability.user_id == user_id)).all()

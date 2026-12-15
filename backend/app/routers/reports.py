@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..deps import require
+from ..deps import get_current_user, require
 from ..models import Shift, TimeEntry, User
 from ..services.limits import get_limit
 from ..services.common import permissions_for
@@ -46,7 +46,10 @@ def effective_break(e, planned_break: Optional[int], gross_min: float, minor: bo
 
 def compute_summary(db: Session, tenant_id: int, start, end) -> dict:
     now = utcnow()
-    minijob_default = get_limit(db, tenant_id, "minijob_limit")
+    from ..services.autoplan import period_bounds
+    from ..services.limits import minijob_limit_on
+    _end_day = (to_local(end) - timedelta(seconds=1)).date()
+    minijob_default = minijob_limit_on(db, tenant_id, _end_day)
     users = db.scalars(select(User).where(User.tenant_id == tenant_id, User.deleted_at.is_(None))
                        .order_by(User.name)).all()
     by_id = {u.id: u for u in users}
@@ -57,7 +60,7 @@ def compute_summary(db: Session, tenant_id: int, start, end) -> dict:
                    "avg_weekly_hours_26w": 0.0, "avg_over_limit": False,
                    "night_hours": 0.0, "sunday_hours": 0.0, "holiday_hours": 0.0,
                    "labor_cost": 0.0, "surcharge_cost": 0.0, "gross_cost": 0.0,
-                   "is_minijob": bool(u.is_minijob), "minijob_limit": u.minijob_limit or minijob_default, "minijob_months_over": 0, "is_minor": bool(u.is_minor), "pay_type": "hourly"} for u in users}
+                   "is_minijob": bool(u.is_minijob), "minijob_limit": minijob_limit_on(db, tenant_id, _end_day, u.minijob_limit), "minijob_months_over": 0, "is_minor": bool(u.is_minor), "is_casual": bool(u.is_casual), "pay_type": "hourly"} for u in users}
     max_day, max_week = get_limit(db, tenant_id, "max_daily_hours"), get_limit(db, tenant_id, "max_weekly_hours")
     night_pct, sun_pct, hol_pct = (get_limit(db, tenant_id, k) for k in
                                    ("surcharge_night_pct", "surcharge_sunday_pct", "surcharge_holiday_pct"))
@@ -68,6 +71,8 @@ def compute_summary(db: Session, tenant_id: int, start, end) -> dict:
     per_day: dict = defaultdict(float)
     per_week: dict = defaultdict(float)
     per_month: dict = defaultdict(float)
+    from ..services.limits import casual_own_day
+    casual_day = casual_own_day(db, tenant_id) or 1
     shift_break: dict[int, int] = {}
     for s in db.scalars(select(Shift).where(Shift.tenant_id == tenant_id, Shift.deleted_at.is_(None),
                                             Shift.user_id.is_not(None), Shift.start >= start,
@@ -101,7 +106,12 @@ def compute_summary(db: Session, tenant_id: int, start, end) -> dict:
         r["night_hours"] += hn
         r["sunday_hours"] += hs
         r["holiday_hours"] += hh
-        per_month[(e.user_id, d.year, d.month)] += base + sur
+        if by_id[e.user_id].is_casual and casual_day != 1:
+            # zeitversetzte Abrechnung: Verdienst aus dem Zeitraum (z. B. 16.–15.) zählt im Monat, in dem er endet
+            pe = period_bounds(d, casual_day)[1]
+            per_month[(e.user_id, pe.year, pe.month)] += base + sur
+        else:
+            per_month[(e.user_id, d.year, d.month)] += base + sur
     for uid in salaried:
         def sal_on(d, uid=uid):
             return salaries.salary(uid, d) or 0.0
@@ -121,7 +131,8 @@ def compute_summary(db: Session, tenant_id: int, start, end) -> dict:
         if h > week_lim[uid] + 1e-9:
             rows[uid]["over_limit_weeks"] += 1
     for (uid, _y, _m), money in per_month.items():
-        if rows[uid]["is_minijob"] and money > rows[uid]["minijob_limit"] + 1e-9:
+        lim = minijob_limit_on(db, tenant_id, date(_y, _m, 1), by_id[uid].minijob_limit)
+        if rows[uid]["is_minijob"] and money > lim + 1e-9:
             rows[uid]["minijob_months_over"] += 1
     # Durchschnitt der letzten 26 Wochen vor dem Ende des Zeitraums (Ausgleichszeitraum § 3 ArbZG)
     win_end = min(end, now)
@@ -156,6 +167,68 @@ def compute_summary(db: Session, tenant_id: int, start, end) -> dict:
     return {"start": start.isoformat() + "Z", "end": end.isoformat() + "Z", "rows": lst, "totals": totals}
 
 
+def legal_hints(db: Session, tenant_id: int, start, end, money: bool) -> list[dict]:
+    """Gesetzliche Hinweise zum Zeitraum: Mindestlohn (§ 1 MiLoG, auch künftige Erhöhung), Arbeit auf Abruf
+    (§ 12 TzBfG) und Aufzeichnungspflicht für Minijobs (§ 17 MiLoG: spätestens 7 Tage nach dem Arbeitstag)."""
+    from ..services.limits import legal_on, minimum_wage_on, next_legal_change
+    out: list[dict] = []
+    today = to_local(utcnow()).date()
+    end_day = (to_local(end) - timedelta(seconds=1)).date()
+    users = [u for u in db.scalars(select(User).where(User.tenant_id == tenant_id, User.deleted_at.is_(None),
+                                                      User.is_active.is_(True)).order_by(User.name)).all()]
+    rates = RateTable(db, tenant_id, {u.id: u.hourly_rate for u in users})
+    fmt = lambda x: f"{x:.2f}".replace(".", ",")  # noqa: E731
+    # Mindestlohn im Zeitraum
+    mw = minimum_wage_on(db, tenant_id, end_day)
+    low = [(u, rates.rate(u.id, end_day)) for u in users if 0 < rates.rate(u.id, end_day) < mw - 1e-9]
+    if low:
+        who = ", ".join(f"{u.name} ({fmt(r)} €)" if money else u.name for u, r in low)
+        out.append({"kind": "bad", "law": "§ 1 MiLoG",
+                    "text": f"Stundenlohn unter dem Mindestlohn von {fmt(mw)} €: {who}. Ausnahmen (Azubis, Pflichtpraktikum) bitte prüfen."})
+    # kommende gesetzliche Erhöhung (bis 60 Tage im Voraus)
+    nxt = next_legal_change(today)
+    if nxt and (nxt[0] - today).days <= 60:
+        since, wage, limit = nxt
+        soon = [(u, rates.rate(u.id, since)) for u in users if 0 < rates.rate(u.id, since) < wage - 1e-9]
+        old_wage, old_limit = legal_on(today)
+        text = (f"Ab {since:%d.%m.%Y} steigt der Mindestlohn von {fmt(old_wage)} € auf {fmt(wage)} € und die "
+                f"Minijob-Grenze von {old_limit:.0f} € auf {limit:.0f} € (wird automatisch berücksichtigt).")
+        if soon:
+            text += " Stundenlohn ab dem Stichtag anpassen (Personal → Lohn „gültig ab“): " + ", ".join(
+                f"{u.name} ({fmt(r)} €)" if money else u.name for u, r in soon)
+        out.append({"kind": "warn" if soon else "info", "law": "§ 1 MiLoG, § 8 SGB IV", "text": text})
+    # Arbeit auf Abruf ohne vereinbarte Wochenarbeitszeit
+    no_hours = [u.name for u in users if u.is_casual and not u.weekly_hours]
+    if no_hours:
+        out.append({"kind": "warn", "law": "§ 12 Abs. 1 TzBfG",
+                    "text": "Aushilfen ohne vereinbarte Wochenarbeitszeit: ohne Vereinbarung gelten 20 Stunden pro Woche als "
+                            "vereinbart (und zu bezahlen) – damit wäre ein Minijob überschritten. Bitte Mindeststunden im "
+                            "Vertrag/Personal eintragen: " + ", ".join(no_hours)})
+    # Aufzeichnungspflicht Minijob/Aushilfen: Arbeitszeit spätestens 7 Tage nach dem Arbeitstag erfassen
+    mini = {u.id: u for u in users if u.is_minijob or u.is_casual}
+    if mini:
+        limit_day = utcnow() - timedelta(days=7)
+        shifts = db.scalars(select(Shift).where(Shift.tenant_id == tenant_id, Shift.deleted_at.is_(None),
+                                                Shift.user_id.in_(list(mini)), Shift.start >= start,
+                                                Shift.start < min(end, limit_day))).all()
+        if shifts:
+            entries = db.scalars(select(TimeEntry).where(TimeEntry.tenant_id == tenant_id, TimeEntry.deleted_at.is_(None),
+                                                         TimeEntry.user_id.in_(list(mini)),
+                                                         TimeEntry.clock_in >= start - timedelta(days=1),
+                                                         TimeEntry.clock_in < end + timedelta(days=1))).all()
+            have = {(e.user_id, to_local(e.clock_in).date()) for e in entries}
+            missing: dict[int, int] = defaultdict(int)
+            for sh in shifts:
+                if (sh.user_id, to_local(sh.start).date()) not in have:
+                    missing[sh.user_id] += 1
+            if missing:
+                out.append({"kind": "bad", "law": "§ 17 MiLoG",
+                            "text": "Minijob/Aushilfe: Arbeitszeit muss spätestens 7 Tage nach dem Arbeitstag erfasst sein "
+                                    "(Beginn, Ende, Dauer; 2 Jahre aufbewahren). Geplant, aber nicht gestempelt: "
+                                    + ", ".join(f"{mini[k].name} ({n} Tag{'e' if n > 1 else ''})" for k, n in missing.items())})
+    return out
+
+
 # Geldbeträge sehen nur Personen mit „reports.wages“ (Datensparsamkeit, Art. 5 Abs. 1 lit. c DSGVO)
 MONEY_KEYS = ("labor_cost", "surcharge_cost", "gross_cost", "minijob_limit")
 
@@ -175,6 +248,7 @@ def summary(start: UTCDateTime, end: UTCDateTime, user: User = Depends(require("
     _validate(start, end)
     data = compute_summary(db, user.tenant_id, start, end)
     data["wages_visible"] = _wages_visible(db, user)
+    data["hinweise"] = legal_hints(db, user.tenant_id, start, end, data["wages_visible"])
     if not data["wages_visible"]:
         for r in [*data["rows"], data["totals"]]:
             for k in MONEY_KEYS:
@@ -323,3 +397,12 @@ def datev_file(start: UTCDateTime, end: UTCDateTime, monat: Optional[str] = None
     body = d["content"].encode("cp1252", errors="replace")   # DATEV erwartet ANSI (Windows-1252)
     return Response(body, media_type="text/plain; charset=windows-1252",
                     headers={"Content-Disposition": f'attachment; filename="DATEV_LODAS_{d["monat"]}.txt"'})
+
+
+@router.get("/zeitraum")
+def abrechnungszeitraum(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Starttage der Abrechnungszeiträume (allgemein, Aushilfen, eigener) – für die Zeitraum-Auswahl."""
+    from ..services.limits import start_day_for
+    general = start_day_for(db, user.tenant_id, casual=False)
+    casual = start_day_for(db, user.tenant_id, casual=True)
+    return {"start_day": general, "start_day_casual": casual, "mine": casual if user.is_casual else general}

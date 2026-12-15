@@ -25,7 +25,7 @@ STARTED = time.time()
 ALLOWED_SETTINGS = {"company_name": 200, "timezone": 64, "default_vacation_days": 3, "privacy_contact": 300, "company_address": 300, "company_representative": 200, "company_betriebsnummer": 8,
                     "minimum_wage": 8, "max_daily_hours": 5, "max_weekly_hours": 5,
                     "surcharge_night_pct": 6, "surcharge_sunday_pct": 6, "surcharge_holiday_pct": 6,
-                    "minijob_limit": 8, "block_clock_over_limit": 1, "period_start_day": 2, "bundesland": 2}
+                    "minijob_limit": 8, "block_clock_over_limit": 1, "period_start_day": 2, "period_start_day_casual": 2, "bundesland": 2}
 
 
 @router.get("/audit")
@@ -87,6 +87,13 @@ def put_settings(body: SettingsIn, request: Request, user: User = Depends(requir
             if not (value.isdigit() and 1 <= int(value) <= 28):
                 raise HTTPException(422, "period_start_day muss eine Zahl von 1 bis 28 sein")
             value = str(int(value))
+        elif key == "period_start_day_casual":
+            if value.strip() in ("", "0"):
+                value = ""
+            elif not (value.isdigit() and 1 <= int(value) <= 28):
+                raise HTTPException(422, "Abrechnungszeitraum Aushilfen: Tag von 1 bis 28 (leer = wie alle)")
+            else:
+                value = str(int(value))
         elif key == "block_clock_over_limit":
             value = "1" if value.strip().lower() in ("1", "true", "ja") else "0"
         elif key in ("minimum_wage", "max_daily_hours", "max_weekly_hours", "surcharge_night_pct",

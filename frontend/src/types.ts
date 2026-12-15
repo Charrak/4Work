@@ -9,7 +9,7 @@ export interface Dept { id: number; name: string }
 export interface Shift {
   id: number; department_id: number; user_id: number | null; user_name: string | null;
   start: string; end: string; note: string; published: boolean;
-  claim_requires_approval: boolean; break_minutes: number; break_start?: string | null; pending_claims: number; change_pending?: boolean; version: number;
+  claim_requires_approval: boolean; break_minutes: number; break_start?: string | null; pending_claims: number; change_pending?: boolean; abruf_pending?: boolean; version: number;
 }
 export interface Claim { id: number; shift_id: number; user_id: number; user_name: string; status: string }
 export interface Swap {
@@ -36,13 +36,13 @@ export interface TimeEntry {
 export interface Message { id: number; user_id: number; user_name: string; text: string; created_at: string }
 export interface ReportRow {
   user_id: number; name: string; email: string; planned_hours: number; worked_hours: number;
-  approved_hours: number; overtime_hours: number; contract_hours: number;
+  approved_hours: number; overtime_hours: number; contract_hours: number; is_casual?: boolean;
   over_limit_days: number; over_limit_weeks: number; avg_weekly_hours_26w: number; avg_over_limit: boolean;
   night_hours: number; sunday_hours: number; holiday_hours: number; labor_cost: number; surcharge_cost: number; gross_cost: number;
   is_minijob: boolean; minijob_limit: number; minijob_months_over: number; is_minor: boolean;
 }
 /** wages_visible = false: Geldbeträge sind null (nur mit Recht „reports.wages“ sichtbar) */
-export interface Report { rows: ReportRow[]; totals: Omit<ReportRow, "user_id" | "name" | "email">; wages_visible?: boolean }
+export interface Report { rows: ReportRow[]; totals: Omit<ReportRow, "user_id" | "name" | "email">; wages_visible?: boolean; hinweise?: { kind: "bad" | "warn" | "info"; law: string; text: string }[] }
 export interface Wage { id: number; hourly_rate: number; monthly_salary?: number | null; valid_from: string }
 export interface Absence { user_id: number; user_name: string; start_date: string; end_date: string; kind: string; leave_id?: number | null }
 export interface ShiftTemplate { id: number; name: string; department_id: number | null; start_time: string; end_time: string; break_minutes: number; note: string }
@@ -105,8 +105,8 @@ export interface AutoplanPerson {
 }
 export interface AutoplanResult {
   applied: boolean; start_day: number; periods: { start: string; end: string }[];
-  counts: { created?: number; filled_existing?: number; open_created?: number; unfilled?: number };
-  created: { shift_id: number | null; date: string; start: string; end: string; user_id: number | null; user_name: string | null; open: boolean; hours: number; break_minutes: number }[];
+  counts: { created?: number; filled_existing?: number; open_created?: number; unfilled?: number; angefragt?: number };
+  created: { shift_id: number | null; date: string; start: string; end: string; user_id: number | null; user_name: string | null; open: boolean; hours: number; break_minutes: number; angefragt?: boolean }[];
   unfilled: { date: string; start: string; end: string; missing: number; reasons: Record<string, number> }[];
   people: AutoplanPerson[];
 }

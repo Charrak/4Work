@@ -58,14 +58,16 @@ def _outs(db: Session, tenant_id: int, shifts: list[Shift], manage: bool) -> lis
             ShiftClaim.status == "pending", ShiftClaim.shift_id.in_([s.id for s in shifts]))
             .group_by(ShiftClaim.shift_id)).all()
         pending = {sid: n for sid, n in rows}
-    changes = set()
+    changes, asks = set(), set()
     if shifts:
-        changes = set(db.scalars(select(ShiftChangeRequest.shift_id).where(
-            ShiftChangeRequest.status == "pending", ShiftChangeRequest.shift_id.in_([s.id for s in shifts]))).all())
+        for sid, kind in db.execute(select(ShiftChangeRequest.shift_id, ShiftChangeRequest.kind).where(
+                ShiftChangeRequest.status == "pending", ShiftChangeRequest.shift_id.in_([s.id for s in shifts]))).all():
+            (asks if kind == "abruf" else changes).add(sid)
     return [ShiftOut(id=s.id, department_id=s.department_id, user_id=s.user_id,
                      user_name=names.get(s.user_id), start=s.start, end=s.end, note=s.note,
                      published=s.published, claim_requires_approval=s.claim_requires_approval, break_minutes=s.break_minutes,
-                     break_start=s.break_start, pending_claims=pending.get(s.id, 0), change_pending=s.id in changes, version=s.version) for s in shifts]
+                     break_start=s.break_start, pending_claims=pending.get(s.id, 0), change_pending=s.id in changes,
+                     abruf_pending=s.id in asks, version=s.version) for s in shifts]
 
 
 @router.get("", response_model=list[ShiftOut])
@@ -93,15 +95,21 @@ def create_shift(body: ShiftCreate, request: Request, user: User = Depends(requi
         _active_user(db, user.tenant_id, body.user_id)
         check_assignable(db, user.tenant_id, body.user_id, body.start, body.end)
         _warn(db, user, body.user_id, body.start, body.end, body.ignore_warnings, None, body.break_minutes, body.break_start)
+    from ..services import abruf
     s = Shift(tenant_id=user.tenant_id, department_id=body.department_id, user_id=body.user_id,
               start=body.start, end=body.end, note=body.note,
               claim_requires_approval=body.claim_requires_approval, break_minutes=body.break_minutes,
               break_start=body.break_start)
     db.add(s)
     db.flush()
-    audit(db, user, "shift.create", f"shift={s.id}", request)
+    asked = bool(s.user_id) and abruf.needs_ask(db.get(User, s.user_id), s.start)
+    if asked:
+        abruf.ask(db, user.tenant_id, s, user.id)
+    audit(db, user, "shift.create", f"shift={s.id}" + (" abruf_angefragt" if asked else ""), request)
     db.commit()
     changed(user.tenant_id)
+    if asked:
+        abruf.notify_asks(db, user.tenant_id, [s], user.name)
     return _outs(db, user.tenant_id, [s], True)[0]
 
 
@@ -144,9 +152,15 @@ def update_shift(shift_id: int, body: ShiftUpdate, request: Request,
     time_changed = new_start != s.start or new_end != s.end
     for k, v in data.items():
         setattr(s, k, v)
-    audit(db, user, "shift.update", f"shift={s.id} fields={','.join(sorted(data))}", request)
+    from ..services import abruf
+    asked = bool(new_user) and (new_user != old_user or time_changed) and abruf.needs_ask(db.get(User, new_user), s.start)
+    if asked:
+        abruf.ask(db, user.tenant_id, s, user.id)
+    audit(db, user, "shift.update", f"shift={s.id} fields={','.join(sorted(data))}" + (" abruf_angefragt" if asked else ""), request)
     db.commit()
     changed(user.tenant_id)
+    if asked:
+        abruf.notify_asks(db, user.tenant_id, [s], user.name)
     if s.published:
         if new_user != old_user:
             notify_users(db, user.tenant_id, [old_user], "Schicht entfernt",

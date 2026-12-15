@@ -9,6 +9,7 @@ import { billingPeriod, periodQuery } from "../period";
 import { buildRow } from "./Time";
 import { Card, Empty, ErrorBox } from "../ui";
 import { ClockPanel } from "../clock";
+import { MyChangeRequests } from "./PlanTools";
 
 function greeting(d: Date): string {
   const h = d.getHours();
@@ -43,6 +44,7 @@ export default function Dashboard() {
         <h1>{greeting(now)}, {me!.name.split(" ")[0]}</h1>
         <p>{now.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p>
       </div>
+      <MyChangeRequests onChanged={() => shifts.reload()} />
       <div className="kpis">
         {can("shifts.view") && <Link className="kpi" to="/tausch"><span className="kpi-ico" aria-hidden>📌</span><b>{openShifts}</b>offene Schichten</Link>}
         {can("shifts.view") && <Link className="kpi" to="/tausch"><span className="kpi-ico" aria-hidden>🔁</span><b>{forMe}</b>Tauschanfragen für dich</Link>}

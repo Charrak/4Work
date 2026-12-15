@@ -90,7 +90,7 @@ export function ChangeRequestModal({ shift, onClose, onDone }: { shift: Shift; o
 
 /* ---------------- Anfragen an mich (Mitarbeiter) ---------------- */
 interface Change { id: number; shift_id: number; user_name: string; old_start: string; old_end: string; old_break: number;
-  new_start: string; new_end: string; new_break: number; message: string; status: string; answer: string; by: string | null }
+  new_start: string; new_end: string; new_break: number; message: string; status: string; answer: string; by: string | null; kind?: "aenderung" | "abruf" }
 
 export function MyChangeRequests({ onChanged }: { onChanged: () => void }) {
   const toast = useToast();
@@ -99,13 +99,27 @@ export function MyChangeRequests({ onChanged }: { onChanged: () => void }) {
   if (!list.data?.length) return null;
   const answer = async (c: Change, accept: boolean) => {
     let comment = "";
-    if (!accept) { const v = window.prompt("Ablehnen – kurze Begründung (optional):"); if (v === null) return; comment = v; }
-    try { await post(`/shifts/aenderungen/${c.id}/antwort`, { accept, comment }); toast(accept ? "Bestätigt – Schicht geändert" : "Abgelehnt"); list.reload(); onChanged(); }
+    const abruf = c.kind === "abruf";
+    if (!accept) { const v = window.prompt(abruf ? "Absagen – kurze Begründung (optional):" : "Ablehnen – kurze Begründung (optional):"); if (v === null) return; comment = v; }
+    try {
+      await post(`/shifts/aenderungen/${c.id}/antwort`, { accept, comment });
+      toast(abruf ? (accept ? "Zugesagt – danke!" : "Abgesagt") : accept ? "Bestätigt – Schicht geändert" : "Abgelehnt");
+      list.reload(); onChanged();
+    }
     catch (e) { toast((e as Error).message, "error"); }
   };
   return (
     <div className="change-requests no-print">
-      {list.data.map((c) => (
+      {list.data.map((c) => c.kind === "abruf" ? (
+        <div key={c.id} className="alert warn change-req">
+          <div>
+            <b>{c.by ?? "Planung"} fragt: Kannst du kurzfristig arbeiten?</b><br />
+            <span className="small"><b>{dayLabel(c.new_start)} {fmtTime(c.new_start)}–{fmtTime(c.new_end)}</b>{c.new_break ? ` · Pause ${c.new_break} min` : ""}</span><br />
+            <span className="small muted">Weniger als 4 Tage vorher angefragt – du musst nicht zusagen (§ 12 Abs. 3 TzBfG).</span>
+          </div>
+          <span className="row nowrap"><Btn kind="primary" onClick={() => answer(c, true)}>Zusagen</Btn><Btn onClick={() => answer(c, false)}>Absagen</Btn></span>
+        </div>
+      ) : (
         <div key={c.id} className="alert info change-req">
           <div>
             <b>{c.by ?? "Planung"} fragt eine Änderung Ihrer Schicht an</b><br />

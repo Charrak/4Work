@@ -187,7 +187,7 @@ def test_casual_has_no_hour_account_and_notice_period(world):
     soon = date.today() + timedelta(days=2)
     # nur Anna und Ben, sonst übernehmen Admin/Planer die Schicht an Werktagen (Test wäre vom Wochentag abhängig)
     r = admin.post("/api/autoplan", json={"department_id": world["dept"], "start": str(soon), "end": str(soon),
-                                          "user_ids": staff(world),
+                                          "user_ids": staff(world), "abruf_anfragen": False,
                                           "slots": [{"weekdays": [soon.weekday()], "start_time": "20:00", "end_time": "22:00", "count": 2}]})
     assert r.status_code == 200
     reasons = {k for u in r.json()["unfilled"] for k in u["reasons"]}

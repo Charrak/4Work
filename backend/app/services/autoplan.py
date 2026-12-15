@@ -1,6 +1,7 @@
 """Autoplaner: verteilt Schichten fair auf passende Personen und rechnet Stunden je Abrechnungszeitraum.
 
-Abrechnungszeitraum: Einstellung `period_start_day` (Standard 15 = vom 15. bis 14. des Folgemonats).
+Abrechnungszeitraum: Einstellung `period_start_day` (Standard 15 = vom 15. bis 14. des Folgemonats);
+für Aushilfen optional eigener Rhythmus `period_start_day_casual` (z. B. 16 = vom 16. bis 15.).
 Pro Person und Zeitraum:
   Soll   = Wochenstunden × Tage/7 (nur Tage im Vertrag, Eintritt/Austritt berücksichtigt)
   Urlaub = genehmigte Abwesenheit an Arbeitstagen zählt als erfüllt (Tagesstunden = Wochenstunden / Arbeitstage)
@@ -10,7 +11,7 @@ Die Vergabe ist ein deterministisches Greedy-Verfahren: Schichten in zeitlicher 
 Person mit der niedrigsten Auslastung (geplant / Ziel), die alle Regeln einhält (Vertrag, Arbeitstage, Urlaub,
 Verfügbarkeit, Überschneidung, Stundenmax., Ruhezeit, Tages-/Wochenmaximum, Jugendschutz, Minijob).
 Aushilfen (Flag is_casual): kein Stundenkonto – weder Soll/Ziel noch Urlaubsgutschrift noch Vertragsstunden-Prüfung;
-nur Obergrenze (Minijob) und Ankündigungsfrist von 4 Tagen (§ 12 TzBfG). Sie werden nachrangig nach den Stammkräften eingeplant.
+nur Obergrenze (Minijob) und Ankündigungsfrist von 4 Tagen (§ 12 TzBfG): kürzer nur mit Anfrage und Zusage. Sie werden nachrangig nach den Stammkräften eingeplant.
 Bereits vorhandene Schichten (gleiche Abteilung, gleiche Zeit) zählen als Bedarf und werden nicht doppelt angelegt;
 unbesetzte davon werden befüllt. Die Vorschau läuft in derselben Transaktion und wird zurückgerollt.
 """
@@ -22,7 +23,7 @@ from sqlalchemy import select
 
 from ..models import Availability, LeaveRequest, Shift, ShiftTemplate, User
 from ..utils import parse_work_days, to_local, utcnow
-from .limits import get_limit
+from .limits import get_limit, minijob_limit_on, start_day_for
 from .payroll import RateTable
 from .rules import availability_conflicts, shift_warnings
 from .tasks import local_to_utc
@@ -72,6 +73,8 @@ def classify(warning: str) -> str:
         return "Arbeitszeit-Höchstgrenze"
     if w.startswith("Minijob"):
         return "Minijob-Grenze"
+    if w.startswith("Abruf"):
+        return "Arbeit auf Abruf (§ 12 TzBfG)"
     if w.startswith("Jugendliche"):
         return "Jugendschutz"
     return "Planungsregel"
@@ -95,7 +98,8 @@ class Person:
         return not ((u.hire_date and d < u.hire_date) or (u.contract_end and d > u.contract_end))
 
 
-def _budget(p: Person, ps: date, pe: date, pct: float, rt: RateTable, mj_default: float) -> dict:
+def _budget(p: Person, ps: date, pe: date, pct: float, rt: RateTable, mj_default) -> dict:
+    """mj_default(tag, persönliche_grenze) → Minijob-Grenze an diesem Tag (gesetzlich, mit Stichtag)."""
     u = p.u
     lo, hi = max(ps, u.hire_date or ps), min(pe, u.contract_end or pe)
     days = max(0, (hi - lo).days + 1)
@@ -104,7 +108,7 @@ def _budget(p: Person, ps: date, pe: date, pct: float, rt: RateTable, mj_default
         if u.is_minijob:
             rate = rt.rate(u.id, pe)
             if rate > 0:
-                mj = round((u.minijob_limit or mj_default) / rate, 2)
+                mj = round(mj_default(pe, u.minijob_limit) / rate, 2)
         return {"soll": None, "credit": 0.0, "ziel": None, "cap": mj, "target": None, "minijob_h": mj}
     soll = round(u.weekly_hours * days / 7, 2) if u.weekly_hours else None
     credit = 0.0
@@ -116,7 +120,7 @@ def _budget(p: Person, ps: date, pe: date, pct: float, rt: RateTable, mj_default
     cap = round(ziel * (1 + pct / 100), 2) if ziel is not None else None
     mj_h = None
     if u.is_minijob:
-        limit = u.minijob_limit or mj_default
+        limit = mj_default(pe, u.minijob_limit)
         rate = rt.rate(u.id, pe)
         if rate > 0:
             mj_h = round(limit / rate, 2)
@@ -128,11 +132,15 @@ def _budget(p: Person, ps: date, pe: date, pct: float, rt: RateTable, mj_default
 def run(db, tenant_id: int, body, dry_run: bool) -> dict:
     """Plant (oder zeigt nur) den Vorschlag. Bei dry_run wird alles zurückgerollt."""
     start_day = int(get_limit(db, tenant_id, "period_start_day"))
-    mj_default = get_limit(db, tenant_id, "minijob_limit")
+    casual_day = start_day_for(db, tenant_id, casual=True)   # Aushilfen: ggf. eigener Rhythmus (z. B. 16.–15.)
+    mj_default = lambda d, personal=None: minijob_limit_on(db, tenant_id, d, personal)  # noqa: E731
     d0, d1 = body.start, body.end
     periods = periods_between(d0, d1, start_day)
-    win_lo = local_to_utc(periods[0][0] - timedelta(days=2), "00:00")
-    win_hi = local_to_utc(periods[-1][1] + timedelta(days=3), "00:00")
+    casual_periods = periods_between(d0, d1, casual_day)
+    lo_all = min(periods[0][0], casual_periods[0][0])
+    hi_all = max(periods[-1][1], casual_periods[-1][1])
+    win_lo = local_to_utc(lo_all - timedelta(days=2), "00:00")
+    win_hi = local_to_utc(hi_all + timedelta(days=3), "00:00")
 
     users = [u for u in db.scalars(select(User).where(
         User.tenant_id == tenant_id, User.deleted_at.is_(None), User.is_active.is_(True))).all()
@@ -145,7 +153,7 @@ def run(db, tenant_id: int, body, dry_run: bool) -> dict:
     people = {u.id: Person(u, avail[u.id]) for u in users}
     for lv in db.scalars(select(LeaveRequest).where(
             LeaveRequest.tenant_id == tenant_id, LeaveRequest.user_id.in_(uids), LeaveRequest.status == "approved",
-            LeaveRequest.start_date <= periods[-1][1], LeaveRequest.end_date >= periods[0][0])).all():
+            LeaveRequest.start_date <= hi_all, LeaveRequest.end_date >= lo_all)).all():
         d = lv.start_date
         while d <= lv.end_date:
             people[lv.user_id].leave_days.add(d)
@@ -156,18 +164,19 @@ def run(db, tenant_id: int, body, dry_run: bool) -> dict:
     # vorhandene Schichten (alle Abteilungen: Überschneidung/Stunden; Abteilung: Bedarf)
     existing = list(db.scalars(select(Shift).where(
         Shift.tenant_id == tenant_id, Shift.deleted_at.is_(None), Shift.start >= win_lo, Shift.start < win_hi)).all())
-    key_of = lambda dt: period_bounds(to_local(dt).date(), start_day)[0]  # noqa: E731
+    sd_of = lambda p: casual_day if p.u.is_casual else start_day  # noqa: E731
+    per_of = lambda p: casual_periods if p.u.is_casual else periods  # noqa: E731
     for s in existing:
         p = people.get(s.user_id) if s.user_id else None
         if p:
             p.busy.append((s.start, s.end))
-            k = key_of(s.start)
+            k = period_bounds(to_local(s.start).date(), sd_of(p))[0]
             p.planned[k] = p.planned.get(k, 0.0) + hours(s.start, s.end, s.break_minutes)
             p.before[k] = p.planned[k]
 
     rt = RateTable(db, tenant_id, {u.id: u.hourly_rate for u in users})
     budgets = {(p.u.id, ps): _budget(p, ps, pe, body.overtime_pct, rt, mj_default)
-               for p in people.values() for ps, pe in periods}
+               for p in people.values() for ps, pe in per_of(p)}
 
     # Bedarf ausdehnen
     wanted: dict[tuple, dict] = {}
@@ -197,13 +206,16 @@ def run(db, tenant_id: int, body, dry_run: bool) -> dict:
         from fastapi import HTTPException
         raise HTTPException(422, f"Zu viele Schichten auf einmal ({len(items)}); bitte den Zeitraum verkleinern")
 
+    ask_short = getattr(body, "abruf_anfragen", True)
+    from .abruf import SHORT_PREFIX, ask, needs_ask
+
     def blocked(p: Person, it: dict) -> Optional[str]:
         d = it["date"]
         if not p.active_on(d):
             return "nicht im Vertragszeitraum"
         if body.respect_work_days and d.weekday() not in p.work_days:
             return "kein Arbeitstag laut Vertrag"
-        if p.u.is_casual and it["start"] < utcnow() + timedelta(days=CALL_NOTICE_DAYS):
+        if p.u.is_casual and it["start"] < utcnow() + timedelta(days=CALL_NOTICE_DAYS) and not ask_short:
             return "Ankündigungsfrist 4 Tage (§ 12 TzBfG)"
         if any(x in p.leave_days for x in (d, to_local(it["end"]).date())):
             return "Urlaub/Abwesenheit"
@@ -213,9 +225,9 @@ def run(db, tenant_id: int, body, dry_run: bool) -> dict:
 
     # Pool: Stunden, die eine Person grundsätzlich übernehmen könnte (ohne Budget/Überschneidung)
     for it in items:
-        k = period_bounds(it["date"], start_day)[0]
         h = hours(it["start"], it["end"], it["brk"])
         for p in people.values():
+            k = period_bounds(it["date"], sd_of(p))[0]
             if blocked(p, it) is None:
                 p.pool[k] = p.pool.get(k, 0.0) + h * it["count"]
 
@@ -226,7 +238,6 @@ def run(db, tenant_id: int, body, dry_run: bool) -> dict:
     for it in items:
         s, e, brk = it["start"], it["end"], it["brk"]
         h = hours(s, e, brk)
-        k = period_bounds(it["date"], start_day)[0]
         cover = [x for x in existing if x.department_id == dept and x.start == s and x.end == e]
         open_shifts = [x for x in cover if x.user_id is None]
         to_fill = len(open_shifts) + max(0, it["count"] - len(cover))
@@ -236,6 +247,7 @@ def run(db, tenant_id: int, body, dry_run: bool) -> dict:
             open_sh = open_shifts[n] if n < len(open_shifts) else None
             cands = []
             for p in people.values():
+                k = period_bounds(it["date"], sd_of(p))[0]
                 r = blocked(p, it)
                 if not r and any(a < e and s < b for a, b in p.busy):
                     r = "Überschneidung"
@@ -253,6 +265,8 @@ def run(db, tenant_id: int, body, dry_run: bool) -> dict:
             chosen = None
             for _, _, p in cands:
                 w = shift_warnings(db, tenant_id, p.u.id, s, e, open_sh.id if open_sh else None, brk, False)
+                if ask_short:   # kurzfristig: nicht ausschließen, sondern anfragen
+                    w = [x for x in w if not x.startswith(SHORT_PREFIX)]
                 if w:
                     reasons[classify(w[0])] += 1
                     continue
@@ -281,10 +295,16 @@ def run(db, tenant_id: int, body, dry_run: bool) -> dict:
                 db.flush()
                 existing.append(sh)
                 counts["created"] += 1
+            k = period_bounds(it["date"], sd_of(chosen))[0]
             chosen.busy.append((s, e))
             chosen.planned[k] = chosen.planned.get(k, 0.0) + h
             chosen.new[k] = chosen.new.get(k, 0.0) + h
-            created.append(_row(sh, it, chosen.u.name, False))
+            row = _row(sh, it, chosen.u.name, False)
+            if ask_short and needs_ask(chosen.u, s):
+                ask(db, tenant_id, sh, getattr(body, "actor_id", None))
+                row["angefragt"] = True
+                counts["angefragt"] += 1
+            created.append(row)
         if missing:
             unfilled.append({"date": it["date"].isoformat(), "start": _z(s), "end": _z(e), "missing": missing,
                              "reasons": dict(reasons.most_common())})
@@ -292,7 +312,7 @@ def run(db, tenant_id: int, body, dry_run: bool) -> dict:
 
     rows = []
     for p in people.values():
-        for ps, pe in periods:
+        for ps, pe in per_of(p):
             b = budgets[(p.u.id, ps)]
             before, new = p.before.get(ps, 0.0), p.new.get(ps, 0.0)
             total = p.planned.get(ps, 0.0)
@@ -307,7 +327,7 @@ def run(db, tenant_id: int, body, dry_run: bool) -> dict:
                 "rest_h": rest, "verfuegbar_h": pool,
                 "moeglich_h": min(rest, pool) if rest is not None else pool,
             })
-    result = {"applied": not dry_run, "start_day": start_day, "counts": dict(counts), "created": created,
+    result = {"applied": not dry_run, "start_day": start_day, "start_day_casual": casual_day, "counts": dict(counts), "created": created,
               "unfilled": unfilled, "people": rows,
               "periods": [{"start": a.isoformat(), "end": b.isoformat()} for a, b in periods]}
     if dry_run:
@@ -320,8 +340,11 @@ def run(db, tenant_id: int, body, dry_run: bool) -> dict:
 def hours_overview(db, tenant_id: int, department_id: Optional[int], day: date, overtime_pct: float = 0.0) -> dict:
     """Stundenübersicht (Soll/Ziel/Max/geplant/Rest) für den Abrechnungszeitraum, in dem `day` liegt."""
     start_day = int(get_limit(db, tenant_id, "period_start_day"))
+    casual_day = start_day_for(db, tenant_id, casual=True)
     ps, pe = period_bounds(day, start_day)
-    mj_default = get_limit(db, tenant_id, "minijob_limit")
+    cps, cpe = period_bounds(day, casual_day)
+    bounds = lambda u: (cps, cpe) if u.is_casual else (ps, pe)  # noqa: E731
+    mj_default = lambda d, personal=None: minijob_limit_on(db, tenant_id, d, personal)  # noqa: E731
     users = [u for u in db.scalars(select(User).where(
         User.tenant_id == tenant_id, User.deleted_at.is_(None), User.is_active.is_(True)).order_by(User.name)).all()
         if department_id is None or department_id in u.department_ids]
@@ -329,27 +352,32 @@ def hours_overview(db, tenant_id: int, department_id: Optional[int], day: date, 
     people = {u.id: Person(u, []) for u in users}
     for lv in db.scalars(select(LeaveRequest).where(
             LeaveRequest.tenant_id == tenant_id, LeaveRequest.user_id.in_(uids), LeaveRequest.status == "approved",
-            LeaveRequest.start_date <= pe, LeaveRequest.end_date >= ps)).all():
+            LeaveRequest.start_date <= max(pe, cpe), LeaveRequest.end_date >= min(ps, cps))).all():
         d = lv.start_date
         while d <= lv.end_date:
             if lv.kind != "wish":
                 people[lv.user_id].credit_days.add(d)
             d += timedelta(days=1)
-    lo, hi = local_to_utc(ps, "00:00"), local_to_utc(pe + timedelta(days=1), "00:00")
+    lo, hi = local_to_utc(min(ps, cps), "00:00"), local_to_utc(max(pe, cpe) + timedelta(days=1), "00:00")
     planned: dict[int, float] = {}
     for s in db.scalars(select(Shift).where(Shift.tenant_id == tenant_id, Shift.deleted_at.is_(None),
                                             Shift.user_id.in_(uids), Shift.start >= lo, Shift.start < hi)).all():
-        planned[s.user_id] = planned.get(s.user_id, 0.0) + hours(s.start, s.end, s.break_minutes)
+        a, b = bounds(people[s.user_id].u)
+        if a <= to_local(s.start).date() <= b:
+            planned[s.user_id] = planned.get(s.user_id, 0.0) + hours(s.start, s.end, s.break_minutes)
     rt = RateTable(db, tenant_id, {u.id: u.hourly_rate for u in users})
     rows = []
     for p in people.values():
-        b = _budget(p, ps, pe, overtime_pct, rt, mj_default)
+        ups, upe = bounds(p.u)
+        b = _budget(p, ups, upe, overtime_pct, rt, mj_default)
         tot = round(planned.get(p.u.id, 0.0), 2)
         rows.append({"user_id": p.u.id, "name": p.u.name, "weekly_hours": p.u.weekly_hours,
                      "is_minijob": p.u.is_minijob, "is_casual": p.u.is_casual, "soll_h": b["soll"], "urlaub_h": b["credit"],
                      "ziel_h": b["ziel"], "max_h": b["cap"], "minijob_max_h": b["minijob_h"],
-                     "gesamt_h": tot, "rest_h": round(b["cap"] - tot, 2) if b["cap"] is not None else None})
-    return {"period_start": ps.isoformat(), "period_end": pe.isoformat(), "start_day": start_day, "people": rows}
+                     "gesamt_h": tot, "rest_h": round(b["cap"] - tot, 2) if b["cap"] is not None else None,
+                     "period_start": ups.isoformat(), "period_end": upe.isoformat()})
+    return {"period_start": ps.isoformat(), "period_end": pe.isoformat(), "start_day": start_day,
+            "start_day_casual": casual_day, "people": rows}
 
 
 def _z(dt: datetime) -> str:
