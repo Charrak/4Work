@@ -9,6 +9,7 @@ import type { Dept, Report, ReportRow, Shift, TimeEntry, User } from "../types";
 import { buildRow, DEVIATION_LIMIT, PauseCell, type Row } from "./Time";
 import { hm } from "../dates";
 import { Badge, ErrorBox, Field, Spinner } from "../ui";
+import DatevExport from "./DatevExport";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const clk = (iso: string) => { const d = new Date(iso); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
@@ -56,6 +57,7 @@ export default function Reports() {
   const [onlyActive, setOnlyActive] = useState(true);
   const [showDetail, setShowDetail] = useState(false);
   const [openIds, setOpenIds] = useState<Set<number>>(new Set());
+  const [datev, setDatev] = useState(false);
   const detailAllowed = can("time.approve");
   const { q, valid } = periodQuery(period);
   const rep = useLoad(() => (valid ? get<Report>(`/reports/summary?${q}`) : Promise.resolve(null)), [q]);
@@ -117,9 +119,12 @@ export default function Reports() {
         <h1>Berichte</h1>
         <div className="row">
           {csvHref && <a className="btn" href={csvHref}>CSV für Lohnabrechnung</a>}
+          {valid && <button className="btn" onClick={() => setDatev(true)}>DATEV-Export</button>}
           <button className="btn primary" onClick={() => window.print()} disabled={rows.length === 0}>🖨️ Drucken</button>
         </div>
       </div>
+
+      {datev && valid && <DatevExport q={q} ids={selected === null && dept === "" ? null : rows.map((r) => r.user_id)} onClose={() => setDatev(false)} />}
 
       <section className="card no-print">
         <div className="card-head"><h2>Filter</h2></div>
