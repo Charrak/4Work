@@ -216,12 +216,12 @@ def clock_out(request: Request, user: User = Depends(require("time.clock")), db:
 
 @router.get("/entries", response_model=list[TimeEntryOut])
 def entries(start: UTCDateTime, end: UTCDateTime, user_id: Optional[int] = None, all: bool = False,
-            user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+            firma: Optional[str] = None, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     can_approve = "time.approve" in permissions_for(db, user)
     q = select(TimeEntry, User.name).join(User, User.id == TimeEntry.user_id).where(
         TimeEntry.tenant_id == user.tenant_id, TimeEntry.deleted_at.is_(None),
         TimeEntry.clock_in >= start, TimeEntry.clock_in < end)
-    scope = user_scope(db, user)
+    scope = user_scope(db, user, firma)   # Leitung kann per Firmenumschalter auf eine Firma einschränken
     if user_id and user_id != user.id:
         if not can_approve:
             raise HTTPException(403, "Keine Berechtigung")

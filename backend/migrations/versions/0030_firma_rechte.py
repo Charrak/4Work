@@ -1,4 +1,4 @@
-"""v1.27: Firmenbezogene Sichtbarkeit – Firmendokumente tragen die Lohnfirma (leer = alle Firmen). Idempotent."""
+"""Firmenbezogene Sichtbarkeit – Firmendokumente und Terminals tragen die Lohnfirma (leer = alle Firmen). Idempotent."""
 import sqlalchemy as sa
 from alembic import op
 
@@ -13,7 +13,11 @@ def upgrade():
     doc_cols = {c["name"] for c in insp.get_columns("documents")}
     if "firma" not in doc_cols:
         op.add_column("documents", sa.Column("firma", sa.String(20), nullable=True))
+    term_cols = {c["name"] for c in insp.get_columns("terminals")}
+    if "firma" not in term_cols:
+        op.add_column("terminals", sa.Column("firma", sa.String(20), nullable=True))
 
 
 def downgrade():
+    op.drop_column("terminals", "firma")
     op.drop_column("documents", "firma")

@@ -2,7 +2,7 @@ import { count, nameList, usePrintInfo } from "../printinfo";
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { del, get, patch, post } from "../api";
-import { useAuth, useToast } from "../context";
+import { useAuth, useToast, withFirma } from "../context";
 import { useLoad } from "../hooks";
 import { useLogo } from "../branding";
 import { useLive } from "../live";
@@ -93,7 +93,7 @@ function Delta({ m }: { m: number | null }) {
 
 export default function Time() {
   const logo = useLogo();
-  const { me, can } = useAuth();
+  const { me, can, firma } = useAuth();
   const toast = useToast();
   const approver = can("time.approve");
   const [editing, setEditing] = useState<TimeEntry | null>(null);
@@ -107,9 +107,9 @@ export default function Time() {
   const tooLong = valid && (new Date(period.to).getTime() - new Date(period.from).getTime()) / 86400000 > 92;
 
   const whoParam = who === "me" ? "" : who === "all" ? "&all=true" : `&user_id=${who}`;
-  const entries = useLoad(() => (valid ? get<TimeEntry[]>(`/time/entries?${q}${whoParam}`) : Promise.resolve([] as TimeEntry[])), [q, whoParam]);
+  const entries = useLoad(() => (valid ? get<TimeEntry[]>(withFirma(`/time/entries?${q}${whoParam}`, firma)) : Promise.resolve([] as TimeEntry[])), [q, whoParam, firma]);
   const shifts = useLoad(() => (valid && !tooLong && can("shifts.view") ? get<Shift[]>(`/shifts?${q}`) : Promise.resolve([] as Shift[])), [q]);
-  const users = useLoad(() => (approver && can("users.view") ? get<User[]>("/users") : Promise.resolve([] as User[])), []);
+  const users = useLoad(() => (approver && can("users.view") ? get<User[]>(withFirma("/users", firma)) : Promise.resolve([] as User[])), [firma]);
   const depts = useLoad(() => (approver ? get<Dept[]>("/departments") : Promise.resolve([] as Dept[])), []);
   const company = useLoad(() => get<Company>("/auth/company").catch(() => null), []);
   const refresh = () => { entries.reload(); };

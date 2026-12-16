@@ -25,7 +25,7 @@ export default function Dashboard() {
   const leave = useLoad(() => (can("leave.approve") ? get<Leave[]>("/leave?all=true&status=pending") : Promise.resolve([] as Leave[])), []);
   const bq = periodQuery(billingPeriod(0)).q;
   const approver = can("time.approve");
-  const tEntries = useLoad(() => (approver ? get<TimeEntry[]>(`/time/entries?${bq}&all=true`) : Promise.resolve([] as TimeEntry[])), []);
+  const tEntries = useLoad(() => (approver ? get<TimeEntry[]>(withFirma(`/time/entries?${bq}&all=true`, firma)) : Promise.resolve([] as TimeEntry[])), [firma]);
   const tShifts = useLoad(() => (approver && can("shifts.view") ? get<Shift[]>(withFirma(`/shifts?${bq}`, firma)) : Promise.resolve([] as Shift[])), [firma]);
   useLive(["shifts.changed", "swaps.changed", "leave.changed"], () => { shifts.reload(); swaps.reload(); leave.reload(); });
   useLive(["time.changed"], () => { tEntries.reload(); });

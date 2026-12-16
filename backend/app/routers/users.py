@@ -21,7 +21,7 @@ from ..services.limits import get_limit
 from ..services.payroll import hourly_equivalent
 from ..services.common import (changed, check_version, get_department_or_404, get_user_or_404,
                                permissions_for)
-from ..services.firma import default_firma, get_visible_user, set_firma, user_scope, visible
+from ..services.firma import default_firma, ensure_visible, get_visible_user, set_firma, user_scope, visible
 from ..utils import utcnow
 
 router = APIRouter(prefix="/api/users", tags=["users"])
@@ -40,12 +40,15 @@ def _departments(db, tenant_id, ids):
     return list(depts)
 
 
-def check_supervisor(db, tenant_id: int, target_id, sup_id) -> Optional[int]:
-    """Vorgesetzte/r: aktive Person im Betrieb mit Recht "Urlaub genehmigen", nicht die Person selbst, keine Schleife."""
+def check_supervisor(db, tenant_id: int, target_id, sup_id, actor=None) -> Optional[int]:
+    """Vorgesetzte/r: aktive Person im Betrieb mit Recht "Urlaub genehmigen", nicht die Person selbst, keine Schleife.
+    Mit actor: die Vorgesetzte Person muss für den Akteur sichtbar sein (keine Firmengrenze überschreiten)."""
     if not sup_id:
         return None
     from ..services.common import permissions_for
     sup = get_user_or_404(db, tenant_id, sup_id)
+    if actor is not None:
+        ensure_visible(user_scope(db, actor), sup.id)
     if not sup.is_active:
         raise HTTPException(422, "Die/der Vorgesetzte ist deaktiviert")
     if target_id and sup.id == target_id:
@@ -149,7 +152,7 @@ def create_user(body: UserCreate, request: Request, user: User = Depends(require
                hourly_rate=rate, monthly_salary=salary, vacation_days=body.vacation_days, work_days=body.work_days,
                weekly_hours=body.weekly_hours, is_minor=body.is_minor, is_minijob=body.is_minijob, is_casual=body.is_casual,
                minijob_limit=body.minijob_limit if body.is_minijob else None,
-               supervisor_id=check_supervisor(db, user.tenant_id, None, body.supervisor_id))
+               supervisor_id=check_supervisor(db, user.tenant_id, None, body.supervisor_id, user))
     new.departments = _departments(db, user.tenant_id, body.department_ids)
     db.add(new)
     db.flush()
@@ -198,7 +201,7 @@ def update_user(user_id: int, body: UserUpdate, request: Request,
     if "department_ids" in data:
         target.departments = _departments(db, user.tenant_id, data.pop("department_ids") or [])
     if "supervisor_id" in data:
-        data["supervisor_id"] = check_supervisor(db, user.tenant_id, target.id, data["supervisor_id"])
+        data["supervisor_id"] = check_supervisor(db, user.tenant_id, target.id, data["supervisor_id"], user)
     if "firma" in data:
         set_firma(db, user, target.id, data.pop("firma"))
     pay_changed = ("hourly_rate" in data and data["hourly_rate"] != target.hourly_rate and data["hourly_rate"]) \

@@ -1,7 +1,10 @@
 """Firmenbezogene Sichtbarkeit: Planer sehen nur die Personen ihrer Lohnfirma, die Leitung alle (mit Umschalter)."""
 from datetime import datetime
 
+from fastapi.testclient import TestClient
+
 from app.db import SessionLocal
+from app.main import app
 from app.models import Shift, User
 
 Q = "start=2030-01-01T00:00:00Z&end=2030-02-01T00:00:00Z"
@@ -107,3 +110,33 @@ def test_firmenliste_fuer_umschalter(world):
     _two_firms(world)
     names = [f["name"] for f in world["admin"].get("/api/users/firmen").json()]
     assert names == ["Fitness", "Physio"]
+
+
+def test_zeiteintraege_umschalter_filtert_firma(world):
+    _two_firms(world)
+    admin = world["admin"]
+    ids = world["ids"]
+    r = admin.get(f"/api/time/entries?{Q}&all=true&firma=phy")
+    assert r.status_code == 200
+    assert ids["anna"] not in [e.get("user_id") for e in r.json()]
+
+
+def test_vorgesetzte_aus_fremder_firma_nicht_erlaubt(world):
+    _two_firms(world)
+    _grant_users_manage(world)
+    planer = world["new_client"]("planer@test.de")
+    ben = world["ids"]["ben"]
+    r = planer.patch(f"/api/users/{world['ids']['anna']}", json={"version": 1, "supervisor_id": ben})
+    assert r.status_code == 404
+
+
+def test_terminal_braucht_firma_und_bleibt_bei_ihr(world):
+    _two_firms(world)
+    admin = world["admin"]
+    assert admin.post("/api/terminals", json={"name": "Empfang"}).status_code == 422
+    r = admin.post("/api/terminals", json={"name": "Empfang Physio", "firma": "phy"})
+    assert r.status_code == 201, r.text
+    assert admin.get("/api/terminals").json()[0]["firma"] == "phy"
+    term = TestClient(app)
+    term.headers["x-terminal-token"] = r.json()["token"]
+    assert term.get("/api/terminal/info").json()["firma"] == "Physio"

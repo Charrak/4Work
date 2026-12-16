@@ -128,6 +128,12 @@ def set_firma(db, actor: User, user_id: int, firma: Optional[str]) -> None:
         db.add(Setting(tenant_id=actor.tenant_id, key=datev.KEY, value=json.dumps(raw)))
 
 
+def firma_members(db, tenant_id: int, key: str) -> set[int]:
+    """Personen einer Lohnfirma (ohne Leitung)."""
+    cfg = _cfg(db, tenant_id)
+    return {int(uid) for uid, k in cfg["firma_of"].items() if k == key}
+
+
 def default_firma(db, actor: User) -> Optional[str]:
     """Neue Personen gehören bei Planern automatisch zur eigenen Firma."""
     cfg = _cfg(db, actor.tenant_id)

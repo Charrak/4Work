@@ -79,7 +79,7 @@ export default function Reports() {
   const depts = useLoad(() => get<Dept[]>("/departments"), []);
   const wantDetail = detailAllowed && (showDetail || openIds.size > 0);
   const tooLong = valid && (new Date(period.to).getTime() - new Date(period.from).getTime()) / 86400000 > 92;
-  const entries = useLoad(() => (wantDetail && valid ? get<TimeEntry[]>(`/time/entries?${q}&all=true`) : Promise.resolve([] as TimeEntry[])), [q, wantDetail]);
+  const entries = useLoad(() => (wantDetail && valid ? get<TimeEntry[]>(withFirma(`/time/entries?${q}&all=true`, authFirma)) : Promise.resolve([] as TimeEntry[])), [q, wantDetail, authFirma]);
   const shifts = useLoad(() => (wantDetail && valid && !tooLong && can("shifts.view") ? get<Shift[]>(`/shifts?${q}`) : Promise.resolve([] as Shift[])), [q, wantDetail]);
   const userById = useMemo(() => new Map((users.data ?? []).map((u) => [u.id, u])), [users.data]);
 
