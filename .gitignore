@@ -3,3 +3,7 @@ data/
 node_modules
 __pycache__
 *.pyc
+
+# lokale Datenkopie vom Server (Mitarbeiterdaten – nie hochladen)
+server-export/
+.env.vorher-*
