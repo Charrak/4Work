@@ -41,13 +41,44 @@ def deviation_reason(db: Session, e: TimeEntry) -> Optional[str]:
     return None
 
 
+def _rest_warnings_after_change(db: Session, e: TimeEntry) -> list[str]:
+    """B3: prüft nach einer Korrektur Ruhezeit (§ 5 ArbZG) und Tageshöchstwert gegen die übrigen Einträge."""
+    from ..routers.reports import legal_break_minutes
+    if e.clock_out is None:
+        return []
+    user = db.get(User, e.user_id)
+    min_rest = 12 if user.is_minor else 11
+    max_day = 8.0 if user.is_minor else get_limit(db, user.tenant_id, "max_daily_hours")
+    others = db.scalars(select(TimeEntry).where(
+        TimeEntry.user_id == e.user_id, TimeEntry.id != e.id, TimeEntry.clock_out.is_not(None),
+        TimeEntry.deleted_at.is_(None), TimeEntry.clock_in >= e.clock_in - timedelta(days=2),
+        TimeEntry.clock_in <= e.clock_out + timedelta(days=2))).all()
+    out: list[str] = []
+    before = [o for o in others if o.clock_out <= e.clock_in]
+    after = [o for o in others if o.clock_in >= e.clock_out]
+    if before and (e.clock_in - max(o.clock_out for o in before)).total_seconds() / 3600 < min_rest:
+        out.append(f"Ruhezeit unter {min_rest} Stunden zum vorherigen Eintrag")
+    if after and (min(o.clock_in for o in after) - e.clock_out).total_seconds() / 3600 < min_rest:
+        out.append(f"Ruhezeit unter {min_rest} Stunden zum folgenden Eintrag")
+    day = to_local(e.clock_in).date()
+    day_h = 0.0
+    for o in others + [e]:
+        if to_local(o.clock_in).date() == day:
+            gm = (o.clock_out - o.clock_in).total_seconds() / 60
+            day_h += max(0.0, gm - legal_break_minutes(gm, bool(user.is_minor))) / 60
+    if day_h > max_day + 1e-9:
+        out.append(f"Tageshöchstarbeitszeit von {max_day:g} Stunden am {day:%d.%m.%Y} überschritten")
+    return out
+
+
 def _out(e: TimeEntry, name: str) -> TimeEntryOut:
     minutes = int((e.clock_out - e.clock_in).total_seconds() // 60) if e.clock_out else None
     return TimeEntryOut(id=e.id, user_id=e.user_id, user_name=name, shift_id=e.shift_id,
                         clock_in=e.clock_in, clock_out=e.clock_out, minutes=minutes,
                         approved=e.approved, note=e.note, break_start=e.break_start,
                         break_taken_min=e.break_taken_min, orig_clock_in=e.orig_clock_in,
-                        orig_clock_out=e.orig_clock_out, edited_at=e.edited_at, edited_by=e.edited_by)
+                        orig_clock_out=e.orig_clock_out, orig_break_taken_min=e.orig_break_taken_min,
+                        edited_at=e.edited_at, edited_by=e.edited_by)
 
 
 def _clock_warnings(db: Session, user: User, now) -> list[str]:
@@ -204,7 +235,9 @@ def edit_entry(entry_id: int, body: TimeEntryUpdate, request: Request,
     e = db.get(TimeEntry, entry_id)
     if not e or e.tenant_id != user.tenant_id or e.deleted_at:
         raise HTTPException(404, "Eintrag nicht gefunden")
-    before = f"in={e.clock_in} out={e.clock_out} approved={e.approved}"
+    if e.user_id == user.id:  # Vier-Augen-Prinzip: niemand ändert die eigenen Zeiten
+        raise HTTPException(403, "Eigene Zeiten können nicht selbst geändert werden (Vier-Augen-Prinzip)")
+    before = f"in={e.clock_in} out={e.clock_out} approved={e.approved} pause={e.break_taken_min}"
     data = body.model_dump(exclude_unset=True)
     new_in = data["clock_in"] if data.get("clock_in") else e.clock_in
     new_out = data["clock_out"] if "clock_out" in data else e.clock_out
@@ -214,6 +247,8 @@ def edit_entry(entry_id: int, body: TimeEntryUpdate, request: Request,
         e.edited_at, e.edited_by = utcnow(), user.name
     e.clock_in, e.clock_out = new_in, new_out
     if data.get("break_minutes") is not None and data["break_minutes"] != e.break_taken_min:
+        if e.orig_break_taken_min is None and e.break_taken_min is not None:  # erste Pausenkorrektur: Original sichern
+            e.orig_break_taken_min = e.break_taken_min
         e.break_taken_min, e.break_start = data["break_minutes"], None
         e.edited_at, e.edited_by = utcnow(), user.name
     if data.get("note") is not None:
@@ -232,7 +267,9 @@ def edit_entry(entry_id: int, body: TimeEntryUpdate, request: Request,
     audit(db, user, "time.edit", f"entry={e.id} vorher: {before}", request)
     db.commit()
     changed(user.tenant_id, "time")
-    return _out(e, db.get(User, e.user_id).name)
+    out = _out(e, db.get(User, e.user_id).name)
+    out.warnings = _rest_warnings_after_change(db, e)
+    return out
 
 
 @router.delete("/entries/{entry_id}", status_code=204)
@@ -242,6 +279,8 @@ def delete_entry(entry_id: int, reason: str, request: Request,
     e = db.get(TimeEntry, entry_id)
     if not e or e.tenant_id != user.tenant_id or e.deleted_at:
         raise HTTPException(404, "Eintrag nicht gefunden")
+    if e.user_id == user.id:  # Vier-Augen-Prinzip
+        raise HTTPException(403, "Eigene Zeiten können nicht selbst gelöscht werden (Vier-Augen-Prinzip)")
     reason = (reason or "").strip()
     if len(reason) < 5:
         raise HTTPException(422, "Bitte eine Begründung für das Löschen angeben (mind. 5 Zeichen).")

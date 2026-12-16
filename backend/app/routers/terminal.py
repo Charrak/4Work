@@ -249,8 +249,8 @@ PIN_LOCK = timedelta(minutes=10)
 
 
 def _check_pin(pin: str) -> str:
-    if not re.fullmatch(r"\d{4,6}", pin or ""):
-        raise HTTPException(422, "Die PIN hat 4 bis 6 Ziffern")
+    if not re.fullmatch(r"\d{6}", pin or ""):   # D5: mindestens 6 Ziffern
+        raise HTTPException(422, "Die PIN hat 6 Ziffern")
     if len(set(pin)) == 1 or pin in "0123456789" or pin in "9876543210":
         raise HTTPException(422, "Bitte keine zu einfache PIN wie 1111 oder 1234")
     return pin

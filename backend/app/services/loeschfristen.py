@@ -41,6 +41,9 @@ def get_rules(db: Session, tenant_id: int) -> dict[str, int]:
             out[k] = max(0, int(rows.get(k) or 0))
         except ValueError:
             out[k] = 0
+    # Protokolle dienen dem Nachweis (§ 16 Abs. 2 ArbZG): eine eingestellte Frist gilt mindestens 24 Monate
+    if 0 < out["loeschfrist_protokoll_monate"] < 24:
+        out["loeschfrist_protokoll_monate"] = 24
     return out
 
 

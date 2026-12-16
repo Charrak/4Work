@@ -422,11 +422,11 @@ def test_avg_26_weeks_flag(world):
     _entry(uid, now - td(days=10, hours=10), now - td(days=10, hours=2))   # 8 h − 30 min = 7,5 h → Ø 0,29 h/Woche
     _entry(uid, now - td(days=9, hours=10), now - td(days=9, hours=2))
     _entry(uid, now - td(days=8, hours=10), now - td(days=8, hours=2))
-    _entry(uid, now - td(days=7, hours=10), now - td(days=7, hours=2))     # 4 × 7,5 = 30 h / 26 = 1,15 h > 1 h
+    _entry(uid, now - td(days=7, hours=10), now - td(days=7, hours=2))     # 4 × 7,5 = 30 h / 24 = 1,25 h > 1 h
     s = (now - td(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ"); e = (now + td(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     rep = admin.get(f"/api/reports/summary?start={s}&end={e}").json()
     a = next(x for x in rep["rows"] if x["name"] == "Anna")
-    assert a["avg_weekly_hours_26w"] == round(30 / 26, 2) and a["avg_over_limit"] is True
+    assert a["avg_weekly_hours_24w"] == round(30 / 24, 2) and a["avg_over_limit"] is True
 
 
 # ---------- Sicherheitsprüfung (Selbstprüfung): Rechteausweitung, Lohndaten ----------

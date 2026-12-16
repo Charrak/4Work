@@ -2,7 +2,7 @@ export type Role = "admin" | "mitarbeiter" | "benutzer";
 
 export interface User {
   id: number; email: string; name: string; role: Role; is_active: boolean; is_locked: boolean;
-  hourly_rate: number | null; monthly_salary?: number | null; vacation_days: number; weekly_hours: number | null; is_minor: boolean; is_minijob: boolean; is_casual: boolean; minijob_limit: number | null; work_days: string; department_ids: number[]; supervisor_id?: number | null; version: number;
+  hourly_rate: number | null; monthly_salary?: number | null; vacation_days: number; weekly_hours: number | null; is_minor: boolean; is_minijob: boolean; is_casual: boolean; minijob_limit: number | null; work_days: string; department_ids: number[]; supervisor_id?: number | null; version: number; arbeitsmedizin_datum?: string | null;
 }
 export interface Me extends User { permissions: string[]; must_change_password?: boolean }
 export interface Dept { id: number; name: string }
@@ -31,13 +31,16 @@ export interface TimeEntry {
   /** Ursprünglich gestempelte Zeiten, falls der Eintrag korrigiert wurde */
   /** Pause per Stempeluhr: laufende Pause seit break_start, Summe beendeter Pausen (Minuten) */
   break_start?: string | null; break_taken_min?: number | null;
-  orig_clock_in?: string | null; orig_clock_out?: string | null; edited_at?: string | null; edited_by?: string | null;
+  orig_clock_in?: string | null; orig_clock_out?: string | null; orig_break_taken_min?: number | null; edited_at?: string | null; edited_by?: string | null;
+  /** Hinweise nach einer Korrektur (Ruhezeit, Tageshöchstwert) */
+  warnings?: string[];
 }
 export interface Message { id: number; user_id: number; user_name: string; text: string; created_at: string }
 export interface ReportRow {
   user_id: number; name: string; email: string; planned_hours: number; worked_hours: number;
   approved_hours: number; overtime_hours: number; contract_hours: number; is_casual?: boolean;
-  over_limit_days: number; over_limit_weeks: number; avg_weekly_hours_26w: number; avg_over_limit: boolean;
+  over_limit_days: number; over_limit_weeks: number; avg_weekly_hours_24w: number; avg_over_limit: boolean;
+  breaks_undocumented?: number; night_over_8h_days?: number; ersatzruhe_offen?: number; untersuchung_fehlt?: boolean;
   night_hours: number; sunday_hours: number; holiday_hours: number; labor_cost: number; surcharge_cost: number; gross_cost: number;
   is_minijob: boolean; minijob_limit: number; minijob_months_over: number; is_minor: boolean;
 }

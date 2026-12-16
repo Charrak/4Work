@@ -141,6 +141,7 @@ function UserModal({ user, depts, defaultDays, onClose, onSaved }: { user: User 
   const [minijob, setMinijob] = useState(user?.is_minijob ?? false);
   const [casual, setCasual] = useState(user?.is_casual ?? false);
   const [mjLimit, setMjLimit] = useState(user?.minijob_limit?.toString() ?? "");
+  const [amDatum, setAmDatum] = useState(user?.arbeitsmedizin_datum ?? "");
   const [rateFrom, setRateFrom] = useState("");
   const [wages, setWages] = useState<Wage[] | null>(null);
   const [workDays, setWorkDays] = useState(user?.work_days ?? "12345");
@@ -162,7 +163,7 @@ function UserModal({ user, depts, defaultDays, onClose, onSaved }: { user: User 
     }
     const common = { name, email, role, department_ids: ids, supervisor_id: sup || null, ...pay, vacation_days: Number(days), work_days: workDays,
       weekly_hours: weekly === "" ? null : Number(weekly.replace(",", ".")),
-      is_minor: minor, is_minijob: minijob, is_casual: casual, minijob_limit: minijob && mjLimit.trim() !== "" ? Number(mjLimit.replace(",", ".")) : null, ...(rateFrom ? { rate_valid_from: rateFrom } : {}) };
+      is_minor: minor, is_minijob: minijob, is_casual: casual, minijob_limit: minijob && mjLimit.trim() !== "" ? Number(mjLimit.replace(",", ".")) : null, arbeitsmedizin_datum: amDatum || null, ...(rateFrom ? { rate_valid_from: rateFrom } : {}) };
     const send = (extra: object) => user ? patch(`/users/${user.id}`, { ...common, ...extra, version: user.version }) : post("/users", { ...common, ...extra, password });
     try {
       try { await send({}); }
@@ -220,6 +221,7 @@ function UserModal({ user, depts, defaultDays, onClose, onSaved }: { user: User 
         )}
         <div className="row">
           <div className="grow"><Field label="Urlaubstage/Jahr"><input inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} /></Field></div>
+          <div className="grow"><Field label="Letzte Untersuchung Nachtarbeit" hint="§ 6 Abs. 3 ArbZG: höchstens 3 Jahre Abstand. Leer lassen, wenn keine Nachtarbeit anfällt."><input type="date" value={amDatum} onChange={(e) => setAmDatum(e.target.value)} /></Field></div>
           <div className="grow"><Field label="Vertragsstunden/Woche" hint="Leer = nicht festgelegt"><input inputMode="decimal" value={weekly} onChange={(e) => setWeekly(e.target.value)} /></Field></div>
         </div>
         <Field label={payType === "monthly" ? "Monatslohn gilt ab" : "Stundensatz gilt ab"} hint="Leer = ab heute. Frühere Abrechnungszeiträume behalten ihren damaligen Lohn.">
