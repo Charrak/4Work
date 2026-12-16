@@ -67,6 +67,7 @@ class UserOut(ORM):
     is_minijob: bool = False
     is_casual: bool = False
     minijob_limit: Optional[float] = None
+    arbeitsmedizin_datum: Optional[date] = None
     work_days: str
     department_ids: list[int]
     supervisor_id: Optional[int] = None

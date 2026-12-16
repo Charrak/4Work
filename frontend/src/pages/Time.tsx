@@ -317,8 +317,10 @@ function EntryModal({ entry, row, onClose, onSaved }: { entry: TimeEntry; row: R
     try {
       const body: Record<string, unknown> = { clock_in: fromInput(cin), clock_out: cout ? fromInput(cout) : null, note, approved };
       if (brk !== "" && Number(brk) !== (entry.break_taken_min ?? null)) body.break_minutes = Math.max(0, Math.round(Number(brk)));
-      await patch(`/time/entries/${entry.id}`, body);
-      toast(approved ? "Freigegeben" : "Gespeichert"); onSaved();
+      const saved = await patch<TimeEntry>(`/time/entries/${entry.id}`, body);
+      const hints = saved?.warnings ?? [];
+      toast(hints.length ? `${approved ? "Freigegeben" : "Gespeichert"} – Hinweis: ${hints.join("; ")}` : (approved ? "Freigegeben" : "Gespeichert"), hints.length ? "info" : "ok");
+      onSaved();
     } catch (e) { setError((e as Error).message); }
   };
   return (

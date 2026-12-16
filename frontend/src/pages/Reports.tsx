@@ -248,6 +248,11 @@ export default function Reports() {
                         <td className="wrap">
                           {r.over_limit_days + r.over_limit_weeks > 0 ? <Badge kind="bad">{r.over_limit_days} Tag(e), {r.over_limit_weeks} Woche(n) über Grenze</Badge> : <Badge kind="ok">Tage/Wochen ok</Badge>}{" "}
                           <Badge kind={r.avg_over_limit ? "bad" : "muted"}>Ø 24 Wo.: {nf(r.avg_weekly_hours_24w)} h</Badge>
+                          {(r.breaks_undocumented ?? 0) > 0 && <> <Badge kind="bad">{r.breaks_undocumented} Ist-Zeit(en) ohne gestempelte Pause</Badge></>}
+                          {(r.night_over_8h_days ?? 0) > 0 && <> <Badge kind="bad">Nacht über 8 h an {r.night_over_8h_days} Tag(en)</Badge></>}
+                          {(r.ersatzruhe_offen ?? 0) > 0 && <> <Badge kind="bad">{r.ersatzruhe_offen} Ersatzruhetag(e) offen</Badge></>}
+                          {r.untersuchung_fehlt && <> <Badge kind="bad">Untersuchung Nachtarbeit fehlt oder abgelaufen</Badge></>}
+                          {valid && <> · <a className="small" href={`/api/reports/behoerde.csv?user_id=${r.user_id}&${q}`}>Behörden-Nachweis (CSV)</a></>}
                           {r.is_minijob && r.minijob_months_over > 0 && <> <Badge kind="bad">Minijob-Grenze{r.minijob_limit != null ? ` (${nf(r.minijob_limit)} €)` : ""} in {r.minijob_months_over} Monat(en) überschritten</Badge></>}
                         </td>
                       )}
