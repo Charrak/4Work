@@ -4,7 +4,7 @@
 #>
 param(
   [string]$Server = "ubuntu@dienstplan.vitalzentrum-eschweiler.de",
-  [string]$Key = "C:\Users\moniq\Downloads\fitshop\ssh-key-2026-11-09 (1).key",
+  [string]$Key = $(if ($env:DIENSTPLAN_SSH_KEY) { $env:DIENSTPLAN_SSH_KEY } else { Join-Path $env:USERPROFILE ".ssh\dienstplan.key" }),
   [string]$RemoteDir = "dienstplan"
 )
 $sshArgs = @(); if ($Key) { $sshArgs += @("-i", $Key) }
