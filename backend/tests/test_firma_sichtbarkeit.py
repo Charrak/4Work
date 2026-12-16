@@ -140,3 +140,11 @@ def test_terminal_braucht_firma_und_bleibt_bei_ihr(world):
     term = TestClient(app)
     term.headers["x-terminal-token"] = r.json()["token"]
     assert term.get("/api/terminal/info").json()["firma"] == "Physio"
+
+
+def test_aufgaben_und_dokumente_umschalter(world):
+    _two_firms(world)
+    admin = world["admin"]
+    assert admin.get("/api/tasks?scope=all&status=all&firma=phy").status_code == 200
+    assert admin.get("/api/tasks/stats?start=2030-01-01&end=2030-01-31&firma=phy").status_code == 200
+    assert admin.get("/api/documents?firma=phy").status_code == 200

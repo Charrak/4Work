@@ -87,8 +87,8 @@ def _get(db: Session, user: User, doc_id: int, manage: bool) -> Document:
 
 
 @router.get("", response_model=list[DocumentOut])
-def list_documents(user_id: Optional[int] = None, user: User = Depends(require("documents.view")),
-                   db: Session = Depends(get_db)):
+def list_documents(user_id: Optional[int] = None, firma: Optional[str] = None,
+                   user: User = Depends(require("documents.view")), db: Session = Depends(get_db)):
     manage = "documents.manage" in permissions_for(db, user)
     q = select(Document).where(Document.tenant_id == user.tenant_id, Document.deleted_at.is_(None))
     if manage:
@@ -98,7 +98,7 @@ def list_documents(user_id: Optional[int] = None, user: User = Depends(require("
         q = q.where(or_(Document.user_id == user.id, Document.user_id.is_(None)))
     health = "health.view" in permissions_for(db, user)
     docs = [d for d in db.scalars(q.order_by(Document.created_at.desc()).limit(500)).all()
-            if _may_see(d, user, manage, health) and doc_visible(db, user, d)]
+            if _may_see(d, user, manage, health) and doc_visible(db, user, d, firma)]
     names = _names(db, docs)
     return [_out(d, names) for d in docs]
 

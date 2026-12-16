@@ -74,9 +74,10 @@ def shifts_query(select_stmt, scope: Optional[set[int]], db, tenant_id: int):
         ((Shift.user_id.is_(None)) & (Shift.department_id.in_(list(dept_ids) or [-1]))))
 
 
-def task_filter(db, actor: User):
-    """Prädikat für Aufgaben im Sichtbereich des Akteurs; None = keine Einschränkung."""
-    scope = user_scope(db, actor)
+def task_filter(db, actor: User, firma: Optional[str] = None):
+    """Prädikat für Aufgaben im Sichtbereich des Akteurs; None = keine Einschränkung.
+    firma: Firmenumschalter der Leitung."""
+    scope = user_scope(db, actor, firma)
     if scope is None:
         return None
     depts = firm_dept_ids(db, actor.tenant_id, scope)
@@ -142,11 +143,14 @@ def default_firma(db, actor: User) -> Optional[str]:
     return datev.firma_for(cfg, actor.id)
 
 
-def doc_visible(db, actor: User, d) -> bool:
-    """Dokument sichtbar? Personendokumente über die Firma der Person, Firmendokumente über ihre Lohnfirma."""
-    scope = user_scope(db, actor)
+def doc_visible(db, actor: User, d, firma: Optional[str] = None) -> bool:
+    """Dokument sichtbar? Personendokumente über die Firma der Person, Firmendokumente über ihre Lohnfirma.
+    firma: Firmenumschalter der Leitung."""
+    scope = user_scope(db, actor, firma)
     if d.user_id is not None:
         return visible(scope, d.user_id)
+    if firma:
+        return not d.firma or d.firma == firma
     if scope is None or not d.firma:
         return True
     cfg = _cfg(db, actor.tenant_id)
