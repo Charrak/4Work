@@ -80,12 +80,15 @@ function Layout() {
   const themeLabel = theme === "auto" ? "automatisch" : theme === "light" ? "hell" : "dunkel";
   const themeIcon = theme === "auto" ? "🌓" : theme === "light" ? "☀️" : "🌙";
   const logo = useLogo();
+  const loc = useLocation();
   const primary = visible.filter((i) => ["/", "/plan", "/zeit", "/urlaub", "/berichte", "/verwaltung"].includes(i.to));
   const secondary = visible.filter((i) => !primary.includes(i));
   return (
     <div className="shell topnav-shell">
       <header className="topbar">
-        <NavLink to="/" className="topbar-brand" aria-label="Startseite"><img src={logo} alt="Firmenlogo" onError={(e) => { e.currentTarget.src = "/logo.png"; }} /></NavLink>
+        {loc.pathname === "/"
+          ? <div className="topbar-brand"><img src={logo} alt="Firmenlogo" onError={(e) => { e.currentTarget.src = "/logo.png"; }} /></div>
+          : <NavLink to="/" className="topbar-brand" aria-label="Startseite"><img src={logo} alt="Firmenlogo" onError={(e) => { e.currentTarget.src = "/logo.png"; }} /></NavLink>}
         <nav className="topnav" aria-label="Hauptmenü">
           {primary.map((i) => (
             <NavLink key={i.to} to={i.to} end={i.to === "/"} className={({ isActive }) => (isActive ? "active" : "")}>{i.label}</NavLink>
