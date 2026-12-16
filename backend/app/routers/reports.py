@@ -60,6 +60,7 @@ def compute_summary(db: Session, tenant_id: int, start, end) -> dict:
                    "avg_weekly_hours_24w": 0.0, "avg_over_limit": False,
                    "night_hours": 0.0, "sunday_hours": 0.0, "holiday_hours": 0.0,
                    "breaks_undocumented": 0, "night_over_8h_days": 0,
+                   "ersatzruhe_offen": 0, "untersuchung_fehlt": False,
                    "labor_cost": 0.0, "surcharge_cost": 0.0, "gross_cost": 0.0,
                    "is_minijob": bool(u.is_minijob), "minijob_limit": minijob_limit_on(db, tenant_id, _end_day, u.minijob_limit), "minijob_months_over": 0, "is_minor": bool(u.is_minor), "is_casual": bool(u.is_casual), "pay_type": "hourly"} for u in users}
     max_day, max_week = get_limit(db, tenant_id, "max_daily_hours"), get_limit(db, tenant_id, "max_weekly_hours")
@@ -132,6 +133,26 @@ def compute_summary(db: Session, tenant_id: int, start, end) -> dict:
     for (uid, _), h in per_day.items():
         if h > day_lim[uid] + 1e-9:
             rows[uid]["over_limit_days"] += 1
+    # Ersatzruhetag (§ 11 Abs. 3 ArbZG): Sonntagsarbeit ist innerhalb von 2 Wochen durch einen freien Tag auszugleichen
+    today = to_local(now).date()
+    worked_after: dict = defaultdict(set)
+    for e in db.scalars(select(TimeEntry).where(TimeEntry.tenant_id == tenant_id, TimeEntry.clock_out.is_not(None),
+                                                TimeEntry.deleted_at.is_(None), TimeEntry.clock_in >= start,
+                                                TimeEntry.clock_in < end + timedelta(days=15))).all():
+        worked_after[e.user_id].add(to_local(e.clock_in).date())
+    for uid in rows:
+        offen = 0
+        for (u, s), h in per_day.items():
+            if u != uid or s.weekday() != 6 or h <= 0 or s + timedelta(days=14) > today:
+                continue
+            if not any((s + timedelta(days=k)) not in worked_after[uid] for k in range(1, 15)):
+                offen += 1
+        rows[uid]["ersatzruhe_offen"] = offen
+    # Arbeitsmedizinische Untersuchung für Nachtarbeitnehmer (§ 6 Abs. 3 ArbZG): höchstens 3 Jahre Abstand
+    for uid, r in rows.items():
+        if r["night_hours"] > 0:
+            last = by_id[uid].arbeitsmedizin_datum
+            r["untersuchung_fehlt"] = last is None or (today - last).days > 3 * 365 + 1
     for (uid, _), hn in night_day.items():  # Nachtarbeit: mehr als 8 Stunden je Nacht/Tag (§ 6 Abs. 2 ArbZG)
         if hn > 8 + 1e-9:
             rows[uid]["night_over_8h_days"] += 1
@@ -170,7 +191,7 @@ def compute_summary(db: Session, tenant_id: int, start, end) -> dict:
     lst = list(rows.values())
     totals = {k: round(sum(r[k] for r in lst), 2) for k in
               ("planned_hours", "planned_elapsed_hours", "worked_hours", "approved_hours", "overtime_hours",
-               "contract_hours", "over_limit_days", "over_limit_weeks", "breaks_undocumented", "night_over_8h_days",
+               "contract_hours", "over_limit_days", "over_limit_weeks", "breaks_undocumented", "night_over_8h_days", "ersatzruhe_offen",
                "night_hours", "sunday_hours",
                "holiday_hours", "labor_cost", "surcharge_cost", "gross_cost")}
     return {"start": start.isoformat() + "Z", "end": end.isoformat() + "Z", "rows": lst, "totals": totals}
@@ -440,3 +461,53 @@ def abrechnungszeitraum(user: User = Depends(get_current_user), db: Session = De
     general = start_day_for(db, user.tenant_id, casual=False)
     casual = start_day_for(db, user.tenant_id, casual=True)
     return {"start_day": general, "start_day_casual": casual, "mine": casual if user.is_casual else general}
+
+
+@router.get("/behoerde.csv")
+def behoerde_csv(user_id: int, start: UTCDateTime, end: UTCDateTime,
+                 user: User = Depends(require("reports.view")), db: Session = Depends(get_db)):
+    """F2: Arbeitszeitnachweis je Person für Aufsichtsbehörden (§ 17 Abs. 4 ArbZG): Einzeleinträge mit Hinweisen."""
+    _validate(start, end)
+    target = db.get(User, user_id)
+    if not target or target.tenant_id != user.tenant_id or target.deleted_at:
+        raise HTTPException(404, "Person nicht gefunden")
+    minor = bool(target.is_minor)
+    min_rest = 12 if minor else 11
+    max_day = 8.0 if minor else get_limit(db, user.tenant_id, "max_daily_hours")
+    entries = db.scalars(select(TimeEntry).where(
+        TimeEntry.user_id == user_id, TimeEntry.tenant_id == user.tenant_id, TimeEntry.clock_out.is_not(None),
+        TimeEntry.deleted_at.is_(None), TimeEntry.clock_in >= start, TimeEntry.clock_in < end)
+        .order_by(TimeEntry.clock_in)).all()
+    prepared, day_net, prev_out = [], defaultdict(float), None
+    for e in entries:
+        gm = (e.clock_out - e.clock_in).total_seconds() / 60
+        brk = effective_break(e, None, gm, minor)
+        netto = max(0.0, gm - brk) / 60
+        local = to_local(e.clock_in)
+        day_net[local.date()] += netto
+        hints = []
+        if e.break_taken_min is None and gm > 360:
+            hints.append("Pause nicht gestempelt")
+        if prev_out is not None and (e.clock_in - prev_out).total_seconds() / 3600 < min_rest:
+            hints.append(f"Ruhezeit unter {min_rest} h")
+        prepared.append((e, local, gm, brk, netto, hints))
+        prev_out = e.clock_out
+    lines = [
+        "Nachweis der Arbeitszeit (§ 16 Abs. 2 ArbZG)",
+        f"Name;{target.name}",
+        f"Zeitraum;{to_local(start).date():%d.%m.%Y} bis {to_local(end).date():%d.%m.%Y}",
+        f"Erstellt am;{to_local(utcnow()):%d.%m.%Y %H:%M}",
+        "",
+        "Datum;Beginn;Ende;Pause_min;Pause_gestempelt;Netto_h;Korrigiert;Hinweise",
+    ]
+    for e, local, gm, brk, netto, hints in prepared:
+        if day_net[local.date()] > max_day + 1e-9:
+            hints.append(f"Tageshöchstwert {max_day:g} h überschritten")
+        lines.append(";".join([
+            f"{local:%d.%m.%Y}", f"{local:%H:%M}", f"{to_local(e.clock_out):%H:%M}", str(int(brk)),
+            "ja" if e.break_taken_min is not None else "nein", f"{netto:.2f}".replace(".", ","),
+            "ja" if e.edited_at else "nein", csv_safe(" / ".join(hints)),
+        ]))
+    body = "\n".join(lines) + "\n"
+    return Response(content=body.encode("utf-8-sig"), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="arbeitszeit-{user_id}.csv"'})

@@ -41,6 +41,36 @@ def deviation_reason(db: Session, e: TimeEntry) -> Optional[str]:
     return None
 
 
+def _rest_warnings_after_change(db: Session, e: TimeEntry) -> list[str]:
+    """B3: prüft nach einer Korrektur Ruhezeit (§ 5 ArbZG) und Tageshöchstwert gegen die übrigen Einträge."""
+    from ..routers.reports import legal_break_minutes
+    if e.clock_out is None:
+        return []
+    user = db.get(User, e.user_id)
+    min_rest = 12 if user.is_minor else 11
+    max_day = 8.0 if user.is_minor else get_limit(db, user.tenant_id, "max_daily_hours")
+    others = db.scalars(select(TimeEntry).where(
+        TimeEntry.user_id == e.user_id, TimeEntry.id != e.id, TimeEntry.clock_out.is_not(None),
+        TimeEntry.deleted_at.is_(None), TimeEntry.clock_in >= e.clock_in - timedelta(days=2),
+        TimeEntry.clock_in <= e.clock_out + timedelta(days=2))).all()
+    out: list[str] = []
+    before = [o for o in others if o.clock_out <= e.clock_in]
+    after = [o for o in others if o.clock_in >= e.clock_out]
+    if before and (e.clock_in - max(o.clock_out for o in before)).total_seconds() / 3600 < min_rest:
+        out.append(f"Ruhezeit unter {min_rest} Stunden zum vorherigen Eintrag")
+    if after and (min(o.clock_in for o in after) - e.clock_out).total_seconds() / 3600 < min_rest:
+        out.append(f"Ruhezeit unter {min_rest} Stunden zum folgenden Eintrag")
+    day = to_local(e.clock_in).date()
+    day_h = 0.0
+    for o in others + [e]:
+        if to_local(o.clock_in).date() == day:
+            gm = (o.clock_out - o.clock_in).total_seconds() / 60
+            day_h += max(0.0, gm - legal_break_minutes(gm, bool(user.is_minor))) / 60
+    if day_h > max_day + 1e-9:
+        out.append(f"Tageshöchstarbeitszeit von {max_day:g} Stunden am {day:%d.%m.%Y} überschritten")
+    return out
+
+
 def _out(e: TimeEntry, name: str) -> TimeEntryOut:
     minutes = int((e.clock_out - e.clock_in).total_seconds() // 60) if e.clock_out else None
     return TimeEntryOut(id=e.id, user_id=e.user_id, user_name=name, shift_id=e.shift_id,
@@ -237,7 +267,9 @@ def edit_entry(entry_id: int, body: TimeEntryUpdate, request: Request,
     audit(db, user, "time.edit", f"entry={e.id} vorher: {before}", request)
     db.commit()
     changed(user.tenant_id, "time")
-    return _out(e, db.get(User, e.user_id).name)
+    out = _out(e, db.get(User, e.user_id).name)
+    out.warnings = _rest_warnings_after_change(db, e)
+    return out
 
 
 @router.delete("/entries/{entry_id}", status_code=204)

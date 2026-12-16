@@ -28,6 +28,13 @@ ALLOWED_SETTINGS = {"company_name": 200, "timezone": 64, "default_vacation_days"
                     "minijob_limit": 8, "block_clock_over_limit": 1, "period_start_day": 2, "period_start_day_casual": 2, "bundesland": 2}
 
 
+@router.get("/audit/verify")
+def audit_verify(user: User = Depends(require("admin.audit")), db: Session = Depends(get_db)):
+    """D3: prüft die Hash-Kette des Protokolls auf nachträgliche Änderungen."""
+    from ..services.audit import verify_chain
+    return verify_chain(db)
+
+
 @router.get("/audit")
 def audit_log(limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0),
               action: Optional[str] = None, user_id: Optional[int] = None,

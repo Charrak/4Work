@@ -108,6 +108,7 @@ class UserUpdate(BaseModel):
     hourly_rate: Optional[float] = Field(default=None, ge=0, le=10000)
     monthly_salary: Optional[float] = Field(default=None, ge=0, le=100000)   # 0 = zurück zu Stundenlohn
     vacation_days: Optional[int] = Field(default=None, ge=0, le=365)
+    arbeitsmedizin_datum: Optional[date] = None   # Datum der letzten Untersuchung (Nachtarbeit, § 6 Abs. 3 ArbZG)
     work_days: Optional[WorkDays] = None
     weekly_hours: Optional[float] = Field(default=None, gt=0, le=60)
     is_minor: Optional[bool] = None
@@ -325,6 +326,7 @@ class TimeEntryOut(BaseModel):
     orig_clock_in: Optional[UTCDateTime] = None
     orig_clock_out: Optional[UTCDateTime] = None
     orig_break_taken_min: Optional[int] = None
+    warnings: list[str] = []   # B3: Hinweise nach einer Korrektur (Ruhezeit, Tageshöchstwert)
     edited_at: Optional[UTCDateTime] = None
     edited_by: Optional[str] = None
 

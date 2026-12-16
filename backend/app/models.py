@@ -59,6 +59,7 @@ class User(Base):
     # (Monatslohn ÷ (Wochenstunden × 13/3)) für Zuschläge, Mindestlohn-Prüfung und Planung.
     monthly_salary: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     vacation_days: Mapped[int] = mapped_column(Integer, default=30)
+    arbeitsmedizin_datum: Mapped[Optional[date]] = mapped_column(Date, nullable=True)   # § 6 Abs. 3 ArbZG: Datum der letzten Untersuchung
     phone: Mapped[Optional[str]] = mapped_column(EncryptedText, nullable=True)          # verschlüsselt
     job_title: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     hire_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
@@ -281,6 +282,8 @@ class AuditLog(Base):
     detail: Mapped[str] = mapped_column(Text, default="")
     ip: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    prev_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)   # D3: Hash-Kette
+    hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
 
 
 class Setting(Base):

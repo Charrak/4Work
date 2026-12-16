@@ -64,15 +64,15 @@ def test_mail_status_and_test(world):
 
 def test_welcome_mail_without_smtp(world):
     admin, ids = world["admin"], world["ids"]
-    r = admin.post(f"/api/users/{ids['anna']}/willkommen", json={"start_password": "abc-123-XYZ", "pin": "4711"})
+    r = admin.post(f"/api/users/{ids['anna']}/willkommen", json={"start_password": "abc-123-XYZ", "pin": "471183"})
     assert r.status_code == 200 and r.json()["ok"] is False and "nicht eingerichtet" in r.json()["message"]
     from app.routers.users import welcome_text
     from app.db import SessionLocal
     from app.models import User
     with SessionLocal() as db:
         a, t = db.get(User, ids["anna"]), db.query(User).filter(User.email == "admin@test.de").one()
-        subj, text = welcome_text(db, t, a, "abc-123-XYZ", "4711")
-    assert "Willkommen" in subj and "abc-123-XYZ" in text and "4711" in text and "anna@test.de" in text
+        subj, text = welcome_text(db, t, a, "abc-123-XYZ", "471183")
+    assert "Willkommen" in subj and "abc-123-XYZ" in text and "471183" in text and "anna@test.de" in text
 
 
 def test_fragebogen_check_and_bring_list(world):
