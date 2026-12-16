@@ -59,7 +59,7 @@ def generate_recurring(db, tenant_id: int, now: Optional[datetime] = None) -> in
 
 
 def compute_stats(db, tenant_id: int, start: date, end: date, group_by: str,
-                  department_id: Optional[int] = None) -> dict:
+                  department_id: Optional[int] = None, visible=None) -> dict:
     """Statistik für Aufgaben, deren Bezugszeit (Fälligkeit, sonst Anlage) im Zeitraum [start, end] liegt (Ortsdatum)."""
     now = utcnow()
     lo = local_to_utc(start, "00:00")
@@ -69,6 +69,8 @@ def compute_stats(db, tenant_id: int, start: date, end: date, group_by: str,
     if department_id:
         q = q.where(Task.department_id == department_id)
     tasks = db.scalars(q).all()
+    if visible is not None:   # Firmenbezug: nur Aufgaben im Sichtbereich
+        tasks = [t for t in tasks if visible(t)]
     uids = {t.assignee_id for t in tasks} | {t.completed_by for t in tasks}
     names = {u.id: u.name for u in db.scalars(select(User).where(User.id.in_([i for i in uids if i]))).all()} if uids else {}
     depts = {d.id: d.name for d in db.scalars(select(Department).where(Department.tenant_id == tenant_id)).all()}

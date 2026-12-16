@@ -21,9 +21,10 @@ from ..models import Department, Task, TaskTemplate, User
 from ..schemas import (CompleteIn, ItemToggleIn, TaskIn, TaskItemOut, TaskOut, TaskTemplateIn,
                        TaskTemplateOut, TaskUpdate)
 from ..services.audit import audit
-from ..services.common import (changed, check_version, get_department_or_404, get_user_or_404,
+from ..services.common import (changed, check_version, get_department_or_404,
                                notify_users, permissions_for)
 from ..services.tasks import compute_stats, generate_recurring, items_json
+from ..services.firma import get_visible_user, task_filter
 from ..utils import csv_safe, to_local, utcnow
 
 router = APIRouter(prefix="/api/tasks", tags=["tasks"])
@@ -107,6 +108,9 @@ def _get(db: Session, user: User, perms: set[str], task_id: int) -> Task:
     t = db.get(Task, task_id)
     if not t or t.tenant_id != user.tenant_id or t.deleted_at or not _can_see(t, user, perms):
         raise HTTPException(404, "Aufgabe nicht gefunden")      # 404 statt 403: Existenz nicht verraten
+    ok = task_filter(db, user)
+    if ok is not None and not ok(t):
+        raise HTTPException(404, "Aufgabe nicht gefunden")
     return t
 
 
@@ -114,7 +118,7 @@ def _check_targets(db: Session, user: User, body: TaskIn) -> None:
     if body.department_id:
         get_department_or_404(db, user.tenant_id, body.department_id)
     if body.assignee_id:
-        get_user_or_404(db, user.tenant_id, body.assignee_id)
+        get_visible_user(db, user, body.assignee_id)
 
 
 @router.get("", response_model=list[TaskOut])
@@ -132,6 +136,7 @@ def list_tasks(status: Literal["open", "done", "all"] = "open", scope: Literal["
         q = q.where(Task.department_id == department_id)
     if assignee_id:
         q = q.where(Task.assignee_id == assignee_id)
+    ok = task_filter(db, user)
     if status == "open":
         q = q.where(Task.status == "open").order_by(Task.due_at.is_(None), Task.due_at, Task.priority.desc())
     elif status == "done":
@@ -139,7 +144,10 @@ def list_tasks(status: Literal["open", "done", "all"] = "open", scope: Literal["
              .order_by(Task.completed_at.desc())
     else:
         q = q.order_by(Task.id.desc())
-    return _outs(db, db.scalars(q.limit(500)).all(), user, perms)
+    found = db.scalars(q).all()
+    if ok is not None:
+        found = [t for t in found if ok(t)]
+    return _outs(db, found[:500], user, perms)
 
 
 @router.post("", response_model=TaskOut, status_code=201)
@@ -193,7 +201,7 @@ def _stats(start: date, end: date, group_by: str, department_id: Optional[int], 
     if group_by == "person":
         audit(db, user, "task.stats_people", f"{start}..{end}")
         db.commit()
-    return compute_stats(db, user.tenant_id, start, end, group_by, department_id)
+    return compute_stats(db, user.tenant_id, start, end, group_by, department_id, visible=task_filter(db, user))
 
 
 @router.get("/{task_id}", response_model=TaskOut)

@@ -14,6 +14,7 @@ from ..services.common import changed, permissions_for
 from ..services.limits import get_limit
 from ..utils import to_local
 from ..utils import UTCDateTime, utcnow
+from ..services.firma import ensure_visible, user_scope
 
 router = APIRouter(prefix="/api/time", tags=["time"])
 
@@ -220,12 +221,16 @@ def entries(start: UTCDateTime, end: UTCDateTime, user_id: Optional[int] = None,
     q = select(TimeEntry, User.name).join(User, User.id == TimeEntry.user_id).where(
         TimeEntry.tenant_id == user.tenant_id, TimeEntry.deleted_at.is_(None),
         TimeEntry.clock_in >= start, TimeEntry.clock_in < end)
+    scope = user_scope(db, user)
     if user_id and user_id != user.id:
         if not can_approve:
             raise HTTPException(403, "Keine Berechtigung")
+        ensure_visible(scope, user_id)
         q = q.where(TimeEntry.user_id == user_id)
     elif not (all and can_approve):
         q = q.where(TimeEntry.user_id == user.id)
+    elif scope is not None:
+        q = q.where(TimeEntry.user_id.in_(list(scope)))
     return [_out(e, n) for e, n in db.execute(q.order_by(TimeEntry.clock_in.desc()).limit(1000)).all()]
 
 
@@ -235,6 +240,7 @@ def edit_entry(entry_id: int, body: TimeEntryUpdate, request: Request,
     e = db.get(TimeEntry, entry_id)
     if not e or e.tenant_id != user.tenant_id or e.deleted_at:
         raise HTTPException(404, "Eintrag nicht gefunden")
+    ensure_visible(user_scope(db, user), e.user_id)
     if e.user_id == user.id:  # Vier-Augen-Prinzip: niemand ändert die eigenen Zeiten
         raise HTTPException(403, "Eigene Zeiten können nicht selbst geändert werden (Vier-Augen-Prinzip)")
     before = f"in={e.clock_in} out={e.clock_out} approved={e.approved} pause={e.break_taken_min}"
@@ -279,6 +285,7 @@ def delete_entry(entry_id: int, reason: str, request: Request,
     e = db.get(TimeEntry, entry_id)
     if not e or e.tenant_id != user.tenant_id or e.deleted_at:
         raise HTTPException(404, "Eintrag nicht gefunden")
+    ensure_visible(user_scope(db, user), e.user_id)
     if e.user_id == user.id:  # Vier-Augen-Prinzip
         raise HTTPException(403, "Eigene Zeiten können nicht selbst gelöscht werden (Vier-Augen-Prinzip)")
     reason = (reason or "").strip()

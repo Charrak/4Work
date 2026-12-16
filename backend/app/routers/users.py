@@ -21,6 +21,7 @@ from ..services.limits import get_limit
 from ..services.payroll import hourly_equivalent
 from ..services.common import (changed, check_version, get_department_or_404, get_user_or_404,
                                permissions_for)
+from ..services.firma import default_firma, get_visible_user, set_firma, user_scope, visible
 from ..utils import utcnow
 
 router = APIRouter(prefix="/api/users", tags=["users"])
@@ -101,10 +102,22 @@ def _salary_rate(salary, weekly_hours) -> Optional[float]:
     return hourly_equivalent(salary, weekly_hours)
 
 
+@router.get("/firmen")
+def list_firms(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Lohnfirmen für den Firmenumschalter (nur bei mehreren Firmen; sonst leer)."""
+    from ..services import datev
+    cfg = datev.load(db, user.tenant_id)
+    if len(cfg["firmen"]) < 2:
+        return []
+    return [{"key": f["key"], "name": f["name"] or f["key"]} for f in cfg["firmen"]]
+
+
 @router.get("", response_model=list[UserOut])
-def list_users(user: User = Depends(require("users.view")), db: Session = Depends(get_db)):
+def list_users(firma: Optional[str] = None, user: User = Depends(require("users.view")), db: Session = Depends(get_db)):
     rows = db.scalars(select(User).where(User.tenant_id == user.tenant_id, User.deleted_at.is_(None))
                       .order_by(User.name)).all()
+    scope = user_scope(db, user, firma)
+    rows = [u for u in rows if visible(scope, u.id)]
     if "users.manage" in permissions_for(db, user):
         return rows
     # Lohn- und Personendaten sehen nur Nutzer mit „users.manage“ (Datensparsamkeit)
@@ -140,6 +153,7 @@ def create_user(body: UserCreate, request: Request, user: User = Depends(require
     new.departments = _departments(db, user.tenant_id, body.department_ids)
     db.add(new)
     db.flush()
+    set_firma(db, user, new.id, body.firma or default_firma(db, user))
     if new.hourly_rate:
         db.add(WageHistory(tenant_id=user.tenant_id, user_id=new.id, hourly_rate=new.hourly_rate,
                            monthly_salary=salary, valid_from=body.rate_valid_from or date.today(), created_by=user.id))
@@ -152,7 +166,7 @@ def create_user(body: UserCreate, request: Request, user: User = Depends(require
 @router.patch("/{user_id}", response_model=UserOut)
 def update_user(user_id: int, body: UserUpdate, request: Request,
                 user: User = Depends(require("users.manage")), db: Session = Depends(get_db)):
-    target = get_user_or_404(db, user.tenant_id, user_id)
+    target = get_visible_user(db, user, user_id)
     _admin_only(user, target.role)
     _admin_only(user, body.role or target.role)
     check_version(target, body.version)
@@ -185,6 +199,8 @@ def update_user(user_id: int, body: UserUpdate, request: Request,
         target.departments = _departments(db, user.tenant_id, data.pop("department_ids") or [])
     if "supervisor_id" in data:
         data["supervisor_id"] = check_supervisor(db, user.tenant_id, target.id, data["supervisor_id"])
+    if "firma" in data:
+        set_firma(db, user, target.id, data.pop("firma"))
     pay_changed = ("hourly_rate" in data and data["hourly_rate"] != target.hourly_rate and data["hourly_rate"]) \
         or (salary_changed and salary != target.monthly_salary)
     if pay_changed and (data.get("hourly_rate") or target.hourly_rate):
@@ -217,7 +233,7 @@ def update_user(user_id: int, body: UserUpdate, request: Request,
 
 @router.get("/{user_id}/wages", response_model=list[WageOut])
 def wage_history(user_id: int, user: User = Depends(require("users.manage")), db: Session = Depends(get_db)):
-    get_user_or_404(db, user.tenant_id, user_id)
+    get_visible_user(db, user, user_id)
     return db.scalars(select(WageHistory).where(WageHistory.user_id == user_id)
                       .order_by(WageHistory.valid_from.desc(), WageHistory.id.desc())).all()
 
@@ -225,7 +241,7 @@ def wage_history(user_id: int, user: User = Depends(require("users.manage")), db
 @router.post("/{user_id}/lock", response_model=UserOut)
 def lock_user(user_id: int, request: Request, user: User = Depends(require("users.manage")),
               db: Session = Depends(get_db)):
-    target = get_user_or_404(db, user.tenant_id, user_id)
+    target = get_visible_user(db, user, user_id)
     _admin_only(user, target.role)
     if target.id == user.id:
         raise HTTPException(400, "Sie können sich nicht selbst sperren")
@@ -241,7 +257,7 @@ def lock_user(user_id: int, request: Request, user: User = Depends(require("user
 @router.post("/{user_id}/unlock", response_model=UserOut)
 def unlock_user(user_id: int, request: Request, user: User = Depends(require("users.manage")),
                 db: Session = Depends(get_db)):
-    target = get_user_or_404(db, user.tenant_id, user_id)
+    target = get_visible_user(db, user, user_id)
     _admin_only(user, target.role)
     target.is_active = True
     target.locked_until = None
@@ -254,7 +270,7 @@ def unlock_user(user_id: int, request: Request, user: User = Depends(require("us
 @router.post("/{user_id}/set-password")
 def set_password(user_id: int, body: SetPassword, request: Request,
                  user: User = Depends(require("users.manage")), db: Session = Depends(get_db)):
-    target = get_user_or_404(db, user.tenant_id, user_id)
+    target = get_visible_user(db, user, user_id)
     _admin_only(user, target.role)
     target.password_hash = hash_password(body.password)
     target.must_change_password = target.id != user.id   # fremdes Passwort gesetzt → beim nächsten Login ändern
@@ -269,7 +285,7 @@ def delete_user(user_id: int, request: Request, delete_documents: bool = False,
                 user: User = Depends(require("users.manage")), db: Session = Depends(get_db)):
     """DSGVO-Löschung: personenbezogene Daten werden anonymisiert. Schichten und Zeiteinträge
     bleiben ohne Personenbezug für Aufbewahrungspflichten erhalten."""
-    target = get_user_or_404(db, user.tenant_id, user_id)
+    target = get_visible_user(db, user, user_id)
     _admin_only(user, target.role)
     if target.id == user.id:
         raise HTTPException(400, "Sie können sich nicht selbst löschen")
@@ -334,7 +350,7 @@ def export_user(user_id: int, request: Request, user: User = Depends(get_current
     """DSGVO Art. 15/20: Auskunft und Datenexport (eigene Daten oder mit users.manage)."""
     if user_id != user.id and "users.manage" not in permissions_for(db, user):
         raise HTTPException(403, "Keine Berechtigung")
-    target = get_user_or_404(db, user.tenant_id, user_id)
+    target = get_visible_user(db, user, user_id)
     if user_id != user.id:
         _admin_only(user, target.role)
     iso = lambda d: d.isoformat() if d else None
@@ -457,7 +473,7 @@ class OverridesIn(BaseModel):
 @router.get("/{user_id}/rechte")
 def get_user_rights(user_id: int, user: User = Depends(require("roles.manage")), db: Session = Depends(get_db)):
     from ..models import UserPermission
-    target = get_user_or_404(db, user.tenant_id, user_id)
+    target = get_visible_user(db, user, user_id)
     role_perms = sorted(ALL_PERMISSIONS) if target.role == "admin" else sorted(db.scalars(select(RolePermission.permission).where(
         RolePermission.tenant_id == user.tenant_id, RolePermission.role == target.role)).all())
     ov = {p: a for p, a in db.execute(select(UserPermission.permission, UserPermission.allow).where(
@@ -470,7 +486,7 @@ def get_user_rights(user_id: int, user: User = Depends(require("roles.manage")),
 def set_user_rights(user_id: int, body: OverridesIn, request: Request, user: User = Depends(require("roles.manage")),
                     db: Session = Depends(get_db)):
     from ..models import UserPermission
-    target = get_user_or_404(db, user.tenant_id, user_id)
+    target = get_visible_user(db, user, user_id)
     if target.role == "admin":
         raise HTTPException(422, "Administratoren haben immer alle Rechte")
     unknown = set(body.overrides) - set(ALL_PERMISSIONS)
@@ -528,7 +544,7 @@ def send_welcome(user_id: int, body: WelcomeIn, request: Request, user: User = D
                  db: Session = Depends(get_db)):
     """Willkommens-E-Mail mit Zugangsdaten. Startpasswort/PIN kommen vom Assistenten (sie werden nicht gespeichert)."""
     from ..services.mailer import load_config, send_mail_detail
-    target = get_user_or_404(db, user.tenant_id, user_id)
+    target = get_visible_user(db, user, user_id)
     subject, text = welcome_text(db, user, target, body.start_password, body.pin, body.bring)
     ok, msg = send_mail_detail(target.email, subject, text, load_config(user.tenant_id))
     audit(db, user, "user.welcome_mail", f"user={target.id} {'gesendet' if ok else 'fehlgeschlagen'}", request)

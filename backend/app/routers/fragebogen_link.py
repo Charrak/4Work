@@ -20,9 +20,10 @@ from ..db import get_db
 from ..deps import require
 from ..models import FragebogenInvite, Setting, Tenant, User
 from ..ratelimit import sensitive_limiter
+from ..services.firma import get_visible_user
 from ..services import personalbogen
 from ..services.audit import audit
-from ..services.common import get_user_or_404, notify_users
+from ..services.common import notify_users
 from ..services.mailer import load_config, send_mail_detail
 from ..utils import utcnow
 from .personnel import _record, store_fragebogen
@@ -63,7 +64,7 @@ def create_invite(body: InviteIn, request: Request, user: User = Depends(require
         raise HTTPException(409, "Aus Datenschutzgründen geht der Fragebogen-Link nur über eine verschlüsselte Verbindung (HTTPS). "
                                  "Bitte zuerst die Domain mit HTTPS einrichten und APP_URL auf https://… setzen.")
     if body.user_id:
-        get_user_or_404(db, user.tenant_id, body.user_id)
+        get_visible_user(db, user, body.user_id)
     token = secrets.token_urlsafe(32)
     inv = FragebogenInvite(tenant_id=user.tenant_id, user_id=body.user_id, name=body.name.strip(), email=body.email.strip(),
                            token_hash=_hash(token), created_by=user.id, expires_at=utcnow() + VALID)
@@ -120,7 +121,7 @@ def take_over(inv_id: int, body: TakeIn, request: Request, user: User = Depends(
     i = _inv(db, user.tenant_id, inv_id)
     if i.status != "eingereicht":
         raise HTTPException(409, "Es liegen (noch) keine eingereichten Angaben vor")
-    t = get_user_or_404(db, user.tenant_id, body.user_id)
+    t = get_visible_user(db, user, body.user_id)
     sent = {k: v for k, v in (json.loads(i.data) if i.data else {}).items() if k not in personalbogen.EMPLOYER_ONLY}
     merged = {**_record(db, t), **sent}
     try:

@@ -13,6 +13,7 @@ from ..deps import get_current_user, require
 from ..models import Shift, TimeEntry, User
 from ..services.limits import get_limit
 from ..services.common import permissions_for
+from ..services.firma import get_visible_user, user_scope
 from ..services.payroll import RateTable, SalaryTable, entry_pay, salary_share
 from ..utils import UTCDateTime, csv_safe, to_local, utcnow
 
@@ -44,7 +45,7 @@ def effective_break(e, planned_break: Optional[int], gross_min: float, minor: bo
     return legal
 
 
-def compute_summary(db: Session, tenant_id: int, start, end) -> dict:
+def compute_summary(db: Session, tenant_id: int, start, end, scope=None) -> dict:
     now = utcnow()
     from ..services.autoplan import period_bounds
     from ..services.limits import minijob_limit_on
@@ -52,6 +53,8 @@ def compute_summary(db: Session, tenant_id: int, start, end) -> dict:
     minijob_default = minijob_limit_on(db, tenant_id, _end_day)
     users = db.scalars(select(User).where(User.tenant_id == tenant_id, User.deleted_at.is_(None))
                        .order_by(User.name)).all()
+    if scope is not None:   # Firmenbezug: nur Personen im Sichtbereich
+        users = [u for u in users if u.id in scope]
     by_id = {u.id: u for u in users}
     rows = {u.id: {"user_id": u.id, "name": u.name, "email": u.email, "planned_hours": 0.0,
                    "planned_elapsed_hours": 0.0, "worked_hours": 0.0, "approved_hours": 0.0,
@@ -197,7 +200,7 @@ def compute_summary(db: Session, tenant_id: int, start, end) -> dict:
     return {"start": start.isoformat() + "Z", "end": end.isoformat() + "Z", "rows": lst, "totals": totals}
 
 
-def legal_hints(db: Session, tenant_id: int, start, end, money: bool) -> list[dict]:
+def legal_hints(db: Session, tenant_id: int, start, end, money: bool, scope=None) -> list[dict]:
     """Gesetzliche Hinweise zum Zeitraum: Mindestlohn (§ 1 MiLoG, auch künftige Erhöhung), Arbeit auf Abruf
     (§ 12 TzBfG) und Aufzeichnungspflicht für Minijobs (§ 17 MiLoG: spätestens 7 Tage nach dem Arbeitstag)."""
     from ..services.limits import legal_on, minimum_wage_on, next_legal_change
@@ -205,7 +208,8 @@ def legal_hints(db: Session, tenant_id: int, start, end, money: bool) -> list[di
     today = to_local(utcnow()).date()
     end_day = (to_local(end) - timedelta(seconds=1)).date()
     users = [u for u in db.scalars(select(User).where(User.tenant_id == tenant_id, User.deleted_at.is_(None),
-                                                      User.is_active.is_(True)).order_by(User.name)).all()]
+                                                      User.is_active.is_(True)).order_by(User.name)).all()
+             if scope is None or u.id in scope]
     rates = RateTable(db, tenant_id, {u.id: u.hourly_rate for u in users})
     fmt = lambda x: f"{x:.2f}".replace(".", ",")  # noqa: E731
     # Mindestlohn im Zeitraum
@@ -273,12 +277,13 @@ def _validate(start, end):
 
 
 @router.get("/summary")
-def summary(start: UTCDateTime, end: UTCDateTime, user: User = Depends(require("reports.view")),
-            db: Session = Depends(get_db)):
+def summary(start: UTCDateTime, end: UTCDateTime, firma: Optional[str] = None,
+            user: User = Depends(require("reports.view")), db: Session = Depends(get_db)):
     _validate(start, end)
-    data = compute_summary(db, user.tenant_id, start, end)
+    scope = user_scope(db, user, firma)
+    data = compute_summary(db, user.tenant_id, start, end, scope)
     data["wages_visible"] = _wages_visible(db, user)
-    data["hinweise"] = legal_hints(db, user.tenant_id, start, end, data["wages_visible"])
+    data["hinweise"] = legal_hints(db, user.tenant_id, start, end, data["wages_visible"], scope)
     if not data["wages_visible"]:
         for r in [*data["rows"], data["totals"]]:
             for k in MONEY_KEYS:
@@ -293,7 +298,7 @@ def payroll_csv(start: UTCDateTime, end: UTCDateTime, firma: Optional[str] = Non
     """Lohnvorbereitung: Stunden pro Person als CSV (Excel/DATEV-Import vorbereitbar); mit Lohnfirma."""
     _validate(start, end)
     from ..services import datev as _dv
-    data = compute_summary(db, user.tenant_id, start, end)
+    data = compute_summary(db, user.tenant_id, start, end, user_scope(db, user))
     dcfg = _dv.load(db, user.tenant_id)
     multi = len(dcfg["firmen"]) > 1
     fname = {f["key"]: f["name"] for f in dcfg["firmen"]}
@@ -349,14 +354,16 @@ def _datev_data(db: Session, user: User, start, end, monat: Optional[str], ids: 
     cfg = datev.load(db, user.tenant_id)
     firma = datev.get_firma(cfg, firma_key)
     multi = len(cfg["firmen"]) > 1
-    data = compute_summary(db, user.tenant_id, start, end)
+    scope = user_scope(db, user)   # Firmenfilter des Exports greift in datev.build (ohne Firmenfilter bleibt „ohne Firma“ sichtbar)
+    data = compute_summary(db, user.tenant_id, start, end, scope)
     if ids:
         try:
             want = {int(x) for x in ids.split(",") if x.strip()}
         except ValueError:
             raise HTTPException(422, "ids: Liste von Zahlen")
         data["rows"] = [r for r in data["rows"] if r["user_id"] in want]
-    users = {u.id: u for u in db.scalars(select(User).where(User.tenant_id == user.tenant_id)).all()}
+    users = {u.id: u for u in db.scalars(select(User).where(User.tenant_id == user.tenant_id)).all()
+             if scope is None or u.id in scope}
     health = "health.view" in permissions_for(db, user)
     urlaub = datev.absence_days(db, user.tenant_id, users, d0, d1, "vacation")
     krank = datev.absence_days(db, user.tenant_id, users, d0, d1, "sick") if health else None
@@ -388,8 +395,12 @@ def _datev_data(db: Session, user: User, start, end, monat: Optional[str], ids: 
 @router.get("/datev/config")
 def datev_config(user: User = Depends(require("reports.view")), db: Session = Depends(get_db)):
     cfg = datev.load(db, user.tenant_id)
-    people = db.scalars(select(User).where(User.tenant_id == user.tenant_id, User.deleted_at.is_(None))
-                        .order_by(User.name)).all()
+    scope = user_scope(db, user)
+    people = [u for u in db.scalars(select(User).where(User.tenant_id == user.tenant_id, User.deleted_at.is_(None))
+                                    .order_by(User.name)).all() if scope is None or u.id in scope]
+    if scope is not None:   # Lohnnummern und Firmenzuordnung nur für den Sichtbereich
+        cfg = {**cfg, "pnr": {k: v for k, v in cfg["pnr"].items() if int(k) in scope},
+               "firma_of": {k: v for k, v in cfg["firma_of"].items() if int(k) in scope}}
     perms = permissions_for(db, user)
     return {**cfg,
             "people": [{"user_id": u.id, "name": u.name, "pnr": cfg["pnr"].get(str(u.id), ""),
@@ -468,9 +479,7 @@ def behoerde_csv(user_id: int, start: UTCDateTime, end: UTCDateTime,
                  user: User = Depends(require("reports.view")), db: Session = Depends(get_db)):
     """F2: Arbeitszeitnachweis je Person für Aufsichtsbehörden (§ 17 Abs. 4 ArbZG): Einzeleinträge mit Hinweisen."""
     _validate(start, end)
-    target = db.get(User, user_id)
-    if not target or target.tenant_id != user.tenant_id or target.deleted_at:
-        raise HTTPException(404, "Person nicht gefunden")
+    target = get_visible_user(db, user, user_id)
     minor = bool(target.is_minor)
     min_rest = 12 if minor else 11
     max_day = 8.0 if minor else get_limit(db, user.tenant_id, "max_daily_hours")

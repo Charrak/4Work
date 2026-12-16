@@ -10,6 +10,7 @@ from ..models import Message, PushSubscription, User
 from ..schemas import MessageIn, MessageOut, PushSubscribeIn
 from ..config import settings
 from ..services.common import changed
+from ..services.firma import user_scope
 from ..hub import hub
 
 router = APIRouter(prefix="/api", tags=["messages"])
@@ -19,9 +20,12 @@ router = APIRouter(prefix="/api", tags=["messages"])
 def list_messages(after_id: int = 0, limit: int = 100, user: User = Depends(require("chat.use")),
                   db: Session = Depends(get_db)):
     limit = max(1, min(limit, 200))
-    rows = db.execute(select(Message, User.name).join(User, User.id == Message.user_id).where(
+    q = select(Message, User.name).join(User, User.id == Message.user_id).where(
         Message.tenant_id == user.tenant_id, Message.id > after_id)
-        .order_by(Message.id.desc()).limit(limit)).all()
+    scope = user_scope(db, user)
+    if scope is not None:   # Firmen-Chat: nur Nachrichten von Personen der eigenen Firma
+        q = q.where(Message.user_id.in_(list(scope)))
+    rows = db.execute(q.order_by(Message.id.desc()).limit(limit)).all()
     return [MessageOut(id=m.id, user_id=m.user_id, user_name=n, text=m.text, created_at=m.created_at)
             for m, n in reversed(rows)]
 

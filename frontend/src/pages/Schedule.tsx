@@ -2,7 +2,7 @@ import { count, nameList, usePrintInfo } from "../printinfo";
 import { useEffect, useMemo, useState, type MouseEvent as RMouseEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError, del, get, patch, post } from "../api";
-import { useAuth, useToast } from "../context";
+import { useAuth, useToast, withFirma } from "../context";
 import { useLoad } from "../hooks";
 import { useLive } from "../live";
 import { addDays, fmtDate, fmtDay, fmtTime, startOfWeek, ymd } from "../dates";
@@ -155,7 +155,7 @@ function MiniMonth({ selected, view, onPick }: { selected: Date; view: "week" | 
 }
 
 export default function Schedule() {
-  const { me, can } = useAuth();
+  const { me, can, firma } = useAuth();
   const toast = useToast();
   const manage = can("shifts.manage");
   const narrow = typeof window !== "undefined" && window.innerWidth < 800;
@@ -184,9 +184,9 @@ export default function Schedule() {
   const end = addDays(start, days.length);
 
   const depts = useLoad(() => get<Dept[]>("/departments"), []);
-  const users = useLoad(() => (can("users.view") ? get<User[]>("/users") : Promise.resolve([] as User[])), []);
+  const users = useLoad(() => (can("users.view") ? get<User[]>(withFirma("/users", firma)) : Promise.resolve([] as User[])), [firma]);
   const range = `start=${encodeURIComponent(start.toISOString())}&end=${encodeURIComponent(end.toISOString())}${dept ? `&department_id=${dept}` : ""}`;
-  const shifts = useLoad(() => get<Shift[]>(`/shifts?${range}`), [range]);
+  const shifts = useLoad(() => get<Shift[]>(withFirma(`/shifts?${range}`, firma)), [range, firma]);
   useLive(["shifts.changed"], shifts.reload);
   const absRange = `start=${ymd(start)}&end=${ymd(addDays(end, -1))}`;
   const abs = useLoad(() => (can("shifts.view") ? get<Absence[]>(`/leave/absences?${absRange}`) : Promise.resolve([] as Absence[])), [absRange]);

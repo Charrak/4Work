@@ -129,7 +129,7 @@ def _budget(p: Person, ps: date, pe: date, pct: float, rt: RateTable, mj_default
     return {"soll": soll, "credit": credit, "ziel": ziel, "cap": cap, "target": target, "minijob_h": mj_h}
 
 
-def run(db, tenant_id: int, body, dry_run: bool) -> dict:
+def run(db, tenant_id: int, body, dry_run: bool, scope=None) -> dict:
     """Plant (oder zeigt nur) den Vorschlag. Bei dry_run wird alles zurückgerollt."""
     start_day = int(get_limit(db, tenant_id, "period_start_day"))
     casual_day = start_day_for(db, tenant_id, casual=True)   # Aushilfen: ggf. eigener Rhythmus (z. B. 16.–15.)
@@ -144,7 +144,8 @@ def run(db, tenant_id: int, body, dry_run: bool) -> dict:
 
     users = [u for u in db.scalars(select(User).where(
         User.tenant_id == tenant_id, User.deleted_at.is_(None), User.is_active.is_(True))).all()
-        if body.department_id in u.department_ids and (not body.user_ids or u.id in body.user_ids)]
+        if body.department_id in u.department_ids and (not body.user_ids or u.id in body.user_ids)
+        and (scope is None or u.id in scope)]
     users.sort(key=lambda u: u.id)
     uids = [u.id for u in users]
     avail: dict[int, list[Availability]] = {i: [] for i in uids}
@@ -337,7 +338,8 @@ def run(db, tenant_id: int, body, dry_run: bool) -> dict:
     return result
 
 
-def hours_overview(db, tenant_id: int, department_id: Optional[int], day: date, overtime_pct: float = 0.0) -> dict:
+def hours_overview(db, tenant_id: int, department_id: Optional[int], day: date, overtime_pct: float = 0.0,
+                   scope=None) -> dict:
     """Stundenübersicht (Soll/Ziel/Max/geplant/Rest) für den Abrechnungszeitraum, in dem `day` liegt."""
     start_day = int(get_limit(db, tenant_id, "period_start_day"))
     casual_day = start_day_for(db, tenant_id, casual=True)
@@ -347,7 +349,7 @@ def hours_overview(db, tenant_id: int, department_id: Optional[int], day: date, 
     mj_default = lambda d, personal=None: minijob_limit_on(db, tenant_id, d, personal)  # noqa: E731
     users = [u for u in db.scalars(select(User).where(
         User.tenant_id == tenant_id, User.deleted_at.is_(None), User.is_active.is_(True)).order_by(User.name)).all()
-        if department_id is None or department_id in u.department_ids]
+        if (department_id is None or department_id in u.department_ids) and (scope is None or u.id in scope)]
     uids = [u.id for u in users]
     people = {u.id: Person(u, []) for u in users}
     for lv in db.scalars(select(LeaveRequest).where(

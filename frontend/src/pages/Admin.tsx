@@ -3,7 +3,7 @@ import { resetStartDays } from "../period";
 import { Link } from "react-router-dom";
 import { ApiError, del, get, patch, post, put, uploadFile } from "../api";
 import { refreshLogo, useLogo } from "../branding";
-import { useAuth, useToast } from "../context";
+import { useAuth, useToast, withFirma } from "../context";
 import { useLoad } from "../hooks";
 import { fmtDate, fmtDateTime } from "../dates";
 import { ROLE_LABEL, WEEKDAYS, type Wage, type BackupInfo, type Dept, type Role, type ShiftTemplate, type SystemInfo, type User } from "../types";
@@ -61,14 +61,14 @@ export default function Admin() {
 // ---------- Mitarbeiter ----------
 function Users() {
   const toast = useToast();
-  const users = useLoad(() => get<User[]>("/users"), []);
+  const { can, firma } = useAuth();
+  const users = useLoad(() => get<User[]>(withFirma("/users", firma)), [firma]);
   const depts = useLoad(() => get<Dept[]>("/departments"), []);
   const prefs = useLoad(() => get<Record<string, string>>("/admin/settings").catch(() => ({} as Record<string, string>)), []);
   const [edit, setEdit] = useState<User | "new" | null>(null);
   const [wizard, setWizard] = useState(false);
   const [rights, setRights] = useState<User | null>(null);
   const [band, setBand] = useState<User | null>(null);
-  const { can } = useAuth();
   const act = async (fn: () => Promise<unknown>, msg: string) => {
     try { await fn(); toast(msg); users.reload(); } catch (e) { toast((e as Error).message, "error"); }
   };

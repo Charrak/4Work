@@ -1,7 +1,7 @@
 import { count, nameList, usePrintInfo } from "../printinfo";
 import { Fragment, useMemo, useState } from "react";
 import { get } from "../api";
-import { useAuth } from "../context";
+import { useAuth, withFirma } from "../context";
 import { useLoad } from "../hooks";
 import { useLogo } from "../branding";
 import { billingPeriod, fmtPeriod, isCasualPeriod, Period, PeriodPicker, periodQuery, rhythmLabel, useBillingPeriod, useStartDays } from "../period";
@@ -48,7 +48,7 @@ type SumKey = (typeof SUM_KEYS)[number];
 
 export default function Reports() {
   const logo = useLogo();
-  const { can } = useAuth();
+  const { can, firma: authFirma } = useAuth();
   const days = useStartDays();
   const ownCasual = days.start_day_casual !== days.start_day;
   const [period, setPeriodRaw] = useBillingPeriod("general");
@@ -74,8 +74,8 @@ export default function Reports() {
   const firmaOf = (uid: number) => (firmen.length === 1 ? firmen[0].key : dcfg.data?.firma_of[String(uid)] ?? "");
   const detailAllowed = can("time.approve");
   const { q, valid } = periodQuery(period);
-  const rep = useLoad(() => (valid ? get<Report>(`/reports/summary?${q}`) : Promise.resolve(null)), [q]);
-  const users = useLoad(() => (can("users.view") ? get<User[]>("/users") : Promise.resolve([] as User[])), []);
+  const rep = useLoad(() => (valid ? get<Report>(withFirma(`/reports/summary?${q}`, authFirma)) : Promise.resolve(null)), [q, authFirma]);
+  const users = useLoad(() => (can("users.view") ? get<User[]>(withFirma("/users", authFirma)) : Promise.resolve([] as User[])), [authFirma]);
   const depts = useLoad(() => get<Dept[]>("/departments"), []);
   const wantDetail = detailAllowed && (showDetail || openIds.size > 0);
   const tooLong = valid && (new Date(period.to).getTime() - new Date(period.from).getTime()) / 86400000 > 92;

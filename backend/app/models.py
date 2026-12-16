@@ -321,6 +321,7 @@ class Document(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
     user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)  # None = Firmendokument
+    firma: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)   # Firmendokument einer Lohnfirma; leer = alle
     category: Mapped[str] = mapped_column(String(20), default="sonstiges")
     title: Mapped[str] = mapped_column(String(200))
     filename: Mapped[str] = mapped_column(String(255))

@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..deps import require
 from ..models import User
+from ..services.firma import user_scope
 from ..schemas import AutoplanIn
 from ..services import autoplan as svc
 from ..services.audit import audit
@@ -23,7 +24,7 @@ def autoplan(body: AutoplanIn, request: Request, user: User = Depends(require("s
     tenant_id = user.tenant_id
     get_department_or_404(db, tenant_id, body.department_id)
     body.__dict__["actor_id"] = user.id
-    result = svc.run(db, tenant_id, body, dry_run=not body.apply)
+    result = svc.run(db, tenant_id, body, dry_run=not body.apply, scope=user_scope(db, user))
     if body.apply:
         c = result["counts"]
         audit(db, user, "autoplan.apply",
@@ -49,4 +50,4 @@ def hours(day: Optional[date] = None, department_id: Optional[int] = None, overt
     if department_id:
         get_department_or_404(db, user.tenant_id, department_id)
     return svc.hours_overview(db, user.tenant_id, department_id, day or to_local(utcnow()).date(),
-                              max(0.0, min(25.0, overtime_pct)))
+                              max(0.0, min(25.0, overtime_pct)), scope=user_scope(db, user))

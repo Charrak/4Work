@@ -13,8 +13,9 @@ from ..schemas import (ClaimDecision, ClaimOut, CopyWeekIn, PublishIn, ShiftCrea
 from ..services.audit import audit
 from ..services.rules import shift_warnings
 from ..services.common import (changed, check_assignable, check_version, get_department_or_404,
-                               get_user_or_404, has_leave, has_overlap, notify_users, permissions_for)
+                               has_leave, has_overlap, notify_users, permissions_for)
 from ..utils import UTCDateTime, local_tz, to_local, utcnow
+from ..services.firma import ensure_visible, get_visible_user, shifts_query, user_scope
 
 router = APIRouter(prefix="/api/shifts", tags=["shifts"])
 
@@ -26,8 +27,20 @@ def _shift_or_404(db: Session, tenant_id: int, shift_id: int) -> Shift:
     return s
 
 
-def _active_user(db: Session, tenant_id: int, user_id: int) -> User:
-    u = get_user_or_404(db, tenant_id, user_id)
+def _shift_for(db: Session, user: User, shift_id: int) -> Shift:
+    """Schicht, die der Akteur sehen darf: eingeteilt an eine Person seiner Firma oder offen in einer Abteilung der Firma."""
+    s = _shift_or_404(db, user.tenant_id, shift_id)
+    scope = user_scope(db, user)
+    if scope is not None:
+        if s.user_id is not None:
+            ensure_visible(scope, s.user_id)
+        elif not db.scalar(shifts_query(select(Shift.id).where(Shift.id == s.id), scope, db, user.tenant_id)):
+            raise HTTPException(404, "Schicht nicht gefunden")
+    return s
+
+
+def _active_user(db: Session, actor: User, user_id: int) -> User:
+    u = get_visible_user(db, actor, user_id)
     if not u.is_active:
         raise HTTPException(422, "Dieser Mitarbeiter ist deaktiviert")
     return u
@@ -72,6 +85,7 @@ def _outs(db: Session, tenant_id: int, shifts: list[Shift], manage: bool) -> lis
 
 @router.get("", response_model=list[ShiftOut])
 def list_shifts(start: UTCDateTime, end: UTCDateTime, department_id: Optional[int] = None,
+                firma: Optional[str] = None,
                 user: User = Depends(require("shifts.view")), db: Session = Depends(get_db)):
     if end <= start or (end - start) > timedelta(days=93):
         raise HTTPException(422, "Zeitraum ungültig (maximal 93 Tage)")
@@ -83,6 +97,7 @@ def list_shifts(start: UTCDateTime, end: UTCDateTime, department_id: Optional[in
     if not manage:
         q = q.where(Shift.published.is_(True),
                     or_(Shift.user_id == user.id, Shift.department_id.in_(user.department_ids or [0])))
+    q = shifts_query(q, user_scope(db, user, firma), db, user.tenant_id)
     shifts = db.scalars(q.order_by(Shift.start, Shift.id)).all()
     return _outs(db, user.tenant_id, list(shifts), manage)
 
@@ -92,7 +107,7 @@ def create_shift(body: ShiftCreate, request: Request, user: User = Depends(requi
                  db: Session = Depends(get_db)):
     get_department_or_404(db, user.tenant_id, body.department_id)
     if body.user_id:
-        _active_user(db, user.tenant_id, body.user_id)
+        _active_user(db, user, body.user_id)
         check_assignable(db, user.tenant_id, body.user_id, body.start, body.end)
         _warn(db, user, body.user_id, body.start, body.end, body.ignore_warnings, None, body.break_minutes, body.break_start)
     from ..services import abruf
@@ -116,7 +131,7 @@ def create_shift(body: ShiftCreate, request: Request, user: User = Depends(requi
 @router.patch("/{shift_id}", response_model=ShiftOut)
 def update_shift(shift_id: int, body: ShiftUpdate, request: Request,
                  user: User = Depends(require("shifts.manage")), db: Session = Depends(get_db)):
-    s = _shift_or_404(db, user.tenant_id, shift_id)
+    s = _shift_for(db, user, shift_id)
     check_version(s, body.version)
     data = body.model_dump(exclude_unset=True)
     data.pop("version")
@@ -144,7 +159,7 @@ def update_shift(shift_id: int, body: ShiftUpdate, request: Request,
         raise HTTPException(422, str(e))
     old_user, new_user = s.user_id, data.get("user_id", s.user_id)
     if new_user:
-        _active_user(db, user.tenant_id, new_user)
+        _active_user(db, user, new_user)
         if (new_user != old_user or new_start != s.start or new_end != s.end
                 or new_bm != s.break_minutes or new_bs != s.break_start):
             check_assignable(db, user.tenant_id, new_user, new_start, new_end, exclude_id=s.id)
@@ -176,7 +191,7 @@ def update_shift(shift_id: int, body: ShiftUpdate, request: Request,
 @router.delete("/{shift_id}", status_code=204)
 def delete_shift(shift_id: int, request: Request, user: User = Depends(require("shifts.manage")),
                  db: Session = Depends(get_db)):
-    s = _shift_or_404(db, user.tenant_id, shift_id)
+    s = _shift_for(db, user, shift_id)
     s.deleted_at = utcnow()
     for sw in db.scalars(select(SwapRequest).where(SwapRequest.shift_id == s.id,
                                                    SwapRequest.status.in_(("open", "accepted")))).all():
@@ -199,6 +214,7 @@ def publish(body: PublishIn, request: Request, user: User = Depends(require("shi
                             Shift.published.is_(False), Shift.start >= body.start, Shift.start < body.end)
     if body.department_id:
         q = q.where(Shift.department_id == body.department_id)
+    q = shifts_query(q, user_scope(db, user), db, user.tenant_id)
     shifts = db.scalars(q).all()
     for s in shifts:
         s.published = True
@@ -232,6 +248,7 @@ def copy_week(body: CopyWeekIn, request: Request, user: User = Depends(require("
                             Shift.start >= src_start, Shift.start < src_end)
     if body.department_id:
         q = q.where(Shift.department_id == body.department_id)
+    q = shifts_query(q, user_scope(db, user), db, user.tenant_id)
     created, open_due_to_conflict = 0, 0
     for s in db.scalars(q).all():
         new_start, new_end = shift_days(s.start, days), shift_days(s.end, days)
@@ -259,7 +276,7 @@ def copy_week(body: CopyWeekIn, request: Request, user: User = Depends(require("
 @router.post("/{shift_id}/claim")
 def claim_shift(shift_id: int, request: Request, user: User = Depends(require("swap.request")),
                 db: Session = Depends(get_db)):
-    s = _shift_or_404(db, user.tenant_id, shift_id)
+    s = _shift_for(db, user, shift_id)
     if s.user_id is not None or not s.published:
         raise HTTPException(409, "Diese Schicht ist nicht offen")
     if s.department_id not in user.department_ids:
@@ -284,7 +301,7 @@ def claim_shift(shift_id: int, request: Request, user: User = Depends(require("s
 
 @router.get("/{shift_id}/claims", response_model=list[ClaimOut])
 def list_claims(shift_id: int, user: User = Depends(require("shifts.manage")), db: Session = Depends(get_db)):
-    s = _shift_or_404(db, user.tenant_id, shift_id)
+    s = _shift_for(db, user, shift_id)
     rows = db.execute(select(ShiftClaim, User.name).join(User, User.id == ShiftClaim.user_id)
                       .where(ShiftClaim.shift_id == s.id).order_by(ShiftClaim.id)).all()
     return [ClaimOut(id=c.id, shift_id=c.shift_id, user_id=c.user_id, user_name=n, status=c.status)
@@ -299,7 +316,8 @@ def decide_claim(claim_id: int, body: ClaimDecision, request: Request,
         raise HTTPException(404, "Anfrage nicht gefunden")
     if c.status != "pending":
         raise HTTPException(409, "Die Anfrage wurde bereits entschieden")
-    s = _shift_or_404(db, user.tenant_id, c.shift_id)
+    s = _shift_for(db, user, c.shift_id)
+    ensure_visible(user_scope(db, user), c.user_id)
     if body.approve:
         if s.user_id is not None:
             raise HTTPException(409, "Die Schicht ist bereits besetzt")

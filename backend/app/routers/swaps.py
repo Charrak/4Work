@@ -7,8 +7,8 @@ from ..deps import require
 from ..models import Shift, SwapRequest, User
 from ..schemas import SwapCreate, SwapDecision, SwapOut
 from ..services.audit import audit
-from ..services.common import (changed, check_assignable, get_user_or_404, notify_users,
-                               permissions_for)
+from ..services.common import (changed, check_assignable, notify_users, permissions_for)
+from ..services.firma import ensure_visible, get_visible_user, user_scope, visible
 from ..utils import to_local, utcnow
 
 router = APIRouter(prefix="/api/swaps", tags=["swaps"])
@@ -45,7 +45,7 @@ def create_swap(body: SwapCreate, request: Request, user: User = Depends(require
                                               SwapRequest.status.in_(("open", "accepted")))):
         raise HTTPException(409, "Für diese Schicht läuft bereits eine Tauschanfrage")
     if body.to_user_id is not None:
-        target = get_user_or_404(db, user.tenant_id, body.to_user_id)
+        target = get_visible_user(db, user, body.to_user_id)
         if target.id == user.id or not target.is_active or shift.department_id not in target.department_ids:
             raise HTTPException(422, "Diese Person kann die Schicht nicht übernehmen")
     sw = SwapRequest(tenant_id=user.tenant_id, shift_id=shift.id, from_user_id=user.id,
@@ -69,6 +69,7 @@ def create_swap(body: SwapCreate, request: Request, user: User = Depends(require
 @router.get("", response_model=list[SwapOut])
 def list_swaps(user: User = Depends(require("shifts.view")), db: Session = Depends(get_db)):
     manage = "shifts.manage" in permissions_for(db, user)
+    scope = user_scope(db, user)
     q = select(SwapRequest).where(SwapRequest.tenant_id == user.tenant_id)
     if manage:
         q = q.where(or_(SwapRequest.status.in_(("open", "accepted")),
@@ -82,15 +83,21 @@ def list_swaps(user: User = Depends(require("shifts.view")), db: Session = Depen
         mine = user.id in (sw.from_user_id, sw.to_user_id)
         open_for_me = (sw.status == "open" and sw.to_user_id is None
                        and shift.department_id in user.department_ids)
-        if manage or mine or open_for_me:
+        if (manage or mine or open_for_me) and visible(scope, sw.from_user_id):
             result.append(_out(db, sw))
     return result
+
+
+def _swap_for(db: Session, user: User, swap_id: int) -> SwapRequest:
+    sw = _swap_or_404(db, user.tenant_id, swap_id)
+    ensure_visible(user_scope(db, user), sw.from_user_id)
+    return sw
 
 
 @router.post("/{swap_id}/accept", response_model=SwapOut)
 def accept_swap(swap_id: int, request: Request, user: User = Depends(require("swap.request")),
                 db: Session = Depends(get_db)):
-    sw = _swap_or_404(db, user.tenant_id, swap_id)
+    sw = _swap_for(db, user, swap_id)
     shift = db.get(Shift, sw.shift_id)
     if sw.status != "open":
         raise HTTPException(409, "Diese Anfrage ist nicht mehr offen")
@@ -114,7 +121,7 @@ def accept_swap(swap_id: int, request: Request, user: User = Depends(require("sw
 @router.post("/{swap_id}/decide", response_model=SwapOut)
 def decide_swap(swap_id: int, body: SwapDecision, request: Request,
                 user: User = Depends(require("shifts.manage")), db: Session = Depends(get_db)):
-    sw = _swap_or_404(db, user.tenant_id, swap_id)
+    sw = _swap_for(db, user, swap_id)
     if sw.status != "accepted":
         raise HTTPException(409, "Nur angenommene Tauschanfragen können freigegeben werden")
     shift = db.get(Shift, sw.shift_id)
@@ -141,7 +148,7 @@ def decide_swap(swap_id: int, body: SwapDecision, request: Request,
 @router.post("/{swap_id}/cancel", response_model=SwapOut)
 def cancel_swap(swap_id: int, request: Request, user: User = Depends(require("swap.request")),
                 db: Session = Depends(get_db)):
-    sw = _swap_or_404(db, user.tenant_id, swap_id)
+    sw = _swap_for(db, user, swap_id)
     if sw.from_user_id != user.id:
         raise HTTPException(403, "Nur die anfragende Person kann stornieren")
     if sw.status not in ("open", "accepted"):

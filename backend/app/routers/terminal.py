@@ -18,8 +18,9 @@ from ..db import get_db
 from ..deps import require
 from ..models import NfcTag, Tenant, Terminal, User
 from ..schemas import ClockIn
+from ..services.firma import get_visible_user
 from ..services.audit import audit
-from ..services.common import changed, get_user_or_404, permissions_for
+from ..services.common import changed, permissions_for
 from ..deps import get_current_user
 from ..security import hash_password, verify_password
 from ..utils import to_local, utcnow
@@ -88,14 +89,14 @@ def _tag_out(t: NfcTag) -> dict:
 
 @router.get("/users/{user_id}/nfc")
 def list_tags(user_id: int, user: User = Depends(require("users.manage")), db: Session = Depends(get_db)):
-    get_user_or_404(db, user.tenant_id, user_id)
+    get_visible_user(db, user, user_id)
     return [_tag_out(t) for t in db.scalars(select(NfcTag).where(NfcTag.user_id == user_id).order_by(NfcTag.id)).all()]
 
 
 @router.post("/users/{user_id}/nfc", status_code=201)
 def add_tag(user_id: int, body: TagIn, request: Request, user: User = Depends(require("users.manage")),
             db: Session = Depends(get_db)):
-    target = get_user_or_404(db, user.tenant_id, user_id)
+    target = get_visible_user(db, user, user_id)
     h = uid_hash(user.tenant_id, body.uid)
     other = db.scalar(select(NfcTag).where(NfcTag.tenant_id == user.tenant_id,
                                            NfcTag.uid_hash.in_(uid_hashes(user.tenant_id, body.uid))).limit(1))
@@ -336,7 +337,7 @@ class AdminPinIn(BaseModel):
 @router.put("/users/{user_id}/terminal-pin")
 def set_user_pin(user_id: int, body: AdminPinIn, request: Request, user: User = Depends(require("users.manage")),
                  db: Session = Depends(get_db)):
-    target = get_user_or_404(db, user.tenant_id, user_id)
+    target = get_visible_user(db, user, user_id)
     target.terminal_pin_hash = hash_password(_check_pin(body.pin)) if body.pin else None
     target.terminal_pin_fails, target.terminal_pin_locked_until = 0, None
     audit(db, user, "user.terminal_pin", f"user={target.id} {'gesetzt' if body.pin else 'entfernt'}", request)

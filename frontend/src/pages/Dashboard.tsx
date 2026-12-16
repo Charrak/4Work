@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { get, post } from "../api";
-import { useAuth, useToast } from "../context";
+import { useAuth, useToast, withFirma } from "../context";
 import { useLoad } from "../hooks";
 import { useLive } from "../live";
 import { addDays, fmtDate, fmtTime, hm } from "../dates";
@@ -17,16 +17,16 @@ function greeting(d: Date): string {
 }
 
 export default function Dashboard() {
-  const { me, can } = useAuth();
+  const { me, can, firma } = useAuth();
   const now = new Date();
   const range = `start=${encodeURIComponent(now.toISOString())}&end=${encodeURIComponent(addDays(now, 14).toISOString())}`;
-  const shifts = useLoad(() => (can("shifts.view") ? get<Shift[]>(`/shifts?${range}`) : Promise.resolve([] as Shift[])), []);
+  const shifts = useLoad(() => (can("shifts.view") ? get<Shift[]>(withFirma(`/shifts?${range}`, firma)) : Promise.resolve([] as Shift[])), [firma]);
   const swaps = useLoad(() => (can("shifts.view") ? get<Swap[]>("/swaps") : Promise.resolve([] as Swap[])), []);
   const leave = useLoad(() => (can("leave.approve") ? get<Leave[]>("/leave?all=true&status=pending") : Promise.resolve([] as Leave[])), []);
   const bq = periodQuery(billingPeriod(0)).q;
   const approver = can("time.approve");
   const tEntries = useLoad(() => (approver ? get<TimeEntry[]>(`/time/entries?${bq}&all=true`) : Promise.resolve([] as TimeEntry[])), []);
-  const tShifts = useLoad(() => (approver && can("shifts.view") ? get<Shift[]>(`/shifts?${bq}`) : Promise.resolve([] as Shift[])), []);
+  const tShifts = useLoad(() => (approver && can("shifts.view") ? get<Shift[]>(withFirma(`/shifts?${bq}`, firma)) : Promise.resolve([] as Shift[])), [firma]);
   useLive(["shifts.changed", "swaps.changed", "leave.changed"], () => { shifts.reload(); swaps.reload(); leave.reload(); });
   useLive(["time.changed"], () => { tEntries.reload(); });
 
