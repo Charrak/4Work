@@ -190,7 +190,7 @@ export function TerminalCard() {
         <p className="muted small">Ein Tablet am Empfang wird zum allgemeinen Studio-Login: Mitarbeiter halten ihr hinterlegtes Band an das Lesegerät – <b>1× Kommen, 2× Pause, 3× Pause zurück</b>, nach „Pause“ ist auch „Feierabend“ wählbar. <b>Ohne Band</b> geht es mit Name + PIN; und in der App auf dem Handy wie bisher. Lesegerät: USB-NFC-Leser (Tastatur-Modus) – oder das NFC des Android-Tablets (geht erst mit HTTPS).</p>
         {(list.data ?? []).map((t) => (
           <div key={t.id} className="list-item">
-            <span>🖥️ <b>{t.name}</b>{t.firma ? ` · ${firmen.find((f) => f.key === t.firma)?.name ?? t.firma}` : ""}<br /><span className="muted small">eingerichtet {fmtDate(t.created_at)}{t.last_seen ? ` · zuletzt aktiv ${fmtDate(t.last_seen)}` : ""}</span></span>
+            <span>🖥️ <b>{t.name}</b>{t.firma ? ` · ${firmen.find((f) => f.key === t.firma)?.name ?? t.firma}` : firmen.length > 1 ? <span className="warn"> · ⚠️ keine Firma – bitte neu einrichten</span> : ""}<br /><span className="muted small">eingerichtet {fmtDate(t.created_at)}{t.last_seen ? ` · zuletzt aktiv ${fmtDate(t.last_seen)}` : ""}</span></span>
             <Btn onClick={async () => { if (!window.confirm(`Terminal „${t.name}“ entfernen? Das Gerät kann danach nicht mehr stempeln.`)) return; await del(`/terminals/${t.id}`); list.reload(); }}>Entfernen</Btn>
           </div>
         ))}
