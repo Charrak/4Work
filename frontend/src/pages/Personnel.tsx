@@ -146,7 +146,7 @@ export default function Personnel() {
       <Card title={`Arbeitszeit ${d.year} (bis heute)`}>
         <div className="table-wrap"><table><tbody>
           <tr><td>Gearbeitet</td><td className="num">{nf(d.time.worked_hours)} h</td><td>Geplant</td><td className="num">{nf(d.time.planned_hours)} h</td></tr>
-          <tr><td>Mehr/Minder</td><td className="num">{nf(d.time.overtime_hours)} h</td><td>Ø 26 Wochen</td><td className="num">{nf(d.time.avg_weekly_hours_26w)} h/Woche</td></tr>
+          <tr><td>Mehr/Minder</td><td className="num">{nf(d.time.overtime_hours)} h</td><td>Ø 24 Wochen</td><td className="num">{nf(d.time.avg_weekly_hours_24w)} h/Woche</td></tr>
           <tr><td>Nacht / Sonntag / Feiertag</td><td className="num">{nf(d.time.night_hours)} / {nf(d.time.sunday_hours)} / {nf(d.time.holiday_hours)} h</td><td>Brutto (Vorbereitung)</td><td className="num">{nf(d.time.gross_cost)} €</td></tr>
           <tr><td>Tage über Höchstarbeitszeit</td><td className="num">{d.time.over_limit_days ?? 0}</td><td>Wochen über Höchstarbeitszeit</td><td className="num">{d.time.over_limit_weeks ?? 0}</td></tr>
         </tbody></table></div>

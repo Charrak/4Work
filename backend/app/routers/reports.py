@@ -57,8 +57,9 @@ def compute_summary(db: Session, tenant_id: int, start, end) -> dict:
                    "planned_elapsed_hours": 0.0, "worked_hours": 0.0, "approved_hours": 0.0,
                    "contract_hours": round((u.weekly_hours or 0) * (end - start).total_seconds() / 604800, 2),
                    "overtime_hours": 0.0, "over_limit_days": 0, "over_limit_weeks": 0,
-                   "avg_weekly_hours_26w": 0.0, "avg_over_limit": False,
+                   "avg_weekly_hours_24w": 0.0, "avg_over_limit": False,
                    "night_hours": 0.0, "sunday_hours": 0.0, "holiday_hours": 0.0,
+                   "breaks_undocumented": 0, "night_over_8h_days": 0,
                    "labor_cost": 0.0, "surcharge_cost": 0.0, "gross_cost": 0.0,
                    "is_minijob": bool(u.is_minijob), "minijob_limit": minijob_limit_on(db, tenant_id, _end_day, u.minijob_limit), "minijob_months_over": 0, "is_minor": bool(u.is_minor), "is_casual": bool(u.is_casual), "pay_type": "hourly"} for u in users}
     max_day, max_week = get_limit(db, tenant_id, "max_daily_hours"), get_limit(db, tenant_id, "max_weekly_hours")
@@ -71,6 +72,7 @@ def compute_summary(db: Session, tenant_id: int, start, end) -> dict:
     per_day: dict = defaultdict(float)
     per_week: dict = defaultdict(float)
     per_month: dict = defaultdict(float)
+    night_day: dict = defaultdict(float)
     from ..services.limits import casual_own_day
     casual_day = casual_own_day(db, tenant_id) or 1
     shift_break: dict[int, int] = {}
@@ -97,6 +99,8 @@ def compute_summary(db: Session, tenant_id: int, start, end) -> dict:
             r["approved_hours"] += h
         d = to_local(e.clock_in).date()
         per_day[(e.user_id, d)] += h
+        if e.break_taken_min is None and gross_min > 360:  # Pause nicht gestempelt, aber > 6 h Anwesenheit (A1)
+            r["breaks_undocumented"] += 1
         per_week[(e.user_id, d - timedelta(days=d.weekday()))] += h
         base, sur, hn, hs, hh = entry_pay(e.user_id, e.clock_in, e.clock_out, h, rates, night_pct, sun_pct, hol_pct)
         if e.user_id in salaried:
@@ -104,6 +108,7 @@ def compute_summary(db: Session, tenant_id: int, start, end) -> dict:
         r["labor_cost"] += base
         r["surcharge_cost"] += sur
         r["night_hours"] += hn
+        night_day[(e.user_id, d)] += hn
         r["sunday_hours"] += hs
         r["holiday_hours"] += hh
         if by_id[e.user_id].is_casual and casual_day != 1:
@@ -127,6 +132,9 @@ def compute_summary(db: Session, tenant_id: int, start, end) -> dict:
     for (uid, _), h in per_day.items():
         if h > day_lim[uid] + 1e-9:
             rows[uid]["over_limit_days"] += 1
+    for (uid, _), hn in night_day.items():  # Nachtarbeit: mehr als 8 Stunden je Nacht/Tag (§ 6 Abs. 2 ArbZG)
+        if hn > 8 + 1e-9:
+            rows[uid]["night_over_8h_days"] += 1
     for (uid, _), h in per_week.items():
         if h > week_lim[uid] + 1e-9:
             rows[uid]["over_limit_weeks"] += 1
@@ -134,9 +142,9 @@ def compute_summary(db: Session, tenant_id: int, start, end) -> dict:
         lim = minijob_limit_on(db, tenant_id, date(_y, _m, 1), by_id[uid].minijob_limit)
         if rows[uid]["is_minijob"] and money > lim + 1e-9:
             rows[uid]["minijob_months_over"] += 1
-    # Durchschnitt der letzten 26 Wochen vor dem Ende des Zeitraums (Ausgleichszeitraum § 3 ArbZG)
+    # Durchschnitt der letzten 24 Wochen vor dem Ende des Zeitraums (Ausgleichszeitraum § 3 S. 2 ArbZG)
     win_end = min(end, now)
-    win_start = win_end - timedelta(weeks=26)
+    win_start = win_end - timedelta(weeks=24)
     totals26: dict[int, float] = defaultdict(float)
     for e in db.scalars(select(TimeEntry).where(TimeEntry.tenant_id == tenant_id, TimeEntry.clock_out.is_not(None),
                                                 TimeEntry.deleted_at.is_(None),
@@ -150,19 +158,20 @@ def compute_summary(db: Session, tenant_id: int, start, end) -> dict:
             brk = legal_break_minutes(gm, bool(u.is_minor))
         totals26[e.user_id] += max(0.0, gm - brk) / 60
     for uid, tot in totals26.items():
-        rows[uid]["avg_weekly_hours_26w"] = tot / 26
-        rows[uid]["avg_over_limit"] = tot / 26 > week_lim[uid] + 1e-9
+        rows[uid]["avg_weekly_hours_24w"] = tot / 24
+        rows[uid]["avg_over_limit"] = tot / 24 > week_lim[uid] + 1e-9
     for r in rows.values():
         r["overtime_hours"] = r["worked_hours"] - r["planned_elapsed_hours"]
         r["gross_cost"] = r["labor_cost"] + r["surcharge_cost"]
         for k in ("planned_hours", "planned_elapsed_hours", "worked_hours", "approved_hours", "overtime_hours",
-                  "avg_weekly_hours_26w", "night_hours", "sunday_hours", "holiday_hours",
+                  "avg_weekly_hours_24w", "night_hours", "sunday_hours", "holiday_hours",
                   "labor_cost", "surcharge_cost", "gross_cost"):
             r[k] = round(r[k], 2)
     lst = list(rows.values())
     totals = {k: round(sum(r[k] for r in lst), 2) for k in
               ("planned_hours", "planned_elapsed_hours", "worked_hours", "approved_hours", "overtime_hours",
-               "contract_hours", "over_limit_days", "over_limit_weeks", "night_hours", "sunday_hours",
+               "contract_hours", "over_limit_days", "over_limit_weeks", "breaks_undocumented", "night_over_8h_days",
+               "night_hours", "sunday_hours",
                "holiday_hours", "labor_cost", "surcharge_cost", "gross_cost")}
     return {"start": start.isoformat() + "Z", "end": end.isoformat() + "Z", "rows": lst, "totals": totals}
 

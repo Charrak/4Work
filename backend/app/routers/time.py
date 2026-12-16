@@ -47,7 +47,8 @@ def _out(e: TimeEntry, name: str) -> TimeEntryOut:
                         clock_in=e.clock_in, clock_out=e.clock_out, minutes=minutes,
                         approved=e.approved, note=e.note, break_start=e.break_start,
                         break_taken_min=e.break_taken_min, orig_clock_in=e.orig_clock_in,
-                        orig_clock_out=e.orig_clock_out, edited_at=e.edited_at, edited_by=e.edited_by)
+                        orig_clock_out=e.orig_clock_out, orig_break_taken_min=e.orig_break_taken_min,
+                        edited_at=e.edited_at, edited_by=e.edited_by)
 
 
 def _clock_warnings(db: Session, user: User, now) -> list[str]:
@@ -204,7 +205,9 @@ def edit_entry(entry_id: int, body: TimeEntryUpdate, request: Request,
     e = db.get(TimeEntry, entry_id)
     if not e or e.tenant_id != user.tenant_id or e.deleted_at:
         raise HTTPException(404, "Eintrag nicht gefunden")
-    before = f"in={e.clock_in} out={e.clock_out} approved={e.approved}"
+    if e.user_id == user.id:  # Vier-Augen-Prinzip: niemand ändert die eigenen Zeiten
+        raise HTTPException(403, "Eigene Zeiten können nicht selbst geändert werden (Vier-Augen-Prinzip)")
+    before = f"in={e.clock_in} out={e.clock_out} approved={e.approved} pause={e.break_taken_min}"
     data = body.model_dump(exclude_unset=True)
     new_in = data["clock_in"] if data.get("clock_in") else e.clock_in
     new_out = data["clock_out"] if "clock_out" in data else e.clock_out
@@ -214,6 +217,8 @@ def edit_entry(entry_id: int, body: TimeEntryUpdate, request: Request,
         e.edited_at, e.edited_by = utcnow(), user.name
     e.clock_in, e.clock_out = new_in, new_out
     if data.get("break_minutes") is not None and data["break_minutes"] != e.break_taken_min:
+        if e.orig_break_taken_min is None and e.break_taken_min is not None:  # erste Pausenkorrektur: Original sichern
+            e.orig_break_taken_min = e.break_taken_min
         e.break_taken_min, e.break_start = data["break_minutes"], None
         e.edited_at, e.edited_by = utcnow(), user.name
     if data.get("note") is not None:
@@ -242,6 +247,8 @@ def delete_entry(entry_id: int, reason: str, request: Request,
     e = db.get(TimeEntry, entry_id)
     if not e or e.tenant_id != user.tenant_id or e.deleted_at:
         raise HTTPException(404, "Eintrag nicht gefunden")
+    if e.user_id == user.id:  # Vier-Augen-Prinzip
+        raise HTTPException(403, "Eigene Zeiten können nicht selbst gelöscht werden (Vier-Augen-Prinzip)")
     reason = (reason or "").strip()
     if len(reason) < 5:
         raise HTTPException(422, "Bitte eine Begründung für das Löschen angeben (mind. 5 Zeichen).")

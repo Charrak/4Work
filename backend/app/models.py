@@ -210,6 +210,7 @@ class TimeEntry(Base):
     break_taken_min: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     orig_clock_in: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     orig_clock_out: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    orig_break_taken_min: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     edited_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     edited_by: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     # Löschen = nur ausblenden (Arbeitszeitnachweise müssen aufbewahrt werden)

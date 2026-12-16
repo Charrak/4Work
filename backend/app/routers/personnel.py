@@ -100,7 +100,7 @@ def get_file(user_id: int, request: Request, user: User = Depends(require("users
                   "vacation_days_taken": vac, "sick_days": sick if health else None},
         "time": {k: row.get(k) for k in ("worked_hours", "planned_hours", "overtime_hours", "night_hours",
                                          "sunday_hours", "holiday_hours", "gross_cost", "over_limit_days",
-                                         "over_limit_weeks", "avg_weekly_hours_26w", "minijob_months_over")},
+                                         "over_limit_weeks", "avg_weekly_hours_24w", "minijob_months_over")},
         "documents": [{"id": d.id, "category": d.category, "title": d.title, "filename": d.filename,
                        "size": d.size, "created_at": d.created_at.isoformat() + "Z"} for d in docs],
         "history": [{"id": e.id, "action": e.action, "detail": e.detail, "created_at": e.created_at.isoformat() + "Z"}

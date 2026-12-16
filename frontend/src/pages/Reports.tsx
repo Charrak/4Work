@@ -247,7 +247,7 @@ export default function Reports() {
                       {showLaw && (
                         <td className="wrap">
                           {r.over_limit_days + r.over_limit_weeks > 0 ? <Badge kind="bad">{r.over_limit_days} Tag(e), {r.over_limit_weeks} Woche(n) über Grenze</Badge> : <Badge kind="ok">Tage/Wochen ok</Badge>}{" "}
-                          <Badge kind={r.avg_over_limit ? "bad" : "muted"}>Ø 26 Wo.: {nf(r.avg_weekly_hours_26w)} h</Badge>
+                          <Badge kind={r.avg_over_limit ? "bad" : "muted"}>Ø 24 Wo.: {nf(r.avg_weekly_hours_24w)} h</Badge>
                           {r.is_minijob && r.minijob_months_over > 0 && <> <Badge kind="bad">Minijob-Grenze{r.minijob_limit != null ? ` (${nf(r.minijob_limit)} €)` : ""} in {r.minijob_months_over} Monat(en) überschritten</Badge></>}
                         </td>
                       )}

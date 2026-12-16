@@ -102,7 +102,7 @@ def put_settings(body: SettingsIn, request: Request, user: User = Depends(requir
                 num = float(value.replace(",", "."))
             except ValueError:
                 raise HTTPException(422, f"{key} muss eine Zahl sein")
-            limits = {"minimum_wage": (0, 100), "max_daily_hours": (0, 24), "max_weekly_hours": (0, 168),
+            limits = {"minimum_wage": (0, 100), "max_daily_hours": (0, 10), "max_weekly_hours": (0, 48),
                       "surcharge_night_pct": (-1, 500), "surcharge_sunday_pct": (-1, 500),
                       "surcharge_holiday_pct": (-1, 500), "minijob_limit": (0, 5000)}[key]
             if not (limits[0] < num <= limits[1]):  # untere Grenze exklusiv

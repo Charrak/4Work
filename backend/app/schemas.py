@@ -324,6 +324,7 @@ class TimeEntryOut(BaseModel):
     break_taken_min: Optional[int] = None
     orig_clock_in: Optional[UTCDateTime] = None
     orig_clock_out: Optional[UTCDateTime] = None
+    orig_break_taken_min: Optional[int] = None
     edited_at: Optional[UTCDateTime] = None
     edited_by: Optional[str] = None
 
