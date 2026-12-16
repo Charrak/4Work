@@ -81,6 +81,7 @@ class MeOut(UserOut):
 
 # ---------- Benutzer ----------
 class UserCreate(BaseModel):
+    firma: Optional[str] = Field(default=None, max_length=20)   # Lohnfirma (Schlüssel), nur bei mehreren Firmen
     email: Email
     name: str = Field(min_length=1, max_length=120)
     password: Password
@@ -102,6 +103,7 @@ class UserCreate(BaseModel):
 
 class UserUpdate(BaseModel):
     version: int
+    firma: Optional[str] = Field(default=None, max_length=20)
     email: Optional[Email] = None
     name: Optional[str] = Field(default=None, min_length=1, max_length=120)
     role: Optional[Role] = None

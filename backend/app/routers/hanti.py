@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import get_current_user
+from ..services.firma import user_scope
 from ..models import Department, LeaveRequest, Reminder, Shift, SwapRequest, Task, TimeEntry, User
 from ..services.common import permissions_for
 from ..utils import utcnow
@@ -62,13 +63,20 @@ def lage(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
             Reminder.user_id == user.id, Reminder.done_at.is_(None), Reminder.due_at <= now)
             .order_by(Reminder.due_at).limit(5)).all()],
     }
+    scope = user_scope(db, user)   # Zählungen nur für den Sichtbereich (Firma)
     if "leave.approve" in perms:
-        out["leave_to_decide"] = db.scalar(select(func.count(LeaveRequest.id)).where(
+        lq = select(func.count(LeaveRequest.id)).where(
             LeaveRequest.tenant_id == user.tenant_id, LeaveRequest.status == "pending",
-            or_(LeaveRequest.approver_id == user.id, LeaveRequest.approver_id.is_(None)))) or 0
+            or_(LeaveRequest.approver_id == user.id, LeaveRequest.approver_id.is_(None)))
+        if scope is not None:
+            lq = lq.where(LeaveRequest.user_id.in_(list(scope)))
+        out["leave_to_decide"] = db.scalar(lq) or 0
     if "shifts.manage" in perms:
-        out["swaps_to_decide"] = db.scalar(select(func.count(SwapRequest.id)).where(
-            SwapRequest.tenant_id == user.tenant_id, SwapRequest.status == "accepted")) or 0
+        sq = select(func.count(SwapRequest.id)).where(
+            SwapRequest.tenant_id == user.tenant_id, SwapRequest.status == "accepted")
+        if scope is not None:
+            sq = sq.where(SwapRequest.from_user_id.in_(list(scope)))
+        out["swaps_to_decide"] = db.scalar(sq) or 0
     return out
 
 

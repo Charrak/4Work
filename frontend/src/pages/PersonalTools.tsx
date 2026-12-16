@@ -167,17 +167,19 @@ function PinSetter({ user }: { user: User }) {
 }
 
 /* ---------------- Studio-Terminals ---------------- */
-interface Term { id: number; name: string; created_at: string; last_seen: string | null }
+interface Term { id: number; name: string; firma: string | null; created_at: string; last_seen: string | null }
 export function TerminalCard() {
+  const { firmen } = useAuth();
   const toast = useToast();
   const nav = useNavigate();
   const list = useLoad(() => get<Term[]>("/terminals"), []);
   const [name, setName] = useState("Empfang");
+  const [firmaSel, setFirmaSel] = useState("");
   const thisDevice = !!localStorage.getItem("terminal_token");
   const setup = async () => {
     if (!window.confirm(`Dieses Gerät als Studio-Terminal „${name}“ einrichten? Danach zeigt es die Stempel-Seite für alle Mitarbeiter (NFC-Band).`)) return;
     try {
-      const r = await post<{ token: string }>("/terminals", { name });
+      const r = await post<{ token: string }>("/terminals", { name, firma: firmen.length > 1 ? firmaSel : null });
       localStorage.setItem("terminal_token", r.token);
       toast("Terminal eingerichtet"); nav("/terminal");
     } catch (e) { toast((e as Error).message, "error"); }
@@ -188,13 +190,21 @@ export function TerminalCard() {
         <p className="muted small">Ein Tablet am Empfang wird zum allgemeinen Studio-Login: Mitarbeiter halten ihr hinterlegtes Band an das Lesegerät – <b>1× Kommen, 2× Pause, 3× Pause zurück</b>, nach „Pause“ ist auch „Feierabend“ wählbar. <b>Ohne Band</b> geht es mit Name + PIN; und in der App auf dem Handy wie bisher. Lesegerät: USB-NFC-Leser (Tastatur-Modus) – oder das NFC des Android-Tablets (geht erst mit HTTPS).</p>
         {(list.data ?? []).map((t) => (
           <div key={t.id} className="list-item">
-            <span>🖥️ <b>{t.name}</b><br /><span className="muted small">eingerichtet {fmtDate(t.created_at)}{t.last_seen ? ` · zuletzt aktiv ${fmtDate(t.last_seen)}` : ""}</span></span>
+            <span>🖥️ <b>{t.name}</b>{t.firma ? ` · ${firmen.find((f) => f.key === t.firma)?.name ?? t.firma}` : firmen.length > 1 ? <span className="warn"> · ⚠️ keine Firma – bitte neu einrichten</span> : ""}<br /><span className="muted small">eingerichtet {fmtDate(t.created_at)}{t.last_seen ? ` · zuletzt aktiv ${fmtDate(t.last_seen)}` : ""}</span></span>
             <Btn onClick={async () => { if (!window.confirm(`Terminal „${t.name}“ entfernen? Das Gerät kann danach nicht mehr stempeln.`)) return; await del(`/terminals/${t.id}`); list.reload(); }}>Entfernen</Btn>
           </div>
         ))}
         <div className="row">
           <div className="grow"><Field label="Name des Terminals"><input value={name} maxLength={80} onChange={(e) => setName(e.target.value)} /></Field></div>
-          <div><Btn kind="primary" disabled={!name.trim()} onClick={setup}>Dieses Gerät als Terminal einrichten</Btn></div>
+          {firmen.length > 1 && (
+            <div><Field label="Firma" hint="Nur Personen dieser Firma stempeln am Terminal.">
+              <select value={firmaSel} onChange={(e) => setFirmaSel(e.target.value)}>
+                <option value="">— wählen —</option>
+                {firmen.map((f) => <option key={f.key} value={f.key}>{f.name}</option>)}
+              </select>
+            </Field></div>
+          )}
+          <div><Btn kind="primary" disabled={!name.trim() || (firmen.length > 1 && !firmaSel)} onClick={setup}>Dieses Gerät als Terminal einrichten</Btn></div>
         </div>
         {thisDevice && <button className="link" onClick={() => nav("/terminal")}>Terminal-Ansicht auf diesem Gerät öffnen →</button>}
       </div>

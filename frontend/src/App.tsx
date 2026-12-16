@@ -60,7 +60,7 @@ function Protected() {
 }
 
 function Layout() {
-  const { me, can, logout, viewAs, setViewAs } = useAuth();
+  const { me, can, logout, viewAs, setViewAs, firmen, firma, setFirma } = useAuth();
   const [theme, nextTheme] = useTheme();
   const design = useDesign(!!me);
   const manage = can("users.manage") || can("settings.manage") || can("admin.audit") || can("admin.backup") || can("roles.manage") || can("contracts.templates");
@@ -96,6 +96,15 @@ function Layout() {
           )}
         </nav>
         <div className="topbar-right">
+          {me!.role === "admin" && firmen.length > 1 && (
+            <label className="firma-switch">
+              <span className="sr-only">Firma</span>
+              <select value={firma} onChange={(e) => setFirma(e.target.value)} aria-label="Firma wählen">
+                <option value="">Alle Firmen</option>
+                {firmen.map((f) => <option key={f.key} value={f.key}>{f.name}</option>)}
+              </select>
+            </label>
+          )}
           <Dropdown align="right" label={<><span className="avatar" aria-hidden>{initials}</span><span className="sr-only">Benutzermenü</span></>}
             items={[
               { custom: <div className="dd-who"><span className="avatar" aria-hidden>{initials}</span><span><b>{me!.name}</b><br /><small>{ROLE_LABEL[me!.role]}{viewAs ? ` · Ansicht: ${ROLE_LABEL[viewAs as keyof typeof ROLE_LABEL]}` : ""}</small></span></div> },

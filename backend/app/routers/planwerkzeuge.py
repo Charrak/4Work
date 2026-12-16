@@ -14,6 +14,7 @@ from ..models import LeaveRequest, Shift, ShiftChangeRequest, User
 from ..services.audit import audit
 from ..services.common import (changed, check_assignable, get_department_or_404, has_overlap,
                                notify_users, permissions_for)
+from ..services.firma import ensure_visible, shifts_query, user_scope, visible
 from ..services.rules import shift_warnings
 from ..utils import UTCDateTime, local_tz, to_local, utcnow
 
@@ -62,12 +63,13 @@ def _leave_on(db: Session, tenant_id: int, uid: int, start: datetime, end: datet
         LeaveRequest.start_date <= b, LeaveRequest.end_date >= a).limit(1)).first()
 
 
-def _problems(db: Session, actor: User, it: Item, batch: list[Item], show_notes: bool, names: dict) -> list[dict]:
+def _problems(db: Session, actor: User, it: Item, batch: list[Item], show_notes: bool, names: dict,
+              scope=None) -> list[dict]:
     if not it.user_id:
         return []
     out = []
     u = db.get(User, it.user_id)
-    if not u or u.tenant_id != actor.tenant_id or not u.is_active or u.deleted_at:
+    if not u or u.tenant_id != actor.tenant_id or not u.is_active or u.deleted_at or not visible(scope, it.user_id):
         return [{"kind": "inaktiv", "text": "Person ist nicht (mehr) aktiv"}]
     lv = _leave_on(db, actor.tenant_id, it.user_id, it.start, it.end)
     if lv:
@@ -91,8 +93,9 @@ def check_copies(body: CheckIn, user: User = Depends(require("shifts.manage")), 
             raise HTTPException(422, "Bitte Schichten markieren und ein Ziel wählen")
         if any(d == 0 or abs(d) > 400 for d in body.offsets_days):
             raise HTTPException(422, "Ungültiges Ziel")
-        src = db.scalars(select(Shift).where(Shift.tenant_id == user.tenant_id, Shift.deleted_at.is_(None),
-                                             Shift.id.in_(body.shift_ids)).order_by(Shift.start)).all()
+        src = db.scalars(shifts_query(select(Shift).where(Shift.tenant_id == user.tenant_id, Shift.deleted_at.is_(None),
+                                                          Shift.id.in_(body.shift_ids)),
+                                      user_scope(db, user), db, user.tenant_id).order_by(Shift.start)).all()
         if not src:
             raise HTTPException(404, "Keine der markierten Schichten gefunden")
         for d in sorted(set(body.offsets_days)):
@@ -105,11 +108,12 @@ def check_copies(body: CheckIn, user: User = Depends(require("shifts.manage")), 
         raise HTTPException(422, "Zu viele Schichten auf einmal (höchstens 1000)")
     show = "availability.manage" in permissions_for(db, user)
     names = dict(db.execute(select(User.id, User.name).where(User.tenant_id == user.tenant_id)).all())
+    scope = user_scope(db, user)
     out = []
     for i, it in enumerate(items):
         if not it.key:
             it.key = f"n{i}"
-        pr = _problems(db, user, it, items, show, names)
+        pr = _problems(db, user, it, items, show, names, scope)
         out.append({**it.model_dump(mode="json"), "user_name": names.get(it.user_id),
                     "problems": pr, "blocking": any(p["kind"] != "hinweis" for p in pr)})
     return {"items": out, "ok": sum(1 for o in out if not o["problems"]),
@@ -126,11 +130,12 @@ def create_copies(body: CreateIn, request: Request, user: User = Depends(require
     """Legt alle Einträge als Entwurf an – oder gar keinen, wenn noch ein Konflikt offen ist."""
     show = "availability.manage" in permissions_for(db, user)
     errors = []
+    scope = user_scope(db, user)
     for i, it in enumerate(body.items):
         get_department_or_404(db, user.tenant_id, it.department_id)
         if it.user_id:
             u = db.get(User, it.user_id)
-            if not u or u.tenant_id != user.tenant_id or not u.is_active or u.deleted_at:
+            if not u or u.tenant_id != user.tenant_id or not u.is_active or u.deleted_at or not visible(scope, it.user_id):
                 errors.append({"key": it.key, "text": "Person ist nicht aktiv"})
                 continue
             try:
@@ -200,6 +205,7 @@ def _cr_out(db: Session, c: ShiftChangeRequest, s: Shift, names: dict) -> dict:
 def request_change(shift_id: int, body: ChangeIn, request: Request, user: User = Depends(require("shifts.manage")),
                    db: Session = Depends(get_db)):
     s = _shift(db, user.tenant_id, shift_id)
+    ensure_visible(user_scope(db, user), s.user_id)
     if not s.user_id:
         raise HTTPException(422, "Die Schicht ist niemandem zugeteilt – Änderungen bitte direkt eintragen")
     if body.start == s.start and body.end == s.end and body.break_minutes == s.break_minutes:
@@ -235,6 +241,8 @@ def list_changes(alle: bool = False, user: User = Depends(get_current_user), db:
     else:
         q = q.where(ShiftChangeRequest.user_id == user.id, ShiftChangeRequest.status == "pending")
     rows = db.execute(q.order_by(ShiftChangeRequest.created_at.desc()).limit(200)).all()
+    scope = user_scope(db, user)
+    rows = [(c, s) for c, s in rows if visible(scope, c.user_id)]
     names = dict(db.execute(select(User.id, User.name).where(User.tenant_id == user.tenant_id)).all())
     return [_cr_out(db, c, s, names) for c, s in rows]
 

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { ApiError, del, downloadFile, get, mutateOrQueue, patch, post, put } from "../api";
-import { useAuth, useToast } from "../context";
+import { useAuth, useToast, withFirma } from "../context";
 import { useLoad } from "../hooks";
 import { useLive } from "../live";
 import { Hanti } from "../HelpBuddy";
@@ -42,11 +42,11 @@ export default function Tasks() {
 
 // ---------- Liste ----------
 function TaskList({ scope }: { scope: "mine" | "all" }) {
-  const { me, can } = useAuth();
+  const { me, can, firma } = useAuth();
   const toast = useToast();
   const [status, setStatus] = useState<"open" | "done">("open");
   const [edit, setEdit] = useState<Task | "new" | null>(null);
-  const res = useLoad(() => get<Task[]>(`/tasks?scope=${scope}&status=${status}`), [scope, status]);
+  const res = useLoad(() => get<Task[]>(withFirma(`/tasks?scope=${scope}&status=${status}`, firma)), [scope, status, firma]);
   useLive(["tasks.changed"], () => res.reload());
   const rows = res.data ?? [];
   const canCreate = can("tasks.create") || can("tasks.manage");
@@ -348,14 +348,14 @@ function TemplateModal({ tpl, onClose, onSaved }: { tpl: TaskTemplate | null; on
 
 // ---------- Statistik ----------
 function Stats() {
-  const { can } = useAuth();
+  const { can, firma } = useAuth();
   const toast = useToast();
   const today = new Date();
   const [start, setStart] = useState(ymd(addDays(today, -29)));
   const [end, setEnd] = useState(ymd(today));
   const [group, setGroup] = useState<"department" | "task" | "person">(can("tasks.stats") ? "department" : "person");
   const q = `start=${start}&end=${end}&group_by=${group}`;
-  const res = useLoad(() => get<TaskStats>(`/tasks/stats?${q}`), [q]);
+  const res = useLoad(() => get<TaskStats>(withFirma(`/tasks/stats?${q}`, firma)), [q, firma]);
   useLive(["tasks.changed"], () => res.reload());
   const s = res.data;
   const maxDay = useMemo(() => Math.max(1, ...(s?.days ?? []).map((d) => d.total)), [s]);

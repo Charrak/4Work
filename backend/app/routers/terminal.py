@@ -18,8 +18,10 @@ from ..db import get_db
 from ..deps import require
 from ..models import NfcTag, Tenant, Terminal, User
 from ..schemas import ClockIn
+from ..services.firma import firma_members, get_visible_user
+from ..services import datev
 from ..services.audit import audit
-from ..services.common import changed, get_user_or_404, permissions_for
+from ..services.common import changed, permissions_for
 from ..deps import get_current_user
 from ..security import hash_password, verify_password
 from ..utils import to_local, utcnow
@@ -88,14 +90,14 @@ def _tag_out(t: NfcTag) -> dict:
 
 @router.get("/users/{user_id}/nfc")
 def list_tags(user_id: int, user: User = Depends(require("users.manage")), db: Session = Depends(get_db)):
-    get_user_or_404(db, user.tenant_id, user_id)
+    get_visible_user(db, user, user_id)
     return [_tag_out(t) for t in db.scalars(select(NfcTag).where(NfcTag.user_id == user_id).order_by(NfcTag.id)).all()]
 
 
 @router.post("/users/{user_id}/nfc", status_code=201)
 def add_tag(user_id: int, body: TagIn, request: Request, user: User = Depends(require("users.manage")),
             db: Session = Depends(get_db)):
-    target = get_user_or_404(db, user.tenant_id, user_id)
+    target = get_visible_user(db, user, user_id)
     h = uid_hash(user.tenant_id, body.uid)
     other = db.scalar(select(NfcTag).where(NfcTag.tenant_id == user.tenant_id,
                                            NfcTag.uid_hash.in_(uid_hashes(user.tenant_id, body.uid))).limit(1))
@@ -123,20 +125,36 @@ def delete_tag(tag_id: int, request: Request, user: User = Depends(require("user
 # ---------- Terminals verwalten ----------
 class TerminalIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
+    firma: Optional[str] = Field(default=None, max_length=20)   # Lohnfirma des Standorts (bei mehreren Firmen Pflicht)
+
+
+def terminal_members(db: Session, t: Terminal) -> Optional[set[int]]:
+    """Personen, die an diesem Terminal stempeln dürfen; None = alle (nur eine Firma)."""
+    if not t.firma:
+        return None
+    return firma_members(db, t.tenant_id, t.firma)
 
 
 @router.get("/terminals")
 def list_terminals(user: User = Depends(require("settings.manage")), db: Session = Depends(get_db)):
     rows = db.scalars(select(Terminal).where(Terminal.tenant_id == user.tenant_id, Terminal.active.is_(True))
                       .order_by(Terminal.id)).all()
-    return [{"id": t.id, "name": t.name, "created_at": t.created_at, "last_seen": t.last_seen} for t in rows]
+    return [{"id": t.id, "name": t.name, "firma": t.firma, "created_at": t.created_at, "last_seen": t.last_seen} for t in rows]
 
 
 @router.post("/terminals", status_code=201)
 def create_terminal(body: TerminalIn, request: Request, user: User = Depends(require("settings.manage")),
                     db: Session = Depends(get_db)):
+    cfg = datev.load(db, user.tenant_id)
+    keys = {f["key"] for f in cfg["firmen"]}
+    firma = body.firma or None
+    if len(keys) > 1 and not firma:
+        raise HTTPException(422, "Bitte die Firma des Terminals wählen")
+    if firma and firma not in keys:
+        raise HTTPException(422, "Unbekannte Firma")
     token = "term_" + secrets.token_urlsafe(32)
-    t = Terminal(tenant_id=user.tenant_id, name=body.name.strip(), token_hash=_tok(token), created_by=user.id)
+    t = Terminal(tenant_id=user.tenant_id, name=body.name.strip(), token_hash=_tok(token), created_by=user.id,
+                 firma=firma if len(keys) > 1 else None)
     db.add(t)
     db.flush()
     audit(db, user, "terminal.create", f"terminal={t.id} {t.name}", request)
@@ -171,7 +189,9 @@ def terminal_info(t: Terminal = Depends(current_terminal), db: Session = Depends
     db.commit()
     from .hanti import load_config
     cfg = load_config(db, t.tenant_id)
-    return {"name": t.name, "company": tenant.name if tenant else "",
+    cfg_f = datev.load(db, t.tenant_id)
+    firma_name = next((f["name"] or f["key"] for f in cfg_f["firmen"] if f["key"] == t.firma), "") if t.firma else ""
+    return {"name": t.name, "company": tenant.name if tenant else "", "firma": firma_name,
             "hanti": {k: cfg[k] for k in ("studio", "kommen", "pause", "gehen")} | {"nur_eigene": cfg["nur_eigene"]}}
 
 
@@ -182,7 +202,8 @@ class TapIn(BaseModel):
 def _person(db: Session, t: Terminal, uid: str) -> tuple[NfcTag, User]:
     tag = db.scalar(select(NfcTag).where(NfcTag.tenant_id == t.tenant_id, NfcTag.uid_hash.in_(uid_hashes(t.tenant_id, uid)),
                                          NfcTag.active.is_(True)).limit(1))
-    if not tag:
+    members = terminal_members(db, t)
+    if not tag or (members is not None and tag.user_id not in members):
         raise HTTPException(404, "Dieses Band ist nicht hinterlegt. Bitte bei der Studioleitung melden.")
     u = db.get(User, tag.user_id)
     if not u or not u.is_active or u.deleted_at:
@@ -261,9 +282,12 @@ def terminal_people(t: Terminal = Depends(current_terminal), db: Session = Depen
     """Namensliste für „Ohne Band“: nur Personen mit PIN (Vorname + Initial des Nachnamens)."""
     rows = db.scalars(select(User).where(User.tenant_id == t.tenant_id, User.is_active.is_(True), User.deleted_at.is_(None),
                                          User.terminal_pin_hash.is_not(None)).order_by(User.name)).all()
+    members = terminal_members(db, t)
     db.commit()
     out = []
     for u in rows:
+        if members is not None and u.id not in members:
+            continue
         if "time.clock" not in permissions_for(db, u):
             continue
         parts = u.name.split()
@@ -278,7 +302,9 @@ class PinIn(BaseModel):
 
 def _pin_person(db: Session, t: Terminal, body: PinIn) -> User:
     u = db.get(User, body.user_id)
-    if not u or u.tenant_id != t.tenant_id or not u.is_active or u.deleted_at or not u.terminal_pin_hash:
+    members = terminal_members(db, t)
+    if not u or u.tenant_id != t.tenant_id or not u.is_active or u.deleted_at or not u.terminal_pin_hash \
+            or (members is not None and u.id not in members):
         raise HTTPException(404, "Person nicht gefunden")
     now = utcnow()
     if u.terminal_pin_locked_until and u.terminal_pin_locked_until > now:
@@ -336,7 +362,7 @@ class AdminPinIn(BaseModel):
 @router.put("/users/{user_id}/terminal-pin")
 def set_user_pin(user_id: int, body: AdminPinIn, request: Request, user: User = Depends(require("users.manage")),
                  db: Session = Depends(get_db)):
-    target = get_user_or_404(db, user.tenant_id, user_id)
+    target = get_visible_user(db, user, user_id)
     target.terminal_pin_hash = hash_password(_check_pin(body.pin)) if body.pin else None
     target.terminal_pin_fails, target.terminal_pin_locked_until = 0, None
     audit(db, user, "user.terminal_pin", f"user={target.id} {'gesetzt' if body.pin else 'entfernt'}", request)

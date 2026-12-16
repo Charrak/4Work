@@ -21,9 +21,10 @@ from ..models import Department, Task, TaskTemplate, User
 from ..schemas import (CompleteIn, ItemToggleIn, TaskIn, TaskItemOut, TaskOut, TaskTemplateIn,
                        TaskTemplateOut, TaskUpdate)
 from ..services.audit import audit
-from ..services.common import (changed, check_version, get_department_or_404, get_user_or_404,
+from ..services.common import (changed, check_version, get_department_or_404,
                                notify_users, permissions_for)
 from ..services.tasks import compute_stats, generate_recurring, items_json
+from ..services.firma import get_visible_user, task_filter
 from ..utils import csv_safe, to_local, utcnow
 
 router = APIRouter(prefix="/api/tasks", tags=["tasks"])
@@ -107,6 +108,9 @@ def _get(db: Session, user: User, perms: set[str], task_id: int) -> Task:
     t = db.get(Task, task_id)
     if not t or t.tenant_id != user.tenant_id or t.deleted_at or not _can_see(t, user, perms):
         raise HTTPException(404, "Aufgabe nicht gefunden")      # 404 statt 403: Existenz nicht verraten
+    ok = task_filter(db, user)
+    if ok is not None and not ok(t):
+        raise HTTPException(404, "Aufgabe nicht gefunden")
     return t
 
 
@@ -114,13 +118,13 @@ def _check_targets(db: Session, user: User, body: TaskIn) -> None:
     if body.department_id:
         get_department_or_404(db, user.tenant_id, body.department_id)
     if body.assignee_id:
-        get_user_or_404(db, user.tenant_id, body.assignee_id)
+        get_visible_user(db, user, body.assignee_id)
 
 
 @router.get("", response_model=list[TaskOut])
 def list_tasks(status: Literal["open", "done", "all"] = "open", scope: Literal["mine", "all"] = "mine",
                department_id: Optional[int] = None, assignee_id: Optional[int] = None, days: int = 14,
-               user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+               firma: Optional[str] = None, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     perms = _perms(db, user)
     if scope == "all" and "tasks.manage" not in perms:
         raise HTTPException(403, "Keine Berechtigung")
@@ -132,6 +136,7 @@ def list_tasks(status: Literal["open", "done", "all"] = "open", scope: Literal["
         q = q.where(Task.department_id == department_id)
     if assignee_id:
         q = q.where(Task.assignee_id == assignee_id)
+    ok = task_filter(db, user, firma)
     if status == "open":
         q = q.where(Task.status == "open").order_by(Task.due_at.is_(None), Task.due_at, Task.priority.desc())
     elif status == "done":
@@ -139,7 +144,10 @@ def list_tasks(status: Literal["open", "done", "all"] = "open", scope: Literal["
              .order_by(Task.completed_at.desc())
     else:
         q = q.order_by(Task.id.desc())
-    return _outs(db, db.scalars(q.limit(500)).all(), user, perms)
+    found = db.scalars(q).all()
+    if ok is not None:
+        found = [t for t in found if ok(t)]
+    return _outs(db, found[:500], user, perms)
 
 
 @router.post("", response_model=TaskOut, status_code=201)
@@ -162,14 +170,16 @@ def create_task(body: TaskIn, request: Request, user: User = Depends(get_current
 
 @router.get("/stats")
 def stats(start: date, end: date, group_by: Literal["department", "task", "person"] = "department",
-          department_id: Optional[int] = None, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    return _stats(start, end, group_by, department_id, user, db)
+          department_id: Optional[int] = None, firma: Optional[str] = None,
+          user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return _stats(start, end, group_by, department_id, user, db, firma)
 
 
 @router.get("/stats.csv")
 def stats_csv(start: date, end: date, group_by: Literal["department", "task", "person"] = "department",
-              department_id: Optional[int] = None, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    data = _stats(start, end, group_by, department_id, user, db)
+              department_id: Optional[int] = None, firma: Optional[str] = None,
+              user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    data = _stats(start, end, group_by, department_id, user, db, firma)
     label = {"department": "Abteilung", "task": "Aufgabe", "person": "Person"}[group_by]
     pct = lambda x: "" if x is None else f"{x * 100:.1f}".replace(".", ",")
     lines = [f"{label};Aufgaben;Erledigt;Pünktlich;Verspätet;Überfällig offen;Noch nicht fällig;Erledigt (%);Pünktlich (%);Ø Verspätung (Min.)"]
@@ -181,7 +191,8 @@ def stats_csv(start: date, end: date, group_by: Literal["department", "task", "p
                     headers={"Content-Disposition": 'attachment; filename="aufgaben-statistik.csv"'})
 
 
-def _stats(start: date, end: date, group_by: str, department_id: Optional[int], user: User, db: Session) -> dict:
+def _stats(start: date, end: date, group_by: str, department_id: Optional[int], user: User, db: Session,
+           firma: Optional[str] = None) -> dict:
     perms = permissions_for(db, user)
     if "tasks.stats" not in perms and not (group_by == "person" and "tasks.stats_people" in perms):
         raise HTTPException(403, "Keine Berechtigung")
@@ -193,7 +204,7 @@ def _stats(start: date, end: date, group_by: str, department_id: Optional[int], 
     if group_by == "person":
         audit(db, user, "task.stats_people", f"{start}..{end}")
         db.commit()
-    return compute_stats(db, user.tenant_id, start, end, group_by, department_id)
+    return compute_stats(db, user.tenant_id, start, end, group_by, department_id, visible=task_filter(db, user, firma))
 
 
 @router.get("/{task_id}", response_model=TaskOut)

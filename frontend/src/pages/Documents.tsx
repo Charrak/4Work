@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { del, downloadFile, get, uploadFile } from "../api";
-import { useAuth, useToast } from "../context";
+import { useAuth, useToast, withFirma } from "../context";
 import { useLoad } from "../hooks";
 import { fmtDate } from "../dates";
 import { DOC_CATEGORY, type DocItem, type User } from "../types";
@@ -9,10 +9,10 @@ import { Btn, Card, Empty, ErrorBox, Field } from "../ui";
 const size = (b: number) => (b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 
 export default function Documents() {
-  const { can } = useAuth();
+  const { can, firma } = useAuth();
   const toast = useToast();
   const manage = can("documents.manage");
-  const docs = useLoad(() => get<DocItem[]>("/documents"), []);
+  const docs = useLoad(() => get<DocItem[]>(withFirma("/documents", firma)), [firma]);
   const users = useLoad(() => (manage ? get<User[]>("/users") : Promise.resolve([] as User[])), [manage]);
   const fileRef = useRef<HTMLInputElement>(null);
   const [category, setCategory] = useState(manage ? "vertrag" : "attest");

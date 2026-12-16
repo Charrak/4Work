@@ -15,7 +15,8 @@ from ..deps import get_current_user, require
 from ..models import LeaveAdjustment, LeaveEvent, LeaveRequest, Shift, SwapRequest, User
 from ..schemas import AbsenceOut, LeaveBalance, LeaveCreate, LeaveDecision, LeaveOut
 from ..services.audit import audit
-from ..services.common import changed, get_user_or_404, notify_users, permissions_for
+from ..services.common import changed, notify_users, permissions_for
+from ..services.firma import ensure_visible, get_visible_user, user_scope, visible
 from ..utils import local_tz, parse_work_days, to_local, workdays
 
 router = APIRouter(prefix="/api/leave", tags=["leave"])
@@ -146,6 +147,9 @@ def list_leave(all: bool = False, status: Optional[str] = None, start: Optional[
         q = q.where(LeaveRequest.start_date <= end)
     if user_id and all and can_all:
         q = q.where(LeaveRequest.user_id == user_id)
+    scope = user_scope(db, user)
+    if scope is not None:
+        q = q.where(LeaveRequest.user_id.in_(list(scope)))
     return [_out(db, r, n, w, viewer=user) for r, n, w in db.execute(q.order_by(LeaveRequest.start_date.desc()).limit(500)).all()]
 
 
@@ -200,7 +204,7 @@ def balance(user_id: Optional[int] = None, year: Optional[int] = None,
     if user_id and user_id != user.id:
         if "leave.approve" not in permissions_for(db, user):
             raise HTTPException(403, "Keine Berechtigung")
-        target = get_user_or_404(db, user.tenant_id, user_id)
+        target = get_visible_user(db, user, user_id)
     return _balance(db, target, year or date.today().year)
 
 
@@ -217,7 +221,10 @@ def absences(start: date, end: date, user: User = Depends(require("shifts.view")
         User.deleted_at.is_(None)).order_by(LeaveRequest.start_date)).all()
     mine = set(user.department_ids)
     out = []
+    scope = user_scope(db, user)
     for r, u in rows:
+        if not visible(scope, u.id):
+            continue
         if not manage and u.id != user.id and not (mine & set(u.department_ids)):
             continue
         shown = r.kind if (manage or u.id == user.id) else "absent"
@@ -232,6 +239,7 @@ def decide(leave_id: int, body: LeaveDecision, request: Request,
     r = db.get(LeaveRequest, leave_id)
     if not r or r.tenant_id != user.tenant_id:
         raise HTTPException(404, "Antrag nicht gefunden")
+    ensure_visible(user_scope(db, user), r.user_id)
     if r.user_id == user.id:
         raise HTTPException(403, "Eigene Anträge können nicht selbst entschieden werden")
     if r.status != "pending":
@@ -275,8 +283,10 @@ def cancel(leave_id: int, request: Request, user: User = Depends(require("leave.
 
 # ---------- Übersicht für Genehmiger ----------
 def _team(db: Session, actor: User) -> list[User]:
-    return list(db.scalars(select(User).where(User.tenant_id == actor.tenant_id, User.deleted_at.is_(None),
-                                              User.is_active.is_(True)).order_by(User.name)).all())
+    scope = user_scope(db, actor)
+    return [u for u in db.scalars(select(User).where(User.tenant_id == actor.tenant_id, User.deleted_at.is_(None),
+                                                     User.is_active.is_(True)).order_by(User.name)).all()
+            if visible(scope, u.id)]
 
 
 @router.get("/uebersicht")
@@ -305,14 +315,14 @@ def transfer(body: TransferIn, request: Request, user: User = Depends(require("l
     """Urlaubstage von einem Mitarbeiter auf einen anderen übertragen – oder ohne Geber gutschreiben/abziehen."""
     if body.days == 0:
         raise HTTPException(422, "Bitte eine Anzahl Tage angeben")
-    to = get_user_or_404(db, user.tenant_id, body.to_user_id)
+    to = get_visible_user(db, user, body.to_user_id)
     reason = body.reason.strip()
     if body.from_user_id:
         if body.from_user_id == body.to_user_id:
             raise HTTPException(422, "Geber und Empfänger müssen verschiedene Personen sein")
         if body.days < 0:
             raise HTTPException(422, "Beim Übertrag ist nur eine positive Anzahl Tage möglich")
-        frm = get_user_or_404(db, user.tenant_id, body.from_user_id)
+        frm = get_visible_user(db, user, body.from_user_id)
         bal = _balance(db, frm, body.year)
         if body.days > bal.remaining:
             raise HTTPException(409, f"{frm.name} hat nur noch {bal.remaining} freie Urlaubstage ({body.year})")
@@ -354,6 +364,7 @@ def adjustments(user_id: Optional[int] = None, year: Optional[int] = None,
     target = user_id or user.id
     if target != user.id and "leave.approve" not in permissions_for(db, user):
         raise HTTPException(403, "Keine Berechtigung")
+    ensure_visible(user_scope(db, user), target)
     q = select(LeaveAdjustment).where(LeaveAdjustment.tenant_id == user.tenant_id, LeaveAdjustment.user_id == target)
     if year:
         q = q.where(LeaveAdjustment.year == year)
@@ -375,6 +386,9 @@ def export_csv(request: Request, year: Optional[int] = None, status: Optional[st
     q = select(LeaveRequest, User).join(User, User.id == LeaveRequest.user_id).where(
         LeaveRequest.tenant_id == user.tenant_id, LeaveRequest.start_date <= date(y, 12, 31),
         LeaveRequest.end_date >= date(y, 1, 1))
+    scope = user_scope(db, user)
+    if scope is not None:
+        q = q.where(LeaveRequest.user_id.in_(list(scope)))
     if status:
         q = q.where(LeaveRequest.status == status)
     if user_id:
@@ -403,7 +417,8 @@ def list_approvers(user: User = Depends(get_current_user), db: Session = Depends
     perms = permissions_for(db, user)
     if not ({"leave.approve", "users.manage"} & perms):
         raise HTTPException(403, "Keine Berechtigung")
-    return [{"id": u.id, "name": u.name} for u in approvers(db, user.tenant_id)]
+    scope = user_scope(db, user)
+    return [{"id": u.id, "name": u.name} for u in approvers(db, user.tenant_id) if visible(scope, u.id)]
 
 
 class ForwardIn(BaseModel):
@@ -417,9 +432,10 @@ def forward(leave_id: int, body: ForwardIn, request: Request, user: User = Depen
     r = db.get(LeaveRequest, leave_id)
     if not r or r.tenant_id != user.tenant_id:
         raise HTTPException(404, "Antrag nicht gefunden")
+    ensure_visible(user_scope(db, user), r.user_id)
     if r.status != "pending":
         raise HTTPException(409, "Nur offene Anträge können weitergeleitet werden")
-    to = get_user_or_404(db, user.tenant_id, body.to_user_id)
+    to = get_visible_user(db, user, body.to_user_id)
     if to.id == r.user_id:
         raise HTTPException(422, "Ein Antrag kann nicht an die antragstellende Person weitergeleitet werden")
     if to.id == r.approver_id:
@@ -452,6 +468,7 @@ def history(leave_id: int, user: User = Depends(get_current_user), db: Session =
         raise HTTPException(404, "Antrag nicht gefunden")
     if r.user_id != user.id and "leave.approve" not in permissions_for(db, user):
         raise HTTPException(404, "Antrag nicht gefunden")
+    ensure_visible(user_scope(db, user), r.user_id)
     names = dict(db.execute(select(User.id, User.name).where(User.tenant_id == user.tenant_id)).all())
     rows = db.scalars(select(LeaveEvent).where(LeaveEvent.leave_id == r.id).order_by(LeaveEvent.created_at, LeaveEvent.id)).all()
     out = [{"action": e.action, "label": ACTION_DE.get(e.action, e.action), "at": e.created_at,

@@ -16,7 +16,8 @@ from ..deps import get_current_user, require
 from ..models import Availability
 from ..schemas import AvailabilityListIn, AvailabilityOut
 from ..services.audit import audit
-from ..services.common import changed, get_user_or_404, permissions_for
+from ..services.common import changed, permissions_for
+from ..services.firma import get_visible_user, user_scope, visible
 
 router = APIRouter(prefix="/api/availability", tags=["availability"])
 
@@ -29,15 +30,17 @@ def list_availability(user_id: Optional[int] = None, user=Depends(get_current_us
     if user_id is not None and user_id != user.id:
         if "availability.manage" not in permissions_for(db, user):
             raise HTTPException(403, "Keine Berechtigung")
-        get_user_or_404(db, user.tenant_id, user_id)
+        get_visible_user(db, user, user_id)
     q = q.where(Availability.user_id == (user_id if user_id is not None else user.id))
     return db.scalars(q.order_by(Availability.on_date.is_not(None), Availability.on_date, Availability.weekday, Availability.start_time)).all()
 
 
 @router.get("/all", response_model=list[AvailabilityOut])
 def list_all(user=Depends(require("availability.manage")), db: Session = Depends(get_db)):
-    return db.scalars(select(Availability).where(Availability.tenant_id == user.tenant_id)
+    scope = user_scope(db, user)
+    rows = db.scalars(select(Availability).where(Availability.tenant_id == user.tenant_id)
                       .order_by(Availability.user_id, Availability.weekday, Availability.start_time)).all()
+    return [a for a in rows if visible(scope, a.user_id)]
 
 
 @router.put("", response_model=list[AvailabilityOut])
@@ -49,7 +52,7 @@ def replace(body: AvailabilityListIn, request: Request, user_id: Optional[int] =
     if user_id is not None and user_id != user.id:
         if "availability.manage" not in permissions_for(db, user):
             raise HTTPException(403, "Keine Berechtigung")
-        target = get_user_or_404(db, user.tenant_id, user_id)
+        target = get_visible_user(db, user, user_id)
     db.execute(delete(Availability).where(Availability.user_id == target.id,
                                           Availability.tenant_id == user.tenant_id))
     rows = [Availability(tenant_id=user.tenant_id, user_id=target.id, **i.model_dump()) for i in body.items]

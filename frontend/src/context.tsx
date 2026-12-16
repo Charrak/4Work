@@ -27,9 +27,19 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 }
 
 // ---------- Anmeldung ----------
+export interface Firma { key: string; name: string }
+
+/** Query-Anhang für den Firmenumschalter (nur die Leitung kann ihn setzen; andere sehen ohnehin nur ihre Firma). */
+export const withFirma = (path: string, firma: string): string =>
+  firma ? `${path}${path.includes("?") ? "&" : "?"}firma=${encodeURIComponent(firma)}` : path;
+
 interface AuthState {
   me: Me | null | undefined;      // undefined = lädt
   can: (perm: string) => boolean;
+  /** Lohnfirmen (nur bei mehreren Firmen) und die gewählte Firma der Leitung ("" = alle) */
+  firmen: Firma[];
+  firma: string;
+  setFirma: (f: string) => void;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -102,7 +112,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const previewing = me?.role === "admin" && !!viewAs && !!rolePerms;
   const can = (perm: string) => !!me && (previewing ? rolePerms!.includes(perm) : me.permissions.includes(perm));
 
-  return <AuthCtx.Provider value={{ me, can, login, logout, refresh, viewAs: previewing ? viewAs : null, setViewAs }}>{children}</AuthCtx.Provider>;
+  const [firmen, setFirmen] = useState<Firma[]>([]);
+  const [firma, setFirmaRaw] = useState<string>(() => sessionStorage.getItem("firma") || "");
+  useEffect(() => {
+    if (!me) { setFirmen([]); return; }
+    get<Firma[]>("/users/firmen").then(setFirmen).catch(() => setFirmen([]));
+  }, [me?.id]);
+  const setFirma = (f: string) => {
+    if (f) sessionStorage.setItem("firma", f); else sessionStorage.removeItem("firma");
+    setFirmaRaw(f);
+  };
+
+  return <AuthCtx.Provider value={{ me, can, login, logout, refresh, viewAs: previewing ? viewAs : null, setViewAs,
+    firmen, firma: me?.role === "admin" ? firma : "", setFirma }}>{children}</AuthCtx.Provider>;
 }
 
 // ---------- Theme ----------

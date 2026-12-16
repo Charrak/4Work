@@ -25,7 +25,8 @@ from ..ratelimit import upload_limiter
 from ..services import crypto, virenscan
 from ..schemas import DocumentOut
 from ..services.audit import audit
-from ..services.common import get_user_or_404, permissions_for
+from ..services.firma import default_firma, doc_visible, get_visible_user
+from ..services.common import permissions_for
 from ..utils import utcnow
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
@@ -79,15 +80,15 @@ def _may_see(d: Document, user: User, manage: bool, health: bool) -> bool:
 def _get(db: Session, user: User, doc_id: int, manage: bool) -> Document:
     d = db.get(Document, doc_id)
     health = "health.view" in permissions_for(db, user)
-    visible = d and _may_see(d, user, manage, health)
+    visible = d and _may_see(d, user, manage, health) and doc_visible(db, user, d)
     if not d or d.tenant_id != user.tenant_id or d.deleted_at or not visible:
         raise HTTPException(404, "Dokument nicht gefunden")
     return d
 
 
 @router.get("", response_model=list[DocumentOut])
-def list_documents(user_id: Optional[int] = None, user: User = Depends(require("documents.view")),
-                   db: Session = Depends(get_db)):
+def list_documents(user_id: Optional[int] = None, firma: Optional[str] = None,
+                   user: User = Depends(require("documents.view")), db: Session = Depends(get_db)):
     manage = "documents.manage" in permissions_for(db, user)
     q = select(Document).where(Document.tenant_id == user.tenant_id, Document.deleted_at.is_(None))
     if manage:
@@ -97,7 +98,7 @@ def list_documents(user_id: Optional[int] = None, user: User = Depends(require("
         q = q.where(or_(Document.user_id == user.id, Document.user_id.is_(None)))
     health = "health.view" in permissions_for(db, user)
     docs = [d for d in db.scalars(q.order_by(Document.created_at.desc()).limit(500)).all()
-            if _may_see(d, user, manage, health)]
+            if _may_see(d, user, manage, health) and doc_visible(db, user, d, firma)]
     names = _names(db, docs)
     return [_out(d, names) for d in docs]
 
@@ -116,7 +117,7 @@ async def upload_document(request: Request, filename: str = Query(..., min_lengt
             raise HTTPException(403, "Keine Berechtigung für diese Kategorie")
         user_id = user.id
     elif user_id:
-        get_user_or_404(db, user.tenant_id, user_id)
+        get_visible_user(db, user, user_id)
     if category == "attest" and not user_id:
         raise HTTPException(422, "Ein Attest muss einer Person zugeordnet sein")
     if category in HEALTH_CATEGORIES and user_id != user.id and "health.view" not in permissions_for(db, user):
@@ -146,6 +147,7 @@ async def upload_document(request: Request, filename: str = Query(..., min_lengt
     stored = uuid.uuid4().hex
     await run_in_threadpool((storage_dir() / stored).write_bytes, crypto.encrypt_doc(bytes(data)))
     doc = Document(tenant_id=user.tenant_id, user_id=user_id, category=category,
+                   firma=None if user_id else default_firma(db, user),
                    title=(title.strip() or name)[:200], filename=name, content_type=ALLOWED[ext],
                    size=len(data), stored_name=stored, uploaded_by=user.id)
     db.add(doc)

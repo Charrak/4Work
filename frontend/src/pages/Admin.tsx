@@ -3,7 +3,7 @@ import { resetStartDays } from "../period";
 import { Link } from "react-router-dom";
 import { ApiError, del, get, patch, post, put, uploadFile } from "../api";
 import { refreshLogo, useLogo } from "../branding";
-import { useAuth, useToast } from "../context";
+import { useAuth, useToast, withFirma } from "../context";
 import { useLoad } from "../hooks";
 import { fmtDate, fmtDateTime } from "../dates";
 import { ROLE_LABEL, WEEKDAYS, type Wage, type BackupInfo, type Dept, type Role, type ShiftTemplate, type SystemInfo, type User } from "../types";
@@ -61,14 +61,14 @@ export default function Admin() {
 // ---------- Mitarbeiter ----------
 function Users() {
   const toast = useToast();
-  const users = useLoad(() => get<User[]>("/users"), []);
+  const { can, firma } = useAuth();
+  const users = useLoad(() => get<User[]>(withFirma("/users", firma)), [firma]);
   const depts = useLoad(() => get<Dept[]>("/departments"), []);
   const prefs = useLoad(() => get<Record<string, string>>("/admin/settings").catch(() => ({} as Record<string, string>)), []);
   const [edit, setEdit] = useState<User | "new" | null>(null);
   const [wizard, setWizard] = useState(false);
   const [rights, setRights] = useState<User | null>(null);
   const [band, setBand] = useState<User | null>(null);
-  const { can } = useAuth();
   const act = async (fn: () => Promise<unknown>, msg: string) => {
     try { await fn(); toast(msg); users.reload(); } catch (e) { toast((e as Error).message, "error"); }
   };
@@ -126,6 +126,10 @@ function Users() {
 }
 
 function UserModal({ user, depts, defaultDays, onClose, onSaved }: { user: User | null; depts: Dept[]; defaultDays?: string; onClose: () => void; onSaved: () => void }) {
+  const { firmen, firma: switchFirma } = useAuth();
+  const firmaMap = useLoad(() => (firmen.length > 1 ? get<{ firma_of: Record<string, string> }>("/reports/datev/config") : Promise.resolve(null)), []);
+  const [firmaChosen, setFirmaChosen] = useState<string | null>(null);   // null = noch nicht geändert
+  const firmaValue = firmaChosen ?? (user ? firmaMap.data?.firma_of[String(user.id)] ?? "" : switchFirma ?? "");
   const toast = useToast();
   const [name, setName] = useState(user?.name ?? "");
   const [email, setEmail] = useState(user?.email ?? "");
@@ -162,6 +166,7 @@ function UserModal({ user, depts, defaultDays, onClose, onSaved }: { user: User 
       return;
     }
     const common = { name, email, role, department_ids: ids, supervisor_id: sup || null, ...pay, vacation_days: Number(days), work_days: workDays,
+      ...(firmen.length > 1 && firmaValue ? { firma: firmaValue } : {}),
       weekly_hours: weekly === "" ? null : Number(weekly.replace(",", ".")),
       is_minor: minor, is_minijob: minijob, is_casual: casual, minijob_limit: minijob && mjLimit.trim() !== "" ? Number(mjLimit.replace(",", ".")) : null, arbeitsmedizin_datum: amDatum || null, ...(rateFrom ? { rate_valid_from: rateFrom } : {}) };
     const send = (extra: object) => user ? patch(`/users/${user.id}`, { ...common, ...extra, version: user.version }) : post("/users", { ...common, ...extra, password });
@@ -189,6 +194,14 @@ function UserModal({ user, depts, defaultDays, onClose, onSaved }: { user: User 
             {(Object.keys(ROLE_LABEL) as Role[]).map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
           </select>
         </Field>
+        {firmen.length > 1 && (
+          <Field label="Lohnfirma" hint="Planer sehen und verwalten nur die Personen ihrer Firma.">
+            <select value={firmaValue} onChange={(e) => setFirmaChosen(e.target.value)}>
+              <option value="">— keine —</option>
+              {firmen.map((f) => <option key={f.key} value={f.key}>{f.name}</option>)}
+            </select>
+          </Field>
+        )}
         <Field label="Vorgesetzte/r" hint="Urlaubsanträge dieser Person landen hier zuerst. Leer = alle, die Urlaub genehmigen dürfen.">
           <select value={sup} onChange={(e) => setSup(Number(e.target.value))}>
             <option value={0}>— keine/r (alle Genehmiger) —</option>

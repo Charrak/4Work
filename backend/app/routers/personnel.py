@@ -17,10 +17,11 @@ from ..db import get_db
 from ..deps import require
 from ..models import AuditLog, Contract, ContractTemplate, Document, LeaveRequest, PersonnelRecord, Setting, Tenant, User, WageHistory
 from .leave import leave_days
+from ..services.firma import get_visible_user
 from ..services import crypto, personalbogen, vertraege, vorlagenfelder
 from ..services.payroll import hourly_equivalent
 from ..services.audit import audit
-from ..services.common import changed, check_version, get_user_or_404, permissions_for
+from ..services.common import changed, check_version, permissions_for
 from ..utils import utcnow
 from .leave import _balance
 from .reports import compute_summary
@@ -46,7 +47,7 @@ def _clean(v: Optional[str]) -> Optional[str]:
 @router.get("/{user_id}")
 def get_file(user_id: int, request: Request, user: User = Depends(require("users.manage")),
              db: Session = Depends(get_db)):
-    t = get_user_or_404(db, user.tenant_id, user_id)
+    t = get_visible_user(db, user, user_id)
     _admin_only(user, t.role)
     year = date.today().year
     y0 = datetime(year, 1, 1)
@@ -111,7 +112,7 @@ def get_file(user_id: int, request: Request, user: User = Depends(require("users
 @router.put("/{user_id}")
 def update_file(user_id: int, body: PersonnelIn, request: Request, user: User = Depends(require("users.manage")),
                 db: Session = Depends(get_db)):
-    t = get_user_or_404(db, user.tenant_id, user_id)
+    t = get_visible_user(db, user, user_id)
     _admin_only(user, t.role)
     check_version(t, body.version)
     if body.hire_date and body.contract_end and body.contract_end < body.hire_date:
@@ -160,7 +161,7 @@ def _record(db: Session, t: User) -> dict:
 @router.get("/{user_id}/fragebogen")
 def get_fragebogen(user_id: int, request: Request, user: User = Depends(require("users.manage")),
                    db: Session = Depends(get_db)):
-    t = get_user_or_404(db, user.tenant_id, user_id)
+    t = get_visible_user(db, user, user_id)
     _admin_only(user, t.role)
     data = _record(db, t)
     if not data:   # Vorbelegung aus vorhandenen Stammdaten
@@ -197,7 +198,7 @@ def fragebogen_check(body: FragebogenIn, user: User = Depends(require("users.man
 @router.put("/{user_id}/fragebogen")
 def put_fragebogen(user_id: int, body: FragebogenIn, request: Request, user: User = Depends(require("users.manage")),
                    db: Session = Depends(get_db)):
-    t = get_user_or_404(db, user.tenant_id, user_id)
+    t = get_visible_user(db, user, user_id)
     _admin_only(user, t.role)
     try:
         data = personalbogen.validate(body.data)
@@ -359,7 +360,7 @@ def _get_contract(db: Session, user: User, user_id: int, cid: int) -> Contract:
 
 @router.get("/{user_id}/vertraege")
 def list_contracts(user_id: int, user: User = Depends(require("users.manage")), db: Session = Depends(get_db)):
-    t = get_user_or_404(db, user.tenant_id, user_id)
+    t = get_visible_user(db, user, user_id)
     _admin_only(user, t.role)
     rows = db.scalars(select(Contract).where(Contract.user_id == t.id, Contract.tenant_id == user.tenant_id)
                       .order_by(Contract.start_date.desc(), Contract.id.desc())).all()
@@ -374,7 +375,7 @@ def list_contracts(user_id: int, user: User = Depends(require("users.manage")), 
 @router.get("/{user_id}/vertraege/{cid}")
 def get_contract(user_id: int, cid: int, request: Request, user: User = Depends(require("users.manage")),
                  db: Session = Depends(get_db)):
-    t = get_user_or_404(db, user.tenant_id, user_id)
+    t = get_visible_user(db, user, user_id)
     _admin_only(user, t.role)
     c = _get_contract(db, user, t.id, cid)
     audit(db, user, "contract.view", f"user={t.id} vertrag={c.id}", request)
@@ -385,7 +386,7 @@ def get_contract(user_id: int, cid: int, request: Request, user: User = Depends(
 @router.post("/{user_id}/vertraege", status_code=201)
 def create_contract(user_id: int, body: ContractIn, request: Request, user: User = Depends(require("users.manage")),
                     db: Session = Depends(get_db)):
-    t = get_user_or_404(db, user.tenant_id, user_id)
+    t = get_visible_user(db, user, user_id)
     _admin_only(user, t.role)
     terms = _check_contract(body)
     tpl = _check_source(db, user, body)
@@ -409,7 +410,7 @@ class ContractUpdate(ContractIn):
 def update_contract(user_id: int, cid: int, body: ContractUpdate, request: Request,
                     user: User = Depends(require("users.manage")), db: Session = Depends(get_db)):
     """Nur Entwürfe sind änderbar. Ohne 'text' wird der Text aus den Daten neu erzeugt, mit 'text' frei bearbeitet."""
-    t = get_user_or_404(db, user.tenant_id, user_id)
+    t = get_visible_user(db, user, user_id)
     _admin_only(user, t.role)
     c = _get_contract(db, user, t.id, cid)
     if c.status != "entwurf":
@@ -430,7 +431,7 @@ def update_contract(user_id: int, cid: int, body: ContractUpdate, request: Reque
 @router.delete("/{user_id}/vertraege/{cid}", status_code=204)
 def delete_contract(user_id: int, cid: int, request: Request, user: User = Depends(require("users.manage")),
                     db: Session = Depends(get_db)):
-    t = get_user_or_404(db, user.tenant_id, user_id)
+    t = get_visible_user(db, user, user_id)
     _admin_only(user, t.role)
     c = _get_contract(db, user, t.id, cid)
     if c.status != "entwurf":
@@ -451,7 +452,7 @@ class SignIn(BaseModel):
 def sign_contract(user_id: int, cid: int, body: SignIn, request: Request, user: User = Depends(require("users.manage")),
                   db: Session = Depends(get_db)):
     """Vertrag als unterschrieben markieren; auf Wunsch Wochenstunden, Urlaub, Lohn usw. in die Stammdaten übernehmen."""
-    t = get_user_or_404(db, user.tenant_id, user_id)
+    t = get_visible_user(db, user, user_id)
     _admin_only(user, t.role)
     c = _get_contract(db, user, t.id, cid)
     if c.status != "entwurf":
@@ -516,7 +517,7 @@ def _drop_doc(db: Session, doc_id: Optional[int]) -> None:
 def contract_field_values(user_id: int, cid: int, request: Request, user: User = Depends(require("users.manage")),
                           db: Session = Depends(get_db)):
     """Werte für die Ausfüllfelder der PDF-Vorlage (aus Personalfragebogen, Vertragsdaten und Firmendaten)."""
-    t = get_user_or_404(db, user.tenant_id, user_id)
+    t = get_visible_user(db, user, user_id)
     _admin_only(user, t.role)
     c = _get_contract(db, user, t.id, cid)
     tpl = db.get(ContractTemplate, c.template_id) if c.template_id else None
@@ -542,7 +543,7 @@ async def upload_contract_pdf(user_id: int, cid: int, request: Request, art: str
     from fastapi.concurrency import run_in_threadpool
     if art not in PDF_KINDS:
         raise HTTPException(422, "art muss 'vertrag' oder 'unterschrieben' sein")
-    t = get_user_or_404(db, user.tenant_id, user_id)
+    t = get_visible_user(db, user, user_id)
     _admin_only(user, t.role)
     c = _get_contract(db, user, t.id, cid)
     if art == "vertrag" and c.status != "entwurf":
@@ -572,7 +573,7 @@ def contract_pdf(user_id: int, cid: int, request: Request, art: str = "vertrag",
     from ..config import settings
     if art not in PDF_KINDS:
         raise HTTPException(422, "art muss 'vertrag' oder 'unterschrieben' sein")
-    t = get_user_or_404(db, user.tenant_id, user_id)
+    t = get_visible_user(db, user, user_id)
     _admin_only(user, t.role)
     c = _get_contract(db, user, t.id, cid)
     d = db.get(Document, getattr(c, PDF_KINDS[art]) or 0)
