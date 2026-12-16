@@ -14,7 +14,7 @@ const GROUPS: [string, string[]][] = [
   ["Urlaub", ["leave.request", "leave.approve"]],
   ["Zeiterfassung", ["time.clock", "time.approve"]],
   ["Aufgaben & Chat", ["tasks.do", "tasks.create", "tasks.manage", "tasks.stats", "tasks.stats_people", "chat.use"]],
-  ["Personal", ["users.view", "users.manage", "contracts.templates", "documents.view", "documents.manage", "health.view"]],
+  ["Personal", ["users.view", "users.manage", "documents.view", "documents.manage", "health.view"]],
   ["Berichte", ["reports.view", "reports.wages"]],
   ["System", ["roles.manage", "settings.manage", "design.expert", "admin.audit", "admin.backup"]],
 ];

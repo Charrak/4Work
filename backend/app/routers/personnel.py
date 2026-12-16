@@ -15,14 +15,16 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import require
-from ..models import AuditLog, Contract, ContractTemplate, Document, LeaveRequest, PersonnelRecord, Setting, Tenant, User, WageHistory
+from ..models import AuditLog, Contract, Document, LeaveRequest, PersonnelRecord, Setting, Tenant, User, WageHistory
 from .leave import leave_days
 from ..services.firma import get_visible_user
-from ..services import crypto, personalbogen, vertraege, vorlagenfelder
+from ..config import settings
+from ..services import crypto, personalbogen, vertraege, virenscan
 from ..services.payroll import hourly_equivalent
 from ..services.audit import audit
 from ..services.common import changed, check_version, permissions_for
 from ..utils import utcnow
+from fastapi.concurrency import run_in_threadpool
 from .leave import _balance
 from .reports import compute_summary
 from .users import _admin_only
@@ -222,8 +224,7 @@ class ContractIn(BaseModel):
     start_date: date
     end_date: Optional[date] = None
     terms: dict = {}
-    source: str = "text"            # text = Mustervertrag der App, vorlage = eigene Vorlage (PDF oder Text), pdf = fertiges PDF
-    template_id: Optional[int] = None
+    source: str = "text"            # text = Mustervertrag der App, pdf = fertiges PDF (Upload)
     title: Optional[str] = Field(default=None, max_length=200)
 
 
@@ -291,31 +292,20 @@ def _terms(raw: dict) -> dict:
     return out
 
 
-def _check_source(db: Session, user: User, body: ContractIn) -> Optional[ContractTemplate]:
-    if body.source not in ("text", "vorlage", "pdf"):
+def _check_source(body: ContractIn) -> None:
+    if body.source not in ("text", "pdf"):
         raise HTTPException(422, "Unbekannte Vertragsquelle")
     if body.kind == "sonstiges":
-        if not (body.title or "").strip() and body.source != "vorlage":
+        if not (body.title or "").strip():
             raise HTTPException(422, "Bitte eine Bezeichnung angeben (z. B. Schlüsselübergabe)")
         if body.source == "text":
-            raise HTTPException(422, "Für sonstige Vereinbarungen bitte eine eigene Vorlage wählen oder ein PDF hochladen")
-    if body.source != "vorlage":
-        return None
-    t = db.get(ContractTemplate, body.template_id or 0)
-    if not t or t.tenant_id != user.tenant_id or t.deleted_at:
-        raise HTTPException(422, "Bitte eine Vorlage auswählen")
-    return t
+            raise HTTPException(422, "Für sonstige Vereinbarungen bitte ein eigenes PDF hochladen")
 
 
-def _contract_text(db: Session, user: User, t: User, c: Contract, tpl: Optional[ContractTemplate], source: str,
-                   terms: dict, custom: Optional[str] = None) -> str:
-    """Text des Vertrags: frei bearbeitet, Text-Vorlage mit Platzhaltern oder Mustervertrag der App. PDF-Verträge: leer."""
+def _contract_text(c: Contract, t: User, db: Session, user: User, source: str, terms: dict, custom: Optional[str] = None) -> str:
+    """Text des Vertrags: frei bearbeitet oder Mustervertrag der App. PDF-Verträge: leer."""
     if custom:
         return custom
-    if source == "vorlage" and tpl is not None and not tpl.stored_name:
-        values = vorlagenfelder.werte(_record(db, t), t.name, t.email, c.kind, c.start_date, c.end_date,
-                                      terms, _employer(db, user.tenant_id, t.id))
-        return vertraege.fill_placeholders(tpl.text or "", values)
     if source == "text":
         return vertraege.render(c.kind, terms, _employer(db, user.tenant_id, t.id), _employee(db, t), c.start_date, c.end_date)
     return ""
@@ -338,12 +328,28 @@ def _check_contract(body: ContractIn) -> dict:
     return _terms(body.terms or {})
 
 
+async def read_pdf(request: Request) -> bytes:
+    max_bytes = settings.max_upload_mb * 1024 * 1024
+    cl = request.headers.get("content-length")
+    if cl and cl.isdigit() and int(cl) > max_bytes:
+        raise HTTPException(413, f"Datei zu groß (maximal {settings.max_upload_mb} MB)")
+    data = bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data) > max_bytes:
+            raise HTTPException(413, f"Datei zu groß (maximal {settings.max_upload_mb} MB)")
+    if not bytes(data[:4]) == b"%PDF":
+        raise HTTPException(422, "Bitte eine PDF-Datei hochladen")
+    await run_in_threadpool(virenscan.check_upload, bytes(data))
+    return bytes(data)
+
+
 def _contract_out(c: Contract, with_text: bool = False) -> dict:
     out = {"id": c.id, "kind": c.kind, "kind_label": _label(c), "title": c.title, "status": c.status,
            "start_date": c.start_date.isoformat(), "end_date": c.end_date.isoformat() if c.end_date else None,
            "signed_at": c.signed_at.isoformat() if c.signed_at else None,
            "terms": json.loads(c.terms or "{}"), "created_at": c.created_at.isoformat() + "Z",
-           "source": "vorlage" if c.template_id else ("pdf" if not c.text else "text"), "template_id": c.template_id,
+           "source": "pdf" if not c.text else "text",
            "is_text": bool(c.text),
            "has_pdf": bool(c.document_id), "has_signed_pdf": bool(c.signed_document_id)}
     if with_text:
@@ -389,12 +395,11 @@ def create_contract(user_id: int, body: ContractIn, request: Request, user: User
     t = get_visible_user(db, user, user_id)
     _admin_only(user, t.role)
     terms = _check_contract(body)
-    tpl = _check_source(db, user, body)
+    _check_source(body)
     c = Contract(tenant_id=user.tenant_id, user_id=t.id, kind=body.kind, status="entwurf",
                  start_date=body.start_date, end_date=body.end_date if body.kind not in ("aenderung", "sonstiges") else None,
-                 terms=json.dumps(terms, ensure_ascii=False), created_by=user.id, template_id=tpl.id if tpl else None,
-                 title=((body.title or "").strip() or (tpl.name if tpl and body.kind == "sonstiges" else None)))
-    c.text = _contract_text(db, user, t, c, tpl, body.source, terms)
+                 terms=json.dumps(terms, ensure_ascii=False), created_by=user.id, title=(body.title or "").strip() or None)
+    c.text = _contract_text(c, t, db, user, body.source, terms)
     db.add(c)
     db.flush()
     audit(db, user, "contract.create", f"user={t.id} vertrag={c.id} art={c.kind}", request)
@@ -416,13 +421,12 @@ def update_contract(user_id: int, cid: int, body: ContractUpdate, request: Reque
     if c.status != "entwurf":
         raise HTTPException(409, "Unterschriebene Verträge können nicht mehr geändert werden – bitte eine Änderungsvereinbarung anlegen")
     terms = _check_contract(body)
-    tpl = _check_source(db, user, body)
-    c.template_id = tpl.id if tpl else None
+    _check_source(body)
     c.kind, c.start_date = body.kind, body.start_date
     c.end_date = body.end_date if body.kind not in ("aenderung", "sonstiges") else None
-    c.title = (body.title or "").strip() or (tpl.name if tpl and body.kind == "sonstiges" else None)
+    c.title = (body.title or "").strip() or None
     c.terms = json.dumps(terms, ensure_ascii=False)
-    c.text = _contract_text(db, user, t, c, tpl, body.source, terms, body.text)
+    c.text = _contract_text(c, t, db, user, body.source, terms, body.text)
     audit(db, user, "contract.update", f"user={t.id} vertrag={c.id}", request)
     db.commit()
     return _contract_out(c, with_text=True)
@@ -513,22 +517,6 @@ def _drop_doc(db: Session, doc_id: Optional[int]) -> None:
         delete_file(d)
 
 
-@router.get("/{user_id}/vertraege/{cid}/felddaten")
-def contract_field_values(user_id: int, cid: int, request: Request, user: User = Depends(require("users.manage")),
-                          db: Session = Depends(get_db)):
-    """Werte für die Ausfüllfelder der PDF-Vorlage (aus Personalfragebogen, Vertragsdaten und Firmendaten)."""
-    t = get_visible_user(db, user, user_id)
-    _admin_only(user, t.role)
-    c = _get_contract(db, user, t.id, cid)
-    tpl = db.get(ContractTemplate, c.template_id) if c.template_id else None
-    values = vorlagenfelder.werte(_record(db, t), t.name, t.email, c.kind, c.start_date, c.end_date,
-                                  json.loads(c.terms or "{}"), _employer(db, user.tenant_id, t.id))
-    audit(db, user, "contract.fill", f"user={t.id} vertrag={c.id}", request)
-    db.commit()
-    return {"values": values, "template": {"id": tpl.id, "name": tpl.name, "fields": json.loads(tpl.fields or "[]")}
-            if tpl and tpl.tenant_id == user.tenant_id else None}
-
-
 PDF_KINDS = {"vertrag": "document_id", "unterschrieben": "signed_document_id"}
 
 
@@ -538,9 +526,7 @@ async def upload_contract_pdf(user_id: int, cid: int, request: Request, art: str
     """PDF an einen Vertrag hängen: art=vertrag (ausgefüllte Vorlage oder fertiger Vertrag, nur im Entwurf)
     oder art=unterschrieben (eingescannter, unterschriebener Vertrag). Ein vorhandenes PDF wird ersetzt."""
     from .documents import storage_dir
-    from .vertragsvorlagen import read_pdf
     import uuid
-    from fastapi.concurrency import run_in_threadpool
     if art not in PDF_KINDS:
         raise HTTPException(422, "art muss 'vertrag' oder 'unterschrieben' sein")
     t = get_visible_user(db, user, user_id)
