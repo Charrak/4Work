@@ -69,7 +69,6 @@ function Layout() {
     { to: "/plan", label: "Dienstplan", icon: "📅", show: can("shifts.view"), mobile: true },
     { to: "/zeit", label: "Zeit", icon: "⏱️", show: can("time.clock") || can("time.approve"), mobile: true },
     { to: "/urlaub", label: "Urlaub", icon: "🌴", show: can("leave.request") || can("leave.approve"), mobile: true },
-    { to: "/aufgaben", label: "Aufgaben", icon: "✅", show: can("tasks.do") || can("tasks.create") || can("tasks.manage"), mobile: true },
     { to: "/tausch", label: "Tausch", icon: "🔁", show: can("shifts.view"), mobile: false },
     { to: "/chat", label: "Chat", icon: "💬", show: can("chat.use"), mobile: false },
     { to: "/dokumente", label: "Dokumente", icon: "📄", show: can("documents.view"), mobile: false },
@@ -81,7 +80,7 @@ function Layout() {
   const themeLabel = theme === "auto" ? "automatisch" : theme === "light" ? "hell" : "dunkel";
   const themeIcon = theme === "auto" ? "🌓" : theme === "light" ? "☀️" : "🌙";
   const logo = useLogo();
-  const primary = visible.filter((i) => ["/", "/plan", "/zeit", "/urlaub", "/aufgaben", "/berichte", "/verwaltung"].includes(i.to));
+  const primary = visible.filter((i) => ["/", "/plan", "/zeit", "/urlaub", "/berichte", "/verwaltung"].includes(i.to));
   const secondary = visible.filter((i) => !primary.includes(i));
   return (
     <div className="shell topnav-shell">
