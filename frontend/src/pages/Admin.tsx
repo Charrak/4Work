@@ -8,7 +8,6 @@ import { useLoad } from "../hooks";
 import { fmtDate, fmtDateTime } from "../dates";
 import { ROLE_LABEL, WEEKDAYS, type Wage, type BackupInfo, type Dept, type Role, type ShiftTemplate, type SystemInfo, type User } from "../types";
 import { Badge, Btn, Card, Empty, ErrorBox, Field, Modal, Spinner } from "../ui";
-import VertragsVorlagen from "./Vertragsvorlagen";
 import MitarbeiterAssistent from "./Assistent";
 import { FeiertagListe, InvitesCard, MailCard, NfcModal, RightsModal, TerminalCard } from "./PersonalTools";
 import { BUNDESLAENDER } from "../types";
@@ -16,7 +15,7 @@ import { AuditTab, LogsTab } from "./Protokolle";
 import { LoeschfristenCard, SicherheitCard } from "./Datenschutz";
 import HantiSettings from "./HantiSettings";
 
-type Tab = "hanti" | "datenschutz" | "users" | "roles" | "depts" | "templates" | "vertraege" | "settings" | "system" | "audit" | "logs" | "backups";
+type Tab = "hanti" | "datenschutz" | "users" | "roles" | "depts" | "templates" | "settings" | "system" | "audit" | "logs" | "backups";
 
 export default function Admin() {
   const { can } = useAuth();
@@ -25,7 +24,6 @@ export default function Admin() {
     { id: "roles", label: "Rollen & Rechte", show: can("roles.manage") },
     { id: "depts", label: "Abteilungen", show: can("shifts.manage") },
     { id: "templates", label: "Schichtvorlagen", show: can("shifts.manage") },
-    { id: "vertraege", label: "Vertragsvorlagen", show: can("contracts.templates") },
     { id: "settings", label: "Einstellungen", show: can("settings.manage") },
     { id: "system", label: "System", show: can("admin.audit") },
     { id: "audit", label: "Protokoll", show: can("admin.audit") },
@@ -46,7 +44,6 @@ export default function Admin() {
       {tab === "roles" && <Roles />}
       {tab === "depts" && <Departments />}
       {tab === "templates" && <Templates />}
-      {tab === "vertraege" && <VertragsVorlagen />}
       {tab === "settings" && <SettingsTab />}
       {tab === "system" && <SystemTab />}
       {tab === "audit" && <AuditTab />}
