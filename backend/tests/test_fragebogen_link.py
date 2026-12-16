@@ -15,27 +15,27 @@ def test_invite_fill_and_take_over(world):
     form = pub.get(f"/api/oeffentlich/fragebogen/{token}").json()
     assert form["prefill"]["vorname"] == "Lena" and form["sections"]
     keys = {f["key"] for sec in form["sections"] for f in sec["fields"]}
-    assert not keys & {"eintrittsdatum", "wochenstunden", "art", "taetigkeit", "befristet"} and "iban" in keys and "schulabschluss" in keys
-    assert pub.post(f"/api/oeffentlich/fragebogen/{token}", json={"data": {"iban": "DE00"}, "consent": True}).status_code == 422
+    assert keys == {"vorname", "nachname", "email_privat", "telefon", "personalnummer"}
+    assert pub.post(f"/api/oeffentlich/fragebogen/{token}", json={"data": {"email_privat": "nicht-gut"}, "consent": True}).status_code == 422
     assert pub.post(f"/api/oeffentlich/fragebogen/{token}", json={"data": {}, "consent": False}).status_code == 422
-    ok = pub.post(f"/api/oeffentlich/fragebogen/{token}", json={"data": {"vorname": "Lena", "nachname": "Hoffmann", "steuerklasse": "1",
-                                                                        "sv_nummer": "65230701J008", "ort": "Eschweiler", "wochenstunden": "40"}, "consent": True})
+    ok = pub.post(f"/api/oeffentlich/fragebogen/{token}", json={"data": {"vorname": "Lena", "nachname": "Hoffmann",
+                                                                        "email_privat": "lena@example.de", "telefon": "0241 123456",
+                                                                        "iban": "DE00 nicht erfasst"}, "consent": True})
     assert ok.status_code == 200, ok.text
-    assert "Eintrittsdatum" not in ok.json()["missing"]
+    assert ok.json()["complete"] is True
     assert pub.get(f"/api/oeffentlich/fragebogen/{token}").status_code == 404              # nur einmal
     from app.db import SessionLocal
-    from app.models import FragebogenInvite
     with SessionLocal() as db:
         raw = db.execute(__import__("sqlalchemy").text("select data, email from fragebogen_invites")).first()
-    assert raw[0] and "65230701J008" not in raw[0] and "lena@example.de" not in raw[1]      # verschlüsselt
+    assert raw[0] and "0241 123456" not in raw[0] and "lena@example.de" not in raw[1]      # verschlüsselt
     lst = admin.get("/api/personnel/einladungen").json()["items"]
     assert lst[0]["status"] == "eingereicht"
     det = admin.get(f"/api/personnel/einladungen/{inv['id']}").json()
-    assert det["data"]["sv_nummer"] == "65230701J008"
+    assert det["data"]["telefon"] == "0241 123456" and "iban" not in det["data"]
     t = admin.post(f"/api/personnel/einladungen/{inv['id']}/uebernehmen", json={"user_id": ids["anna"]})
     assert t.status_code == 200
     fb = admin.get(f"/api/personnel/{ids['anna']}/fragebogen").json()["data"]
-    assert fb["sv_nummer"] == "65230701J008" and fb["ort"] == "Eschweiler" and fb.get("wochenstunden") != 40
+    assert fb["telefon"] == "0241 123456" and fb["email_privat"] == "lena@example.de"
     assert admin.get(f"/api/personnel/einladungen/{inv['id']}").json()["data"] == {}           # Kopie gelöscht
     anna = world["new_client"]("anna@test.de")
     assert anna.get("/api/personnel/einladungen").status_code == 403

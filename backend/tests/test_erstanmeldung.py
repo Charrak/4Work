@@ -77,14 +77,16 @@ def test_welcome_mail_without_smtp(world):
 
 def test_fragebogen_check_and_bring_list(world):
     admin, ids = world["admin"], world["ids"]
-    r = admin.post("/api/personnel/schema/fragebogen/pruefen", json={"data": {"vorname": "Lena", "nachname": "Hoffmann", "iban": "DE00 1234"}}).json()
-    assert r["ok"] is False and "IBAN" in r["error"]
-    r = admin.post("/api/personnel/schema/fragebogen/pruefen", json={"data": {"vorname": "Lena", "nachname": "Hoffmann"}}).json()
-    assert r["ok"] is True and "Steuer-Identifikationsnummer" in r["missing"]
+    r = admin.post("/api/personnel/schema/fragebogen/pruefen", json={"data": {"vorname": "Lena", "nachname": "Hoffmann",
+                                                                          "email_privat": "keine-mail"}}).json()
+    assert r["ok"] is False and "E-Mail" in r["error"]
+    r = admin.post("/api/personnel/schema/fragebogen/pruefen", json={"data": {"vorname": "Lena", "nachname": "Hoffmann",
+                                                                          "email_privat": "lena@example.de"}}).json()
+    assert r["ok"] is True and "Telefonnummer" in r["missing"]
     from app.routers.users import welcome_text
     from app.db import SessionLocal
     from app.models import User
     with SessionLocal() as db:
         a, t = db.get(User, ids["anna"]), db.query(User).filter(User.email == "admin@test.de").one()
-        _, text = welcome_text(db, t, a, "x", None, ["Sozialversicherungsausweis", "Hallenschuhe"])
+        _, text = welcome_text(db, t, a, "x", None, ["Unterschriebener Arbeitsvertrag", "Hallenschuhe"])
     assert "Bitte bring zu deinem ersten Arbeitstag mit:" in text and "• Hallenschuhe" in text

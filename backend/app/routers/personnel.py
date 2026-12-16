@@ -260,9 +260,7 @@ def _employer(db: Session, tenant_id: int, user_id: Optional[int] = None) -> dic
 def _employee(db: Session, t: User) -> dict:
     d = _record(db, t)
     name = " ".join(x for x in (d.get("vorname"), d.get("nachname")) if x) or t.name
-    addr = ", ".join(x for x in (d.get("strasse"), " ".join(y for y in (d.get("plz"), d.get("ort")) if y)) if x)
-    birth = vertraege.de_date(d["geburtsdatum"]) if d.get("geburtsdatum") else ""
-    return {"name": name, "address": addr, "birth": birth}
+    return {"name": name, "address": "", "birth": ""}   # Anschrift und Geburtsdatum werden nicht mehr erfasst
 
 
 TERM_KEYS = {"job_title": str, "duties": str, "workplace": str, "weekly_hours": float, "work_days": str,

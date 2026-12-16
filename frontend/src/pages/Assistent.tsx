@@ -14,24 +14,17 @@ interface QField { key: string; label: string; type?: string; options?: string[]
 export interface QSection { id: string; title: string; fields: QField[] }
 export interface FbCheck { ok: boolean; error: string | null; hints: string[]; missing: string[]; complete: boolean }
 /** Wichtige Angaben für die Lohnabrechnung (wie auf dem Server) */
-const IMPORTANT = ["nachname", "vorname", "geburtsdatum", "strasse", "ort", "steuer_id", "steuerklasse", "sv_nummer", "krankenkasse", "iban", "eintrittsdatum"];
+const IMPORTANT = ["nachname", "vorname", "email_privat", "telefon"];
 
 /** Was die neue Person mitbringen kann – passend zu fehlenden Angaben vorausgewählt. */
 export const BRING: { text: string; keys: string[] }[] = [
-  { text: "Personalausweis oder Reisepass", keys: ["geburtsdatum", "strasse", "ort"] },
-  { text: "Steuer-Identifikationsnummer und Steuerklasse (z. B. Brief vom Bundeszentralamt für Steuern oder letzte Lohnsteuerbescheinigung)", keys: ["steuer_id", "steuerklasse"] },
-  { text: "Sozialversicherungsausweis bzw. Rentenversicherungsnummer", keys: ["sv_nummer"] },
-  { text: "Mitgliedsbescheinigung deiner Krankenkasse", keys: ["krankenkasse"] },
-  { text: "Bankverbindung (IBAN) für die Gehaltszahlung", keys: ["iban"] },
-  { text: "Notfallkontakt (Name und Telefonnummer)", keys: ["notfall_name", "notfall_telefon"] },
   { text: "Unterschriebener Arbeitsvertrag", keys: [] },
   { text: "Nachweise über Ausbildung, Lizenzen und Zertifikate (z. B. Trainer-Lizenz)", keys: [] },
   { text: "Erste-Hilfe-Nachweis (falls vorhanden)", keys: [] },
-  { text: "Minijob: unterschriebener Antrag auf Befreiung von der Rentenversicherungspflicht", keys: ["rv_befreiung"] },
   { text: "Sportkleidung und saubere Hallenschuhe", keys: [] },
 ];
 export const missingKeys = (fb: Record<string, string>) =>
-  [...IMPORTANT, "notfall_name", "notfall_telefon", ...(fb.art === "Minijob (geringfügig)" ? ["rv_befreiung"] : [])].filter((k) => !String(fb[k] ?? "").trim());
+  [...IMPORTANT].filter((k) => !String(fb[k] ?? "").trim());
 export const defaultBring = (missing: string[]) => BRING.filter((b) => b.keys.some((k) => missing.includes(k))).map((b) => b.text);
 
 const ROLE_TEXT: Record<Role, string> = {
