@@ -71,20 +71,22 @@ def create_invite(body: InviteIn, request: Request, user: User = Depends(require
     db.add(inv)
     db.flush()
     link = f"{settings.app_url}/fragebogen/{token}"
-    sent, msg = False, ""
-    if body.send:
-        first = inv.name.split(" ")[0]
-        company = _company(db, user.tenant_id)
-        sent, msg = send_mail_detail(inv.email, f"{company}: bitte Personalfragebogen ausfüllen", "\n".join([
-            f"Hallo {first},", "",
-            f"für deinen Start bei {company} brauchen wir ein paar Angaben für die Lohnabrechnung "
-            "(z. B. Steuer-ID, Sozialversicherungsnummer, Krankenkasse, Bankverbindung).", "",
-            "Bitte fülle den Fragebogen über diesen persönlichen Link aus (gültig 14 Tage, nur einmal):", link, "",
-            "Die Verbindung ist verschlüsselt, deine Angaben werden verschlüsselt gespeichert und nur von der Personalverwaltung gesehen.", "",
-            "Viele Grüße", user.name, company]), load_config(user.tenant_id))
+    sent, msg = _send_invite_mail(db, user, inv, link) if body.send else (False, "")
     audit(db, user, "personnel.invite", f"einladung={inv.id} user={body.user_id or '-'} mail={'ja' if sent else 'nein'}", request)
     db.commit()
     return {**_out(inv), "link": link, "mail_sent": sent, "mail_message": msg}
+
+
+def _send_invite_mail(db: Session, user: User, inv: FragebogenInvite, link: str) -> tuple[bool, str]:
+    first = inv.name.split(" ")[0]
+    company = _company(db, user.tenant_id)
+    return send_mail_detail(inv.email, f"{company}: bitte Personalfragebogen ausfüllen", "\n".join([
+        f"Hallo {first},", "",
+        f"für deinen Start bei {company} brauchen wir ein paar Angaben für die Lohnabrechnung "
+        "(z. B. Steuer-ID, Sozialversicherungsnummer, Krankenkasse, Bankverbindung).", "",
+        "Bitte fülle den Fragebogen über diesen persönlichen Link aus (gültig 14 Tage, nur einmal):", link, "",
+        "Die Verbindung ist verschlüsselt, deine Angaben werden verschlüsselt gespeichert und nur von der Personalverwaltung gesehen.", "",
+        "Viele Grüße", user.name, company]), load_config(user.tenant_id))
 
 
 @router.get("/personnel/einladungen")
@@ -141,6 +143,23 @@ def discard(inv_id: int, request: Request, user: User = Depends(require("users.m
     i.status, i.data = "verworfen", ""
     audit(db, user, "personnel.invite_discard", f"einladung={i.id}", request)
     db.commit()
+
+
+@router.post("/personnel/einladungen/{inv_id}/erneut-senden")
+def resend_invite(inv_id: int, request: Request, user: User = Depends(require("users.manage")), db: Session = Depends(get_db)):
+    """Offenen Link erneut verschicken: neuer Token und neue Laufzeit, der alte Link wird ungültig."""
+    if not https_ok():
+        raise HTTPException(409, "Aus Datenschutzgründen geht der Fragebogen-Link nur über eine verschlüsselte Verbindung (HTTPS).")
+    i = _inv(db, user.tenant_id, inv_id)
+    if i.status != "offen":
+        raise HTTPException(409, "Nur offene Fragebögen können erneut verschickt werden")
+    token = secrets.token_urlsafe(32)
+    i.token_hash, i.expires_at = _hash(token), utcnow() + VALID
+    link = f"{settings.app_url}/fragebogen/{token}"
+    sent, msg = _send_invite_mail(db, user, i, link)
+    audit(db, user, "personnel.invite_resend", f"einladung={i.id} mail={'ja' if sent else 'nein'}", request)
+    db.commit()
+    return {**_out(i), "link": link, "mail_sent": sent, "mail_message": msg}
 
 
 # ---------- öffentlich: über den Link ----------

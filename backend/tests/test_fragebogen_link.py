@@ -41,6 +41,21 @@ def test_invite_fill_and_take_over(world):
     assert anna.get("/api/personnel/einladungen").status_code == 403
 
 
+def test_invite_resend_replaces_link(world):
+    admin = world["admin"]
+    inv = admin.post("/api/personnel/einladungen", json={"email": "neu@example.de", "name": "Neu Person", "send": False}).json()
+    old_token = inv["link"].rsplit("/", 1)[1]
+    r = admin.post(f"/api/personnel/einladungen/{inv['id']}/erneut-senden")
+    assert r.status_code == 200, r.text
+    new_token = r.json()["link"].rsplit("/", 1)[1]
+    assert new_token != old_token and r.json()["mail_sent"] is False
+    pub = TestClient(app)
+    assert pub.get(f"/api/oeffentlich/fragebogen/{old_token}").status_code == 404      # alter Link ungültig
+    assert pub.get(f"/api/oeffentlich/fragebogen/{new_token}").status_code == 200      # neuer Link gilt
+    admin.delete(f"/api/personnel/einladungen/{inv['id']}")
+    assert admin.post(f"/api/personnel/einladungen/{inv['id']}/erneut-senden").status_code == 409   # verworfen
+
+
 def test_invite_requires_https(world, monkeypatch):
     import app.routers.fragebogen_link as F
     monkeypatch.setattr(F, "https_ok", lambda: False)

@@ -346,6 +346,14 @@ export function InvitesCard({ users, onChanged }: { users: User[]; onChanged?: (
               <span className="muted small">{i.email} · {i.submitted_at ? `eingegangen ${fmtDate(i.submitted_at)}` : `gültig bis ${fmtDate(i.expires_at)}`}</span></span>
             <span className="row nowrap">
               {i.status === "eingereicht" && <Btn kind="primary" onClick={() => setOpen(i)}>Ansehen & übernehmen</Btn>}
+              {i.status === "offen" && <Btn onClick={async () => {
+                try {
+                  const r = await post<{ mail_sent: boolean; link: string }>(`/personnel/einladungen/${i.id}/erneut-senden`, {});
+                  if (r.mail_sent) toast(`Link erneut an ${i.email} geschickt`);
+                  else { await navigator.clipboard?.writeText(r.link).catch(() => undefined); toast("E-Mail nicht versendet – neuer Link wurde kopiert", "info"); }
+                  list.reload();
+                } catch (e) { toast((e as Error).message, "info"); }
+              }}>Erneut senden</Btn>}
               <Btn onClick={async () => { if (!window.confirm("Fragebogen verwerfen? Die Angaben werden gelöscht.")) return; await del(`/personnel/einladungen/${i.id}`); list.reload(); }}>Verwerfen</Btn>
             </span>
           </div>
